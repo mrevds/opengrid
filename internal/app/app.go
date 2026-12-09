@@ -2,7 +2,11 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
+	"fmt"
+	"hash/fnv"
 	"log/slog"
 	"path/filepath"
 	"slices"
@@ -14,7 +18,9 @@ import (
 	"opengrid/internal/app/autosave"
 	"opengrid/internal/app/dto"
 	"opengrid/internal/core/command"
+	"opengrid/internal/core/coord"
 	"opengrid/internal/core/formula/dag"
+	"opengrid/internal/core/io/xlsxio"
 	"opengrid/internal/core/workbook"
 	"opengrid/internal/platform"
 )
@@ -83,6 +89,7 @@ func (a *App) HandleOSFileOpen(path string) {
 	}
 	a.mu.RLock()
 	ctx := a.ctx
+	dirty := a.history.Dirty()
 	a.mu.RUnlock()
 	if ctx == nil {
 		a.mu.Lock()
@@ -90,12 +97,56 @@ func (a *App) HandleOSFileOpen(path string) {
 		a.mu.Unlock()
 		return
 	}
+	if dirty {
+		if !a.confirmUnsavedChangesDialog(ctx, "Открыть другой файл") {
+			return
+		}
+	}
 	resp, err := a.OpenFile(path)
 	if err != nil {
 		a.logger.Warn("failed to open OS file", "path", path, "err", err)
 		return
 	}
 	wailsruntime.EventsEmit(ctx, "opengrid:file-opened", resp)
+}
+
+// confirmUnsavedChangesDialog offers Save / Don't Save / Cancel when the workbook has unsaved edits.
+// Returns true if the caller may proceed (either saved cleanly or user chose Don't Save).
+func (a *App) confirmUnsavedChangesDialog(ctx context.Context, action string) bool {
+	choice, err := wailsruntime.MessageDialog(ctx, wailsruntime.MessageDialogOptions{
+		Type:          wailsruntime.QuestionDialog,
+		Title:         "Несохранённые изменения",
+		Message:       "В текущей книге есть несохранённые изменения. Сохранить перед тем как «" + action + "»?",
+		Buttons:       []string{"Сохранить", "Не сохранять", "Отмена"},
+		DefaultButton: "Сохранить",
+		CancelButton:  "Отмена",
+	})
+	if err != nil {
+		return false
+	}
+	switch choice {
+	case "Сохранить":
+		a.mu.RLock()
+		fp := a.wb.FilePath
+		a.mu.RUnlock()
+		var saveErr error
+		if fp != "" {
+			_, saveErr = a.SaveFile(fp)
+		} else {
+			_, saveErr = a.SaveFileDialog()
+		}
+		if saveErr != nil {
+			return false
+		}
+		a.mu.RLock()
+		stillDirty := a.history.Dirty()
+		a.mu.RUnlock()
+		return !stillDirty
+	case "Не сохранять", "No":
+		return true
+	default:
+		return false
+	}
 }
 
 // ProgressEvent carries live loading/saving status from Go to the frontend progress overlay.
@@ -130,6 +181,17 @@ func (a *App) emitProgress(active bool, title, detail string, percent int) {
 	}
 }
 
+// BeforeClose prompts the user before closing the window when there are unsaved changes.
+func (a *App) BeforeClose(ctx context.Context) (prevent bool) {
+	a.mu.RLock()
+	dirty := a.history.Dirty()
+	a.mu.RUnlock()
+	if !dirty {
+		return false
+	}
+	return !a.confirmUnsavedChangesDialog(ctx, "закрыть окно")
+}
+
 // Shutdown cleans up background workers and removes temporary recovery snapshots when clean.
 func (a *App) Shutdown(_ context.Context) {
 	a.mu.Lock()
@@ -143,26 +205,73 @@ func (a *App) Shutdown(_ context.Context) {
 
 	if !dirty {
 		_ = a.autosave.ClearSnapshot(key)
+		if key != "" {
+			_ = a.autosave.ClearSnapshot("")
+		}
 	}
+}
+
+func (a *App) workbookRevisionLocked() uint64 {
+	h := fnv.New64a()
+	var buf [8]byte
+	binary.LittleEndian.PutUint64(buf[:], uint64(len(a.wb.Sheets)))
+	_, _ = h.Write(buf[:])
+	for _, sh := range a.wb.Sheets {
+		_, _ = h.Write([]byte(sh.ID))
+		_, _ = h.Write([]byte{0})
+		_, _ = h.Write([]byte(sh.Name))
+		binary.LittleEndian.PutUint64(buf[:], sh.Revision)
+		_, _ = h.Write(buf[:])
+	}
+	return h.Sum64()
 }
 
 func (a *App) autosaveLoop(stopCh <-chan struct{}) {
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
+
+	var (
+		lastSaved    bool
+		lastRev      uint64
+		lastFilePath string
+	)
 	for {
 		select {
 		case <-stopCh:
 			return
 		case <-ticker.C:
+			var (
+				buf     bytes.Buffer
+				docKey  string
+				curRev  uint64
+				writeOK bool
+			)
 			a.mu.RLock()
-			dirty := a.history.Dirty()
-			if dirty {
-				key := a.wb.FilePath
-				if _, err := a.autosave.SaveSnapshot(key, a.wb); err != nil {
-					a.logger.Warn("autosave failed", "err", err)
+			if a.history.Dirty() {
+				curRev = a.workbookRevisionLocked()
+				docKey = a.wb.FilePath
+				if !lastSaved || curRev != lastRev || docKey != lastFilePath {
+					if err := xlsxio.Write(&buf, a.wb); err != nil {
+						a.logger.Warn("autosave serialize failed", "err", err)
+					} else {
+						writeOK = true
+					}
 				}
+			} else {
+				lastSaved = false
 			}
 			a.mu.RUnlock()
+
+			// Perform atomic disk write + fsync completely outside the mutex.
+			if writeOK {
+				if _, err := a.autosave.SaveSnapshotBytes(docKey, buf.Bytes()); err != nil {
+					a.logger.Warn("autosave failed", "err", err)
+				} else {
+					lastSaved = true
+					lastRev = curRev
+					lastFilePath = docKey
+				}
+			}
 		}
 	}
 }
@@ -175,9 +284,45 @@ func (a *App) GetPlatformInfo() (platform.Info, error) {
 // GetFunctionNames returns all registered built-in Excel function names sorted alphabetically.
 func (a *App) GetFunctionNames() []string {
 	names := a.engine.Registry().Names()
-	names = append(names, "IF", "IFS", "IFERROR", "IFNA", "SWITCH", "ISFORMULA", "LET", "LAMBDA", "MAP", "REDUCE", "SCAN", "OFFSET", "INDIRECT", "SUBTOTAL")
+	names = append(names, "IF", "IFS", "IFERROR", "IFNA", "SWITCH", "ISFORMULA", "FORMULATEXT", "SHEET", "SHEETS", "LET", "LAMBDA", "MAP", "REDUCE", "SCAN", "OFFSET", "INDIRECT", "SUBTOTAL")
 	slices.Sort(names)
 	return slices.Compact(names)
+}
+
+// checkSheetEditableLocked rejects whole-sheet mutations when sheet protection is active.
+func (a *App) checkSheetEditableLocked(sheetID string) error {
+	sh, err := a.wb.SheetByID(sheetID)
+	if err != nil {
+		return err
+	}
+	if sh.Protected {
+		return fmt.Errorf("лист «%s» защищён от изменений", sh.Name)
+	}
+	return nil
+}
+
+// checkRangeEditableLocked rejects range mutations on protected sheets when any target cell is locked.
+func (a *App) checkRangeEditableLocked(sheetID string, rg coord.RangeRef) error {
+	sh, err := a.wb.SheetByID(sheetID)
+	if err != nil {
+		return err
+	}
+	if !sh.Protected {
+		return nil
+	}
+	n := rg.Normalize()
+	if (n.End.Row-n.Start.Row+1)*(n.End.Col-n.Start.Col+1) > 10_000 {
+		return fmt.Errorf("лист «%s» защищён от изменений", sh.Name)
+	}
+	for r := n.Start.Row; r <= n.End.Row; r++ {
+		for c := n.Start.Col; c <= n.End.Col; c++ {
+			ref := coord.CellRef{Row: r, Col: c}
+			if !sh.UnlockedCells[ref] {
+				return fmt.Errorf("лист «%s» защищён: ячейка %s заблокирована", sh.Name, ref)
+			}
+		}
+	}
+	return nil
 }
 
 func (a *App) workbookMetaLocked() dto.WorkbookMeta {

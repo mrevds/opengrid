@@ -175,11 +175,57 @@ func (p *parser) parsePostfix() (ast.Expr, error) {
 	if err != nil {
 		return nil, err
 	}
-	for p.peek().Kind == lexer.TokenPercent {
-		p.next()
-		expr = &ast.UnaryExpr{Op: "%", Postfix: true, Operand: expr}
+	for {
+		if p.peek().Kind == lexer.TokenPercent {
+			p.next()
+			expr = &ast.UnaryExpr{Op: "%", Postfix: true, Operand: expr}
+			continue
+		}
+		// Immediately-invoked closure call: LAMBDA(a,a+1)(2)
+		if p.peek().Kind == lexer.TokenLParen {
+			args, err := p.parseArgList()
+			if err != nil {
+				return nil, err
+			}
+			expr = &ast.InvokeExpr{Callee: expr, Args: args}
+			continue
+		}
+		// Range intersection operator (whitespace between two cell/range references, e.g. A1:A2 A1:B1)
+		if isRefExpr(expr) && p.pos > 0 && p.peek().Start > p.tokens[p.pos-1].End && p.startsRef() {
+			right, err := p.parsePrimary()
+			if err != nil {
+				return nil, err
+			}
+			expr = &ast.BinaryExpr{Op: " ", Left: expr, Right: right}
+			continue
+		}
+		break
 	}
 	return expr, nil
+}
+
+func isRefExpr(e ast.Expr) bool {
+	switch e.(type) {
+	case *ast.CellRefExpr, *ast.RangeExpr, *ast.SpillRefExpr:
+		return true
+	default:
+		return false
+	}
+}
+
+func (p *parser) startsRef() bool {
+	tok := p.peek()
+	if tok.Kind == lexer.TokenQuotedSheet {
+		return true
+	}
+	if tok.Kind == lexer.TokenIdent && p.peekAt(1).Kind != lexer.TokenLParen {
+		u := strings.ToUpper(tok.Text)
+		if u == "TRUE" || u == "FALSE" || u == "ИСТИНА" || u == "ЛОЖЬ" {
+			return false
+		}
+		return true
+	}
+	return false
 }
 
 func (p *parser) parseUnary() (ast.Expr, error) {
@@ -230,6 +276,23 @@ func (p *parser) parsePrimary() (ast.Expr, error) {
 		inner, err := p.parseComparison()
 		if err != nil {
 			return nil, err
+		}
+		// Reference union syntax: (A1,B1) or (A1:A3,C1:C3)
+		if p.peek().Kind == lexer.TokenComma && isRefExpr(inner) {
+			parts := []ast.Expr{inner}
+			for p.peek().Kind == lexer.TokenComma {
+				p.next()
+				part, err := p.parseComparison()
+				if err != nil {
+					return nil, err
+				}
+				parts = append(parts, part)
+			}
+			if p.peek().Kind != lexer.TokenRParen {
+				return nil, fmt.Errorf("parser: expected ')' after union at pos %d", p.peek().Start)
+			}
+			p.next()
+			return &ast.UnionExpr{Parts: parts}, nil
 		}
 		if p.peek().Kind != lexer.TokenRParen {
 			return nil, fmt.Errorf("parser: expected ')' at pos %d", p.peek().Start)
@@ -381,8 +444,15 @@ func (p *parser) parseCall() (ast.Expr, error) {
 	defer p.leave()
 
 	nameTok := p.next()
-	p.next() // consume '('
+	args, err := p.parseArgList()
+	if err != nil {
+		return nil, err
+	}
+	return &ast.CallExpr{Name: strings.ToUpper(nameTok.Text), Args: args}, nil
+}
 
+func (p *parser) parseArgList() ([]ast.Expr, error) {
+	p.next() // consume '('
 	var args []ast.Expr
 	if p.peek().Kind != lexer.TokenRParen {
 		for {
@@ -408,10 +478,10 @@ func (p *parser) parseCall() (ast.Expr, error) {
 		}
 	}
 	if p.peek().Kind != lexer.TokenRParen {
-		return nil, fmt.Errorf("parser: expected ')' after arguments to %s", nameTok.Text)
+		return nil, fmt.Errorf("parser: expected ')' at pos %d", p.peek().Start)
 	}
 	p.next()
-	return &ast.CallExpr{Name: strings.ToUpper(nameTok.Text), Args: args}, nil
+	return args, nil
 }
 
 func (p *parser) parse3DRef() (ast.Expr, error) {

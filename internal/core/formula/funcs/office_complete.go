@@ -745,12 +745,90 @@ func fnYearFrac(_ Context, args []Arg) value.Value {
 	if len(args) < 2 || len(args) > 3 {
 		return value.Error(value.ErrValue)
 	}
-	d1, e1 := ToNumber(args[0].AsScalar())
-	d2, e2 := ToNumber(args[1].AsScalar())
+	s1, e1 := ToNumber(args[0].AsScalar())
+	s2, e2 := ToNumber(args[1].AsScalar())
 	if e1 != value.ErrNone || e2 != value.ErrNone {
 		return value.Error(value.ErrValue)
 	}
-	return value.Number(math.Abs(math.Floor(d2)-math.Floor(d1)) / 365.25)
+	basis := 0
+	if len(args) == 3 && !args[2].Omitted {
+		bf, e3 := ToNumber(args[2].AsScalar())
+		if e3 != value.ErrNone {
+			return value.Error(e3)
+		}
+		basis = int(math.Trunc(bf))
+	}
+	if basis < 0 || basis > 4 {
+		return value.Error(value.ErrNum)
+	}
+	start := math.Floor(s1)
+	end := math.Floor(s2)
+	if start > end {
+		start, end = end, start
+	}
+	t1, t2 := SerialToDate(start), SerialToDate(end)
+
+	switch basis {
+	case 0: // US (NASD) 30/360
+		d1, m1, y1 := t1.Day(), int(t1.Month()), t1.Year()
+		d2, m2, y2 := t2.Day(), int(t2.Month()), t2.Year()
+		isEndFeb := func(t time.Time) bool {
+			return t.Month() == time.February && t.AddDate(0, 0, 1).Month() == time.March
+		}
+		if isEndFeb(t1) && isEndFeb(t2) {
+			d2 = 30
+		}
+		if isEndFeb(t1) || d1 == 31 {
+			d1 = 30
+		}
+		if d2 == 31 && d1 == 30 {
+			d2 = 30
+		}
+		days := float64((y2-y1)*360 + (m2-m1)*30 + (d2 - d1))
+		return value.Number(days / 360.0)
+	case 1: // Actual/actual
+		actualDays := end - start
+		if t1.Year() == t2.Year() {
+			den := 365.0
+			if isLeapYear(t1.Year()) {
+				den = 366.0
+			}
+			return value.Number(actualDays / den)
+		}
+		if t2.Year() == t1.Year()+1 && (t2.Month() < t1.Month() || (t2.Month() == t1.Month() && t2.Day() <= t1.Day())) {
+			den := 365.0
+			if (isLeapYear(t1.Year()) && (t1.Month() <= 2)) || (isLeapYear(t2.Year()) && (t2.Month() > 2 || (t2.Month() == 2 && t2.Day() == 29))) {
+				den = 366.0
+			}
+			return value.Number(actualDays / den)
+		}
+		years := t2.Year() - t1.Year() + 1
+		totalDays := 0.0
+		for y := t1.Year(); y <= t2.Year(); y++ {
+			if isLeapYear(y) {
+				totalDays += 366
+			} else {
+				totalDays += 365
+			}
+		}
+		avgYear := totalDays / float64(years)
+		return value.Number(actualDays / avgYear)
+	case 2: // Actual/360
+		return value.Number((end - start) / 360.0)
+	case 3: // Actual/365
+		return value.Number((end - start) / 365.0)
+	case 4: // European 30/360
+		d1, m1, y1 := min(30, t1.Day()), int(t1.Month()), t1.Year()
+		d2, m2, y2 := min(30, t2.Day()), int(t2.Month()), t2.Year()
+		days := float64((y2-y1)*360 + (m2-m1)*30 + (d2 - d1))
+		return value.Number(days / 360.0)
+	default:
+		return value.Error(value.ErrNum)
+	}
+}
+
+func isLeapYear(y int) bool {
+	return (y%4 == 0 && y%100 != 0) || y%400 == 0
 }
 
 func fnDays360(_ Context, args []Arg) value.Value {

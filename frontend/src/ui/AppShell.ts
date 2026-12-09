@@ -15,7 +15,13 @@ import { ContextMenu } from "./ContextMenu";
 import { FilterPopup } from "./FilterPopup";
 import { getActiveFormulaHintParts } from "./FormulaSignatures";
 import { ImageOverlay } from "./ImageOverlay";
-import { openFormatCellsModal, openInputModal, openMultiSortModal, openSparklineModal } from "./Modal";
+import {
+  openFormatCellsModal,
+  openInputModal,
+  openMultiSortModal,
+  openSparklineModal,
+  openUnsavedChangesModal
+} from "./Modal";
 import { ExcelRibbon } from "./Ribbon";
 import { SidePanels } from "./SidePanels";
 
@@ -76,6 +82,16 @@ export class AppShell {
     this.functionNames = Array.isArray(funcs) ? funcs : [];
     const safeSnapshots = Array.isArray(snapshots) ? snapshots : [];
 
+    // Restore saved accent palette & theme preference (default: Copper / Amber).
+    const savedPal = localStorage.getItem("opengrid-palette");
+    if (savedPal && savedPal !== "copper") {
+      document.documentElement.setAttribute("data-palette", savedPal);
+    }
+    const savedTheme = localStorage.getItem("opengrid-theme");
+    if (savedTheme === "dark") {
+      document.documentElement.setAttribute("data-theme", "dark");
+    }
+
     this.renderLayout();
     this.syncMeta(meta);
     this.grid.setSheet(meta.activeSheetId);
@@ -107,7 +123,7 @@ export class AppShell {
   private handleNativeMenuAction(action: string): void {
     switch (action) {
       case "file:new":
-        void this.api.NewWorkbook().then((r) => { this.afterMutation(r); });
+        void this.newWorkbook();
         break;
       case "file:open":
         void this.openFile();
@@ -161,7 +177,7 @@ export class AppShell {
 
     // 1. Excel Ribbon (Title Bar + Tabs + Command Groups + File Backstage)
     this.ribbon = new ExcelRibbon(shell, {
-      onNew: () => { void this.api.NewWorkbook().then((r) => { this.afterMutation(r); }); },
+      onNew: () => { void this.newWorkbook(); },
       onOpen: () => { void this.openFile(); },
       onSave: () => { void this.saveFile(false); },
       onSaveAs: () => { void this.saveFile(true); },
@@ -287,6 +303,15 @@ export class AppShell {
       onZoomDelta: (d) => { this.grid.setZoom(this.grid.state.zoom + d); },
       onZoomReset: () => { this.grid.setZoom(1); },
       onOpenPanel: (k) => { this.sidePanels.open(k); },
+      onSelectPalette: (pal) => {
+        localStorage.setItem("opengrid-palette", pal);
+        if (pal === "copper") {
+          document.documentElement.removeAttribute("data-palette");
+        } else {
+          document.documentElement.setAttribute("data-palette", pal);
+        }
+        this.grid.scheduleRender();
+      },
       onToggleTheme: () => { this.toggleTheme(); }
     });
     shell.appendChild(this.ribbon.element);
@@ -364,6 +389,7 @@ export class AppShell {
       this.grid.updateFormulaHighlights(this.formulaInput.value);
     });
     this.formulaInput.addEventListener("keydown", (e) => {
+      if (e.isComposing || e.key === "Process") return;
       if (e.key === "Enter") {
         e.preventDefault();
         this.acList.style.display = "none";
@@ -639,8 +665,9 @@ export class AppShell {
   }
 
   private toggleTheme(): void {
-    const cur = document.documentElement.getAttribute("data-theme");
-    document.documentElement.setAttribute("data-theme", cur === "dark" ? "light" : "dark");
+    const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", next);
+    localStorage.setItem("opengrid-theme", next);
     this.grid.scheduleRender();
   }
 
@@ -1026,7 +1053,29 @@ export class AppShell {
       .then((r) => { this.afterMutation(r); });
   }
 
+  private async confirmDiscardUnsaved(actionDesc: string): Promise<boolean> {
+    if (!this.meta.dirty) return true;
+    const choice = await openUnsavedChangesModal(actionDesc);
+    if (choice === "cancel") return false;
+    if (choice === "save") {
+      await this.saveFile(false);
+      return !this.meta.dirty;
+    }
+    return true;
+  }
+
+  private async newWorkbook(): Promise<void> {
+    if (!(await this.confirmDiscardUnsaved("Создать новую книгу"))) return;
+    try {
+      const resp = await this.api.NewWorkbook();
+      this.afterMutation(resp);
+    } catch (err) {
+      this.showToast(String(err));
+    }
+  }
+
   private async openFile(): Promise<void> {
+    if (!(await this.confirmDiscardUnsaved("Открыть другой файл"))) return;
     try {
       const resp = await this.api.OpenFileDialog();
       this.afterMutation(resp);

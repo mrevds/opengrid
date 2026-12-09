@@ -60,9 +60,9 @@ func main() {
 				continue
 			}
 			t := (float64(x) + float64(y)) / (2.0 * sz)
-			r := uint8(29*(1-t) + 14*t)
-			g := uint8(78*(1-t) + 165*t)
-			b := uint8(216*(1-t) + 233*t)
+			r := uint8(245*(1-t) + 120*t)
+			g := uint8(158*(1-t) + 53*t)
+			b := uint8(11*(1-t) + 15*t)
 			img.SetRGBA(x, y, color.RGBA{R: r, G: g, B: b, A: 255})
 		}
 	}

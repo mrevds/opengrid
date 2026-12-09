@@ -26,15 +26,17 @@ type sqlSelectItem struct {
 	Alias   string
 }
 
-type sqlCondition struct {
-	ColName string
-	Op      string
-	Val     value.Value
+type sqlCondNode struct {
+	op    string       // "OR", "AND", or comparison op ("=", "<>", "!=", "<=", ">=", "<", ">")
+	left  *sqlCondNode // for AND/OR
+	right *sqlCondNode // for AND/OR
+	col   string       // for leaf comparison
+	val   value.Value  // for leaf comparison
 }
 
 // RunSheetSQL executes a practical analytical SQL subset directly against a Workbook:
 //
-//	SELECT col1, SUM(col2) AS total FROM Sheet1 [WHERE a > 10 AND b = 'East'] [GROUP BY col1] [ORDER BY total DESC] [LIMIT 50]
+//	SELECT col1, SUM(col2) AS total FROM Sheet1 [WHERE (a = 'East' OR a = 'West') AND b > 10] [GROUP BY col1] [ORDER BY total DESC, col1 ASC] [LIMIT 50]
 func RunSheetSQL(wb *workbook.Workbook, query string) (SQLResult, error) {
 	q := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(query), ";"))
 	upper := strings.ToUpper(q)
@@ -96,9 +98,29 @@ func RunSheetSQL(wb *workbook.Workbook, query string) (SQLResult, error) {
 	}
 
 	items := parseSelectItems(selectPart, headers)
-	conds, err := parseWhere(whereStr)
+	// Validate SELECT column names upfront.
+	for _, it := range items {
+		if it.Agg == "COUNT" && it.ColName == "*" {
+			continue
+		}
+		if _, exists := colIndex[strings.ToLower(it.ColName)]; !exists {
+			return SQLResult{}, fmt.Errorf("sql: unknown column %q in SELECT", it.ColName)
+		}
+	}
+
+	whereNode, err := parseWhereExpr(whereStr)
 	if err != nil {
 		return SQLResult{}, err
+	}
+	if err := validateWhereColumns(whereNode, colIndex); err != nil {
+		return SQLResult{}, err
+	}
+
+	groupCols := splitComma(groupStr)
+	for _, gc := range groupCols {
+		if _, exists := colIndex[strings.ToLower(strings.TrimSpace(gc))]; !exists {
+			return SQLResult{}, fmt.Errorf("sql: unknown column %q in GROUP BY", gc)
+		}
 	}
 
 	// Read and filter data rows.
@@ -116,7 +138,7 @@ func RunSheetSQL(wb *workbook.Workbook, query string) (SQLResult, error) {
 		if !nonEmpty {
 			continue
 		}
-		if matchesAllConditions(row, colIndex, conds) {
+		if evalWhereNode(whereNode, row, colIndex) {
 			dataRows = append(dataRows, row)
 		}
 	}
@@ -140,7 +162,6 @@ func RunSheetSQL(wb *workbook.Workbook, query string) (SQLResult, error) {
 
 	var outRows [][]value.Value
 	if groupStr != "" || hasAgg {
-		groupCols := splitComma(groupStr)
 		type groupBucket struct {
 			key    string
 			sample []value.Value
@@ -189,25 +210,46 @@ func RunSheetSQL(wb *workbook.Workbook, query string) (SQLResult, error) {
 		}
 	}
 
-	// ORDER BY
+	// ORDER BY (supports multiple comma-separated keys: ORDER BY s DESC, region ASC)
 	if orderStr != "" {
-		parts := strings.Fields(orderStr)
-		orderCol := strings.ToLower(parts[0])
-		desc := len(parts) > 1 && strings.EqualFold(parts[1], "DESC")
-		sortIdx := -1
-		for i, c := range outCols {
-			if strings.EqualFold(c, orderCol) {
-				sortIdx = i
-				break
-			}
+		type sortKey struct {
+			idx  int
+			desc bool
 		}
-		if sortIdx >= 0 {
-			sort.SliceStable(outRows, func(i, j int) bool {
-				cmp := funcs.Compare(outRows[i][sortIdx], outRows[j][sortIdx])
-				if desc {
-					return cmp > 0
+		orderClauses := splitComma(orderStr)
+		keys := make([]sortKey, 0, len(orderClauses))
+		for _, clause := range orderClauses {
+			parts := strings.Fields(clause)
+			if len(parts) == 0 {
+				continue
+			}
+			colName := strings.Trim(parts[0], `"'`+"`")
+			desc := len(parts) > 1 && strings.EqualFold(parts[1], "DESC")
+			sortIdx := -1
+			for i, c := range outCols {
+				if strings.EqualFold(c, colName) {
+					sortIdx = i
+					break
 				}
-				return cmp < 0
+			}
+			if sortIdx < 0 {
+				return SQLResult{}, fmt.Errorf("sql: unknown column %q in ORDER BY", colName)
+			}
+			keys = append(keys, sortKey{idx: sortIdx, desc: desc})
+		}
+		if len(keys) > 0 {
+			sort.SliceStable(outRows, func(i, j int) bool {
+				for _, k := range keys {
+					cmp := funcs.Compare(outRows[i][k.idx], outRows[j][k.idx])
+					if cmp == 0 {
+						continue
+					}
+					if k.desc {
+						return cmp > 0
+					}
+					return cmp < 0
+				}
+				return false
 			})
 		}
 	}
@@ -320,97 +362,233 @@ func parseSelectItems(part string, headers []string) []sqlSelectItem {
 	return out
 }
 
-func parseWhere(whereStr string) ([]sqlCondition, error) {
-	if whereStr == "" {
+// parseWhereExpr parses boolean WHERE expressions with parentheses, OR (lower precedence),
+// and AND (higher precedence), respecting single/double quoted string literals.
+func parseWhereExpr(expr string) (*sqlCondNode, error) {
+	s := stripOuterParens(strings.TrimSpace(expr))
+	if s == "" {
 		return nil, nil
 	}
-	parts := splitByAND(whereStr)
-	conds := make([]sqlCondition, 0, len(parts))
-	for _, p := range parts {
-		cond, err := parseSingleCond(strings.TrimSpace(p))
+	// Split on top-level OR first (lowest precedence).
+	if orParts := splitTopLevelKeyword(s, "OR"); len(orParts) > 1 {
+		node, err := parseWhereExpr(orParts[0])
 		if err != nil {
 			return nil, err
 		}
-		conds = append(conds, cond)
+		for _, p := range orParts[1:] {
+			rhs, err := parseWhereExpr(p)
+			if err != nil {
+				return nil, err
+			}
+			node = &sqlCondNode{op: "OR", left: node, right: rhs}
+		}
+		return node, nil
 	}
-	return conds, nil
+	// Split on top-level AND next.
+	if andParts := splitTopLevelKeyword(s, "AND"); len(andParts) > 1 {
+		node, err := parseWhereExpr(andParts[0])
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range andParts[1:] {
+			rhs, err := parseWhereExpr(p)
+			if err != nil {
+				return nil, err
+			}
+			node = &sqlCondNode{op: "AND", left: node, right: rhs}
+		}
+		return node, nil
+	}
+	return parseSingleCondNode(s)
 }
 
-func parseSingleCond(expr string) (sqlCondition, error) {
-	for _, op := range []string{"<>", "!=", "<=", ">=", "=", "<", ">"} {
-		if idx := strings.Index(expr, op); idx > 0 {
-			col := strings.TrimSpace(expr[:idx])
-			rhs := strings.TrimSpace(expr[idx+len(op):])
-			var val value.Value
-			if (strings.HasPrefix(rhs, "'") && strings.HasSuffix(rhs, "'")) ||
-				(strings.HasPrefix(rhs, `"`) && strings.HasSuffix(rhs, `"`)) {
-				val = value.String(rhs[1 : len(rhs)-1])
-			} else {
-				val = value.ParseUserInput(rhs).Value
+func stripOuterParens(s string) string {
+	for len(s) >= 2 && s[0] == '(' && s[len(s)-1] == ')' {
+		depth := 0
+		inSingle, inDouble := false, false
+		wrapsAll := true
+		for i := 0; i < len(s); i++ {
+			ch := s[i]
+			if ch == '\'' && !inDouble {
+				inSingle = !inSingle
+			} else if ch == '"' && !inSingle {
+				inDouble = !inDouble
+			} else if !inSingle && !inDouble {
+				if ch == '(' {
+					depth++
+				} else if ch == ')' {
+					depth--
+					if depth == 0 && i < len(s)-1 {
+						wrapsAll = false
+						break
+					}
+				}
 			}
-			return sqlCondition{ColName: col, Op: op, Val: val}, nil
+		}
+		if !wrapsAll {
+			break
+		}
+		s = strings.TrimSpace(s[1 : len(s)-1])
+	}
+	return s
+}
+
+func parseSingleCondNode(expr string) (*sqlCondNode, error) {
+	// Find comparison operator ONLY outside single/double quotes (so name='a<>b' works!).
+	var foundOp string
+	foundIdx := -1
+	inSingle, inDouble := false, false
+	for i := 0; i < len(expr); i++ {
+		ch := expr[i]
+		if ch == '\'' && !inDouble {
+			inSingle = !inSingle
+			continue
+		}
+		if ch == '"' && !inSingle {
+			inDouble = !inDouble
+			continue
+		}
+		if inSingle || inDouble {
+			continue
+		}
+		for _, op := range []string{"<>", "!=", "<=", ">=", "=", "<", ">"} {
+			if strings.HasPrefix(expr[i:], op) {
+				foundOp = op
+				foundIdx = i
+				break
+			}
+		}
+		if foundIdx >= 0 {
+			break
 		}
 	}
-	return sqlCondition{}, fmt.Errorf("sql: invalid WHERE condition %q", expr)
+	if foundIdx <= 0 {
+		return nil, fmt.Errorf("sql: invalid WHERE condition %q", expr)
+	}
+	col := strings.Trim(strings.TrimSpace(expr[:foundIdx]), `"'`+"`")
+	rhs := strings.TrimSpace(expr[foundIdx+len(foundOp):])
+	var val value.Value
+	if (strings.HasPrefix(rhs, "'") && strings.HasSuffix(rhs, "'") && len(rhs) >= 2) ||
+		(strings.HasPrefix(rhs, `"`) && strings.HasSuffix(rhs, `"`) && len(rhs) >= 2) {
+		val = value.String(rhs[1 : len(rhs)-1])
+	} else {
+		val = value.ParseUserInput(rhs).Value
+	}
+	return &sqlCondNode{op: foundOp, col: col, val: val}, nil
 }
 
-func matchesAllConditions(row []value.Value, colIndex map[string]int, conds []sqlCondition) bool {
-	for _, c := range conds {
-		idx, ok := colIndex[strings.ToLower(c.ColName)]
-		if !ok {
+func validateWhereColumns(node *sqlCondNode, colIndex map[string]int) error {
+	if node == nil {
+		return nil
+	}
+	if node.op == "AND" || node.op == "OR" {
+		if err := validateWhereColumns(node.left, colIndex); err != nil {
+			return err
+		}
+		return validateWhereColumns(node.right, colIndex)
+	}
+	if _, ok := colIndex[strings.ToLower(node.col)]; !ok {
+		return fmt.Errorf("sql: unknown column %q in WHERE", node.col)
+	}
+	return nil
+}
+
+func evalWhereNode(node *sqlCondNode, row []value.Value, colIndex map[string]int) bool {
+	if node == nil {
+		return true
+	}
+	switch node.op {
+	case "AND":
+		return evalWhereNode(node.left, row, colIndex) && evalWhereNode(node.right, row, colIndex)
+	case "OR":
+		return evalWhereNode(node.left, row, colIndex) || evalWhereNode(node.right, row, colIndex)
+	}
+	idx, ok := colIndex[strings.ToLower(node.col)]
+	if !ok {
+		return false
+	}
+	cellVal := row[idx]
+
+	// For ordered comparisons (<, <=, >, >=) against a numeric literal, non-numeric text/empty
+	// cells (e.g. "n/a") must NOT match — never use Excel's Number < String type-rank ordering!
+	switch node.op {
+	case "<", "<=", ">", ">=":
+		if node.val.Kind == value.KindNumber && cellVal.Kind != value.KindNumber {
 			return false
 		}
-		cmp := funcs.Compare(row[idx], c.Val)
-		switch c.Op {
-		case "=":
-			if cmp != 0 {
-				return false
-			}
-		case "<>", "!=":
-			if cmp == 0 {
-				return false
-			}
-		case "<":
-			if cmp >= 0 {
-				return false
-			}
-		case "<=":
-			if cmp > 0 {
-				return false
-			}
-		case ">":
-			if cmp <= 0 {
-				return false
-			}
-		case ">=":
-			if cmp < 0 {
-				return false
-			}
+		if node.val.Kind == value.KindString && cellVal.Kind != value.KindString {
+			return false
 		}
 	}
-	return true
+
+	cmp := funcs.Compare(cellVal, node.val)
+	switch node.op {
+	case "=":
+		return cmp == 0
+	case "<>", "!=":
+		return cmp != 0
+	case "<":
+		return cmp < 0
+	case "<=":
+		return cmp <= 0
+	case ">":
+		return cmp > 0
+	case ">=":
+		return cmp >= 0
+	default:
+		return false
+	}
 }
 
 func findKeyword(s, kw string) int {
 	upper := strings.ToUpper(s)
-	inQuote := false
+	inSingle, inDouble := false, false
+	depth := 0
 	for i := 0; i+len(kw) <= len(upper); i++ {
-		if s[i] == '\'' || s[i] == '"' {
-			inQuote = !inQuote
+		ch := s[i]
+		if ch == '\'' && !inDouble {
+			inSingle = !inSingle
+		} else if ch == '"' && !inSingle {
+			inDouble = !inDouble
+		} else if !inSingle && !inDouble {
+			if ch == '(' {
+				depth++
+			} else if ch == ')' && depth > 0 {
+				depth--
+			}
 		}
-		if inQuote {
+		if inSingle || inDouble || depth > 0 {
 			continue
 		}
 		if strings.HasPrefix(upper[i:], kw) {
-			beforeOK := i == 0 || upper[i-1] == ' ' || upper[i-1] == '\t' || upper[i-1] == '\n'
+			beforeOK := i == 0 || isSQLSpace(upper[i-1]) || upper[i-1] == ')'
 			afterIdx := i + len(kw)
-			afterOK := afterIdx == len(upper) || upper[afterIdx] == ' ' || upper[afterIdx] == '\t' || upper[afterIdx] == '\n'
+			afterOK := afterIdx == len(upper) || isSQLSpace(upper[afterIdx]) || upper[afterIdx] == '('
 			if beforeOK && afterOK {
 				return i
 			}
 		}
 	}
 	return -1
+}
+
+func splitTopLevelKeyword(s, kw string) []string {
+	var out []string
+	cur := s
+	for {
+		idx := findKeyword(cur, kw)
+		if idx < 0 {
+			out = append(out, cur)
+			break
+		}
+		out = append(out, strings.TrimSpace(cur[:idx]))
+		cur = strings.TrimSpace(cur[idx+len(kw):])
+	}
+	return out
+}
+
+func isSQLSpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r'
 }
 
 func minPositive(def int, vals ...int) int {
@@ -432,19 +610,4 @@ func splitComma(s string) []string {
 		parts[i] = strings.TrimSpace(parts[i])
 	}
 	return parts
-}
-
-func splitByAND(s string) []string {
-	var out []string
-	cur := s
-	for {
-		idx := findKeyword(cur, "AND")
-		if idx < 0 {
-			out = append(out, cur)
-			break
-		}
-		out = append(out, cur[:idx])
-		cur = cur[idx+3:]
-	}
-	return out
 }

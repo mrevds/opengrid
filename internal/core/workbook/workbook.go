@@ -47,11 +47,62 @@ func New() *Workbook {
 	return wb
 }
 
+// ValidateDefinedName enforces Excel naming rules for Named Ranges:
+// must start with a letter, '_' or '\', contain only letters/digits/'_'/'.',
+// cannot be TRUE/FALSE/R/C, and cannot collide with an A1 or R1C1 cell address.
+func ValidateDefinedName(name string) error {
+	clean := strings.TrimSpace(name)
+	if clean == "" || len(clean) > 255 {
+		return fmt.Errorf("workbook: invalid defined name %q", name)
+	}
+	runes := []rune(clean)
+	first := runes[0]
+	if !(isNameLetter(first) || first == '_' || first == '\\') {
+		return fmt.Errorf("workbook: defined name %q must start with a letter or underscore", name)
+	}
+	for _, r := range runes[1:] {
+		if !(isNameLetter(r) || (r >= '0' && r <= '9') || r == '_' || r == '.' || r == '\\') {
+			return fmt.Errorf("workbook: invalid character %q in defined name %q", r, name)
+		}
+	}
+	u := strings.ToUpper(clean)
+	if u == "TRUE" || u == "FALSE" || u == "R" || u == "C" {
+		return fmt.Errorf("workbook: %q is a reserved name", name)
+	}
+	if _, err := coord.ParseA1(clean); err == nil {
+		return fmt.Errorf("workbook: defined name %q cannot be a cell reference", name)
+	}
+	// Reject R1C1-style names like R1C1, R12C3.
+	if len(u) >= 2 && u[0] == 'R' {
+		rest := u[1:]
+		if cIdx := strings.IndexByte(rest, 'C'); cIdx >= 0 {
+			rPart, cPart := rest[:cIdx], rest[cIdx+1:]
+			if isAllDigits(rPart) && isAllDigits(cPart) {
+				return fmt.Errorf("workbook: defined name %q cannot be an R1C1 reference", name)
+			}
+		}
+	}
+	return nil
+}
+
+func isNameLetter(r rune) bool {
+	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || r >= 0x80
+}
+
+func isAllDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // DefineName registers or updates a workbook-level named range or constant.
 func (wb *Workbook) DefineName(name, refersTo string) error {
 	clean := strings.TrimSpace(name)
-	if clean == "" {
-		return fmt.Errorf("workbook: empty defined name")
+	if err := ValidateDefinedName(clean); err != nil {
+		return err
 	}
 	if wb.Names == nil {
 		wb.Names = make(map[string]string)

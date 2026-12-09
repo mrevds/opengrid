@@ -54,6 +54,7 @@ export interface RibbonActions {
   onZoomDelta(delta: number): void;
   onZoomReset(): void;
   onOpenPanel(kind: SidePanelKind): void;
+  onSelectPalette(palette: string): void;
   onToggleTheme(): void;
 }
 
@@ -118,8 +119,33 @@ export class ExcelRibbon {
 
     const rightBox = document.createElement("div");
     rightBox.className = "og-titlebar-right";
+    const palDots = document.createElement("div");
+    palDots.className = "og-palette-dots";
+    const palettes: Array<[string, string, string]> = [
+      ["copper", "#d97706", "Тема: Copper Amber (по умолчанию)"],
+      ["emerald", "#217346", "Тема: Classic Emerald"],
+      ["teal", "#0f766e", "Тема: Deep Teal"],
+      ["cobalt", "#2563eb", "Тема: Cobalt Blue"],
+      ["graphite", "#334155", "Тема: Graphite"]
+    ];
+    const dotBtns: HTMLButtonElement[] = [];
+    const savedPal = localStorage.getItem("opengrid-palette") || "copper";
+    for (const [id, color, label] of palettes) {
+      const d = document.createElement("button");
+      d.type = "button";
+      d.className = `og-pal-dot${id === savedPal ? " active" : ""}`;
+      d.style.background = color;
+      d.title = label;
+      d.addEventListener("click", () => {
+        for (const b of dotBtns) b.classList.remove("active");
+        d.classList.add("active");
+        this.actions.onSelectPalette(id);
+      });
+      dotBtns.push(d);
+      palDots.appendChild(d);
+    }
     const themeBtn = this.iconBtn(Icons.themeToggle, "Светлая / тёмная тема", () => { this.actions.onToggleTheme(); }, "og-qat-btn");
-    rightBox.appendChild(themeBtn);
+    rightBox.append(palDots, themeBtn);
 
     topBar.append(qat, docCenter, rightBox);
 

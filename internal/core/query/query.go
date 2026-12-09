@@ -6,7 +6,9 @@ import (
 	"strings"
 
 	"opengrid/internal/core/coord"
+	"opengrid/internal/core/formula/ast"
 	"opengrid/internal/core/formula/funcs"
+	"opengrid/internal/core/formula/parser"
 	"opengrid/internal/core/storage"
 	"opengrid/internal/core/value"
 	"opengrid/internal/core/workbook"
@@ -83,9 +85,16 @@ func SortRange(sh *workbook.Sheet, rg coord.RangeRef, specs []SortSpec, hasHeade
 	})
 
 	for i, rd := range rows {
-		r := startRow + int32(i)
+		dstRow := startRow + int32(i)
+		dRow := dstRow - rd.origRow
 		for j, rec := range rd.records {
-			sh.Grid.SetRecord(coord.CellRef{Row: r, Col: n.Start.Col + int32(j)}, rec)
+			if rec.FormulaID != 0 && dRow != 0 {
+				raw := sh.FormulaByID(rec.FormulaID)
+				if parsed, err := parser.Parse(raw); err == nil {
+					rec.FormulaID = sh.InternFormula("=" + ast.ShiftRefs(parsed, dRow, 0).Format())
+				}
+			}
+			sh.Grid.SetRecord(coord.CellRef{Row: dstRow, Col: n.Start.Col + int32(j)}, rec)
 		}
 	}
 	sh.Touch()

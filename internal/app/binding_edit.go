@@ -10,6 +10,7 @@ import (
 	"opengrid/internal/core/coord"
 	"opengrid/internal/core/formula/dag"
 	"opengrid/internal/core/io/clipio"
+	"opengrid/internal/core/numfmt"
 	"opengrid/internal/core/query"
 	"opengrid/internal/core/style"
 	"opengrid/internal/core/value"
@@ -47,10 +48,14 @@ func (a *App) SetCellInput(sheetID string, row, col int32, raw string) (dto.Muta
 func (a *App) ClearRange(sheetID string, r1, c1, r2, c2 int32, clearStyles bool) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	rg := coord.RangeRef{Start: coord.CellRef{Row: r1, Col: c1}, End: coord.CellRef{Row: r2, Col: c2}}
+	if err := a.checkRangeEditableLocked(sheetID, rg); err != nil {
+		return dto.MutationResponse{}, err
+	}
 
 	cs, err := a.history.Execute(a.wb, &command.ClearRangeCommand{
 		SheetID:     sheetID,
-		Range:       coord.RangeRef{Start: coord.CellRef{Row: r1, Col: c1}, End: coord.CellRef{Row: r2, Col: c2}},
+		Range:       rg,
 		ClearStyles: clearStyles,
 	})
 	if err != nil {
@@ -63,10 +68,14 @@ func (a *App) ClearRange(sheetID string, r1, c1, r2, c2 int32, clearStyles bool)
 func (a *App) ApplyStylePatch(sheetID string, r1, c1, r2, c2 int32, patch dto.StylePatch) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	rg := coord.RangeRef{Start: coord.CellRef{Row: r1, Col: c1}, End: coord.CellRef{Row: r2, Col: c2}}
+	if err := a.checkRangeEditableLocked(sheetID, rg); err != nil {
+		return dto.MutationResponse{}, err
+	}
 
 	cs, err := a.history.Execute(a.wb, &command.PatchRangeStyleCommand{
 		SheetID: sheetID,
-		Range:   coord.RangeRef{Start: coord.CellRef{Row: r1, Col: c1}, End: coord.CellRef{Row: r2, Col: c2}},
+		Range:   rg,
 		Desc:    "Format Cells",
 		Patch: func(s style.Style) style.Style {
 			if patch.FontFamily != nil {
@@ -159,7 +168,8 @@ func (a *App) ApplyStylePatch(sheetID string, r1, c1, r2, c2 int32, patch dto.St
 	return a.mutationRespLocked(cs.SheetID, true), nil
 }
 
-// CopyRange serializes a range into TSV and HTML table formats for desktop clipboard interop.
+// CopyRange serializes a range into TSV (display values for external apps),
+// RawTSV (formulas for internal paste), and HTML table formats for clipboard interop.
 func (a *App) CopyRange(sheetID string, r1, c1, r2, c2 int32) (dto.ClipboardPayload, error) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
@@ -169,17 +179,34 @@ func (a *App) CopyRange(sheetID string, r1, c1, r2, c2 int32) (dto.ClipboardPayl
 		return dto.ClipboardPayload{}, err
 	}
 	n := coord.RangeRef{Start: coord.CellRef{Row: r1, Col: c1}, End: coord.CellRef{Row: r2, Col: c2}}.Normalize()
-	rows := make([][]string, 0, n.End.Row-n.Start.Row+1)
+	rowCount := n.End.Row - n.Start.Row + 1
+	colCount := n.End.Col - n.Start.Col + 1
+	displayRows := make([][]string, 0, rowCount)
+	rawRows := make([][]string, 0, rowCount)
 	for r := n.Start.Row; r <= n.End.Row; r++ {
-		row := make([]string, 0, n.End.Col-n.Start.Col+1)
+		dRow := make([]string, 0, colCount)
+		rRow := make([]string, 0, colCount)
 		for c := n.Start.Col; c <= n.End.Col; c++ {
-			row = append(row, sh.RawInputAt(coord.CellRef{Row: r, Col: c}))
+			ref := coord.CellRef{Row: r, Col: c}
+			rec := sh.Grid.GetRecord(ref)
+			v := sh.Grid.RecordToValue(rec)
+			disp := v.DisplayString()
+			if rec.StyleID != style.DefaultStyleID {
+				st := a.wb.Styles.Get(rec.StyleID)
+				if st.NumFmt != "" && !strings.EqualFold(st.NumFmt, "General") {
+					disp = numfmt.Format(v, st.NumFmt)
+				}
+			}
+			dRow = append(dRow, disp)
+			rRow = append(rRow, sh.RawInputAt(ref))
 		}
-		rows = append(rows, row)
+		displayRows = append(displayRows, dRow)
+		rawRows = append(rawRows, rRow)
 	}
 	return dto.ClipboardPayload{
-		TSV:  clipio.EncodeTSV(rows),
-		HTML: clipio.EncodeHTML(rows),
+		TSV:    clipio.EncodeTSV(displayRows),
+		RawTSV: clipio.EncodeTSV(rawRows),
+		HTML:   clipio.EncodeHTML(displayRows),
 	}, nil
 }
 
@@ -194,6 +221,10 @@ func (a *App) PasteTSV(sheetID string, startRow, startCol int32, tsv string, src
 		return a.mutationRespLocked(sheetID, false), nil
 	}
 
+	sh, err := a.wb.SheetByID(sheetID)
+	if err != nil {
+		return dto.MutationResponse{}, err
+	}
 	dRow := startRow - srcRow
 	dCol := startCol - srcCol
 	cmds := make([]command.Command, 0, len(matrix)*len(matrix[0]))
@@ -203,9 +234,15 @@ func (a *App) PasteTSV(sheetID string, startRow, startCol int32, tsv string, src
 			if !ref.Valid() {
 				continue
 			}
+			if sh.Protected && !sh.UnlockedCells[ref] {
+				return dto.MutationResponse{}, fmt.Errorf("лист «%s» защищён: ячейка %s заблокирована", sh.Name, ref)
+			}
 			cellRaw := raw
 			if shiftFormulas && strings.HasPrefix(raw, "=") {
 				cellRaw = dag.ShiftFormula(raw, dRow, dCol)
+			}
+			if vErr := analysis.ValidateInput(a.wb, sheetID, sh.Validations, ref, cellRaw); vErr != nil {
+				return dto.MutationResponse{}, vErr
 			}
 			cmds = append(cmds, &command.SetCellInputCommand{
 				SheetID: sheetID,
@@ -236,6 +273,9 @@ func (a *App) AutoFill(sheetID string, srcR1, srcC1, srcR2, srcC2, dstR1, dstC1,
 	}
 	src := coord.RangeRef{Start: coord.CellRef{Row: srcR1, Col: srcC1}, End: coord.CellRef{Row: srcR2, Col: srcC2}}.Normalize()
 	dst := coord.RangeRef{Start: coord.CellRef{Row: dstR1, Col: dstC1}, End: coord.CellRef{Row: dstR2, Col: dstC2}}.Normalize()
+	if err := a.checkRangeEditableLocked(sheetID, dst); err != nil {
+		return dto.MutationResponse{}, err
+	}
 
 	srcRows := src.End.Row - src.Start.Row + 1
 	srcCols := src.End.Col - src.Start.Col + 1
@@ -335,6 +375,9 @@ func (a *App) ResizeRow(sheetID string, row int32, height float64) (dto.Mutation
 func (a *App) InsertRows(sheetID string, atRow, count int32) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if err := a.checkSheetEditableLocked(sheetID); err != nil {
+		return dto.MutationResponse{}, err
+	}
 	cs, err := a.history.Execute(a.wb, &command.InsertRowsCommand{SheetID: sheetID, AtRow: atRow, Count: count})
 	if err != nil {
 		return dto.MutationResponse{}, err
@@ -346,6 +389,9 @@ func (a *App) InsertRows(sheetID string, atRow, count int32) (dto.MutationRespon
 func (a *App) DeleteRows(sheetID string, atRow, count int32) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if err := a.checkSheetEditableLocked(sheetID); err != nil {
+		return dto.MutationResponse{}, err
+	}
 	cs, err := a.history.Execute(a.wb, &command.DeleteRowsCommand{SheetID: sheetID, AtRow: atRow, Count: count})
 	if err != nil {
 		return dto.MutationResponse{}, err
@@ -357,9 +403,13 @@ func (a *App) DeleteRows(sheetID string, atRow, count int32) (dto.MutationRespon
 func (a *App) ToggleMerge(sheetID string, r1, c1, r2, c2 int32) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	rg := coord.RangeRef{Start: coord.CellRef{Row: r1, Col: c1}, End: coord.CellRef{Row: r2, Col: c2}}
+	if err := a.checkRangeEditableLocked(sheetID, rg); err != nil {
+		return dto.MutationResponse{}, err
+	}
 	cs, err := a.history.Execute(a.wb, &command.ToggleMergeCommand{
 		SheetID: sheetID,
-		Range:   coord.RangeRef{Start: coord.CellRef{Row: r1, Col: c1}, End: coord.CellRef{Row: r2, Col: c2}},
+		Range:   rg,
 	})
 	if err != nil {
 		return dto.MutationResponse{}, err
@@ -386,6 +436,9 @@ func (a *App) SetFreezePanes(sheetID string, rows, cols int32) (dto.MutationResp
 func (a *App) SortRange(sheetID string, r1, c1, r2, c2, sortCol int32, desc, hasHeader bool) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if err := a.checkSheetEditableLocked(sheetID); err != nil {
+		return dto.MutationResponse{}, err
+	}
 	cs, err := a.history.Execute(a.wb, &command.SortRangeCommand{
 		SheetID:   sheetID,
 		Range:     coord.RangeRef{Start: coord.CellRef{Row: r1, Col: c1}, End: coord.CellRef{Row: r2, Col: c2}},

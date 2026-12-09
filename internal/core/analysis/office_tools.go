@@ -1,6 +1,7 @@
 package analysis
 
 import (
+	"encoding/csv"
 	"fmt"
 	"math"
 	"strconv"
@@ -8,7 +9,10 @@ import (
 
 	"opengrid/internal/core/command"
 	"opengrid/internal/core/coord"
+	"opengrid/internal/core/formula/ast"
+	"opengrid/internal/core/formula/parser"
 	"opengrid/internal/core/storage"
+	"opengrid/internal/core/style"
 	"opengrid/internal/core/value"
 	"opengrid/internal/core/workbook"
 )
@@ -35,8 +39,13 @@ func RemoveDuplicates(wb *workbook.Workbook, hist *command.History, sheetID stri
 		}
 	}
 
+	type keptRow struct {
+		origRow int32
+		raws    []string
+		styles  []uint32
+	}
 	seen := make(map[string]struct{})
-	var kept [][]string
+	var kept []keptRow
 	removed := 0
 	for r := startRow; r <= n.End.Row; r++ {
 		var keyB strings.Builder
@@ -54,10 +63,13 @@ func RemoveDuplicates(wb *workbook.Workbook, hist *command.History, sheetID stri
 		}
 		seen[k] = struct{}{}
 		rowRaw := make([]string, numCols)
+		rowStyles := make([]uint32, numCols)
 		for c := 0; c < numCols; c++ {
-			rowRaw[c] = sh.RawInputAt(coord.CellRef{Row: r, Col: n.Start.Col + int32(c)})
+			ref := coord.CellRef{Row: r, Col: n.Start.Col + int32(c)}
+			rowRaw[c] = sh.RawInputAt(ref)
+			rowStyles[c] = sh.Grid.GetRecord(ref).StyleID
 		}
-		kept = append(kept, rowRaw)
+		kept = append(kept, keptRow{origRow: r, raws: rowRaw, styles: rowStyles})
 	}
 	if removed == 0 {
 		return 0, nil
@@ -67,15 +79,31 @@ func RemoveDuplicates(wb *workbook.Workbook, hist *command.History, sheetID stri
 	for i := 0; i <= int(n.End.Row-startRow); i++ {
 		r := startRow + int32(i)
 		for c := 0; c < numCols; c++ {
+			ref := coord.CellRef{Row: r, Col: n.Start.Col + int32(c)}
 			raw := ""
+			styleID := style.DefaultStyleID
 			if i < len(kept) {
-				raw = kept[i][c]
+				raw = kept[i].raws[c]
+				styleID = kept[i].styles[c]
+				dRow := r - kept[i].origRow
+				if dRow != 0 && strings.HasPrefix(raw, "=") {
+					if parsed, pErr := parser.Parse(raw); pErr == nil {
+						raw = "=" + ast.ShiftRefs(parsed, dRow, 0).Format()
+					}
+				}
 			}
-			cmds = append(cmds, &command.SetCellInputCommand{
-				SheetID: sheetID,
-				Ref:     coord.CellRef{Row: r, Col: n.Start.Col + int32(c)},
-				Raw:     raw,
-			})
+			cmds = append(cmds,
+				&command.SetCellInputCommand{
+					SheetID: sheetID,
+					Ref:     ref,
+					Raw:     raw,
+				},
+				&command.SetCellStyleIDCommand{
+					SheetID: sheetID,
+					Ref:     ref,
+					StyleID: styleID,
+				},
+			)
 		}
 	}
 	if _, err := hist.Execute(wb, &command.BatchCommand{Name: "Remove Duplicates", Commands: cmds}); err != nil {
@@ -85,6 +113,7 @@ func RemoveDuplicates(wb *workbook.Workbook, hist *command.History, sheetID stri
 }
 
 // TextToColumns splits each cell in the first column of rg by delimiter into adjacent right columns (undoable).
+// Respects CSV-style double quotes and refuses to silently overwrite non-empty adjacent cells.
 func TextToColumns(wb *workbook.Workbook, hist *command.History, sheetID string, rg coord.RangeRef, delimiter string) (int, error) {
 	sh, err := wb.SheetByID(sheetID)
 	if err != nil {
@@ -94,19 +123,37 @@ func TextToColumns(wb *workbook.Workbook, hist *command.History, sheetID string,
 		delimiter = ","
 	}
 	n := rg.Normalize()
-	var cmds []command.Command
+	type splitRow struct {
+		row   int32
+		parts []string
+	}
+	var rows []splitRow
 	maxCols := 0
 	for r := n.Start.Row; r <= n.End.Row; r++ {
 		raw := sh.ValueAt(coord.CellRef{Row: r, Col: n.Start.Col}).DisplayString()
 		if raw == "" {
 			continue
 		}
-		parts := strings.Split(raw, delimiter)
+		parts := splitRespectingQuotes(raw, delimiter)
 		if len(parts) > maxCols {
 			maxCols = len(parts)
 		}
-		for cOff, part := range parts {
+		for cOff := 1; cOff < len(parts); cOff++ {
 			target := coord.CellRef{Row: r, Col: n.Start.Col + int32(cOff)}
+			if !target.Valid() {
+				break
+			}
+			rec := sh.Grid.GetRecord(target)
+			if rec.FormulaID != 0 || rec.Kind != value.KindEmpty {
+				return 0, fmt.Errorf("text to columns: target cell %s is not empty", target)
+			}
+		}
+		rows = append(rows, splitRow{row: r, parts: parts})
+	}
+	var cmds []command.Command
+	for _, sr := range rows {
+		for cOff, part := range sr.parts {
+			target := coord.CellRef{Row: sr.row, Col: n.Start.Col + int32(cOff)}
 			if !target.Valid() {
 				break
 			}
@@ -124,6 +171,20 @@ func TextToColumns(wb *workbook.Workbook, hist *command.History, sheetID string,
 		return 0, err
 	}
 	return maxCols, nil
+}
+
+func splitRespectingQuotes(raw, delimiter string) []string {
+	runes := []rune(delimiter)
+	if len(runes) == 1 {
+		cr := csv.NewReader(strings.NewReader(raw))
+		cr.Comma = runes[0]
+		cr.LazyQuotes = true
+		cr.FieldsPerRecord = -1
+		if fields, err := cr.Read(); err == nil && len(fields) > 0 {
+			return fields
+		}
+	}
+	return strings.Split(raw, delimiter)
 }
 
 // GoalSeekResult reports the numeric solution discovered by GoalSeek.

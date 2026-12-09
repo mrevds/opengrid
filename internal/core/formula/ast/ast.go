@@ -87,6 +87,31 @@ func (r *RangeExpr) Format() string {
 		b.WriteString(coord.QuoteSheetName(r.Sheet))
 		b.WriteByte('!')
 	}
+	// Preserve whole-column (A:A, $A:$C) and whole-row (1:1, $1:$5) syntax instead of expanding to A1:A1048576.
+	if start.Ref.Row == 0 && end.Ref.Row == coord.MaxRows-1 {
+		if start.AbsCol {
+			b.WriteByte('$')
+		}
+		b.WriteString(coord.ColToName(start.Ref.Col))
+		b.WriteByte(':')
+		if end.AbsCol {
+			b.WriteByte('$')
+		}
+		b.WriteString(coord.ColToName(end.Ref.Col))
+		return b.String()
+	}
+	if start.Ref.Col == 0 && end.Ref.Col == coord.MaxCols-1 {
+		if start.AbsRow {
+			b.WriteByte('$')
+		}
+		b.WriteString(strconv.Itoa(int(start.Ref.Row) + 1))
+		b.WriteByte(':')
+		if end.AbsRow {
+			b.WriteByte('$')
+		}
+		b.WriteString(strconv.Itoa(int(end.Ref.Row) + 1))
+		return b.String()
+	}
 	b.WriteString(start.String())
 	b.WriteByte(':')
 	b.WriteString(end.String())
@@ -139,14 +164,67 @@ type CallExpr struct {
 func (*CallExpr) exprNode() {}
 func (c *CallExpr) Format() string {
 	var b strings.Builder
-	b.WriteString(strings.ToUpper(c.Name))
+	name := strings.ToUpper(c.Name)
+	// Preserve lowercase OOXML compatibility prefixes (_xlfn._xlws., _xlfn., _xlws.) required by Excel.
+	if strings.HasPrefix(name, "_XLFN._XLWS.") {
+		name = "_xlfn._xlws." + name[len("_XLFN._XLWS."):]
+	} else if strings.HasPrefix(name, "_XLFN.") {
+		name = "_xlfn." + name[len("_XLFN."):]
+	} else if strings.HasPrefix(name, "_XLWS.") {
+		name = "_xlws." + name[len("_XLWS."):]
+	}
+	b.WriteString(name)
 	b.WriteByte('(')
 	for i, arg := range c.Args {
 		if i > 0 {
-			b.WriteString(", ")
+			b.WriteByte(',')
 		}
 		if arg != nil {
 			b.WriteString(arg.Format())
+		}
+	}
+	b.WriteByte(')')
+	return b.String()
+}
+
+// InvokeExpr represents calling a dynamic expression such as LAMBDA(a,a+1)(2).
+type InvokeExpr struct {
+	Callee Expr
+	Args   []Expr
+}
+
+func (*InvokeExpr) exprNode() {}
+func (c *InvokeExpr) Format() string {
+	var b strings.Builder
+	b.WriteString(c.Callee.Format())
+	b.WriteByte('(')
+	for i, arg := range c.Args {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		if arg != nil {
+			b.WriteString(arg.Format())
+		}
+	}
+	b.WriteByte(')')
+	return b.String()
+}
+
+// UnionExpr represents a parenthesized Excel reference union such as (A1,B1) or (A1:A3,C1:C3).
+type UnionExpr struct {
+	Parts []Expr
+}
+
+func (*UnionExpr) exprNode() {}
+func (u *UnionExpr) Format() string {
+	var b strings.Builder
+	b.WriteByte('(')
+	for i, p := range u.Parts {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		if p != nil {
+			b.WriteString(p.Format())
 		}
 	}
 	b.WriteByte(')')
@@ -191,6 +269,18 @@ func ShiftRefs(expr Expr, dRow, dCol int32) Expr {
 			args[i] = ShiftRefs(a, dRow, dCol)
 		}
 		return &CallExpr{Name: e.Name, Args: args}
+	case *InvokeExpr:
+		args := make([]Expr, len(e.Args))
+		for i, a := range e.Args {
+			args[i] = ShiftRefs(a, dRow, dCol)
+		}
+		return &InvokeExpr{Callee: ShiftRefs(e.Callee, dRow, dCol), Args: args}
+	case *UnionExpr:
+		parts := make([]Expr, len(e.Parts))
+		for i, p := range e.Parts {
+			parts[i] = ShiftRefs(p, dRow, dCol)
+		}
+		return &UnionExpr{Parts: parts}
 	default:
 		return expr
 	}

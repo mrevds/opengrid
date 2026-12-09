@@ -16,6 +16,7 @@ type InsertColsCommand struct {
 
 	evicted        []storage.CellSnapshot
 	evictedMeta    map[int32]workbook.ColProps
+	sheetMetaSnap  workbook.SheetMetadataSnapshot
 	formulaBackups []workbook.FormulaBackup
 }
 
@@ -24,14 +25,17 @@ func (c *InsertColsCommand) Label() string {
 	return fmt.Sprintf("Insert %d Column(s)", c.Count)
 }
 
-// Do shifts columns right and rewrites references across all sheets.
+// Do shifts columns right and rewrites references and sheet metadata across all sheets.
 func (c *InsertColsCommand) Do(wb *workbook.Workbook) (ChangeSet, error) {
 	sh, err := wb.SheetByID(c.SheetID)
 	if err != nil {
 		return ChangeSet{}, err
 	}
+	c.sheetMetaSnap = wb.SnapshotSheetMeta(sh)
+	sh.ClearSpilledValues()
 	c.evicted = sh.Grid.ShiftCols(c.AtCol, c.Count)
 	c.evictedMeta = sh.ShiftColMeta(c.AtCol, c.Count)
+	sh.ShiftMetadata(true, c.AtCol, c.Count)
 	sh.Touch()
 	if wb.Recalc != nil {
 		c.formulaBackups = wb.Recalc.OnStructuralEdit(wb, sh.Name, true, c.AtCol, c.Count)
@@ -40,12 +44,13 @@ func (c *InsertColsCommand) Do(wb *workbook.Workbook) (ChangeSet, error) {
 	return ChangeSet{SheetID: c.SheetID, FullViewport: true}, nil
 }
 
-// Undo shifts columns back left and restores evicted cells and original formulas.
+// Undo shifts columns back left and restores evicted cells, metadata, and original formulas.
 func (c *InsertColsCommand) Undo(wb *workbook.Workbook) (ChangeSet, error) {
 	sh, err := wb.SheetByID(c.SheetID)
 	if err != nil {
 		return ChangeSet{}, err
 	}
+	sh.ClearSpilledValues()
 	restoreFormulaBackups(wb, c.formulaBackups)
 	sh.Grid.ShiftCols(c.AtCol, -c.Count)
 	sh.ShiftColMeta(c.AtCol, -c.Count)
@@ -55,6 +60,7 @@ func (c *InsertColsCommand) Undo(wb *workbook.Workbook) (ChangeSet, error) {
 	for col, p := range c.evictedMeta {
 		sh.ColMeta[col] = p
 	}
+	wb.RestoreSheetMeta(sh, c.sheetMetaSnap)
 	sh.Touch()
 	if wb.Recalc != nil {
 		wb.Recalc.RecalcAll(wb)
@@ -70,6 +76,7 @@ type DeleteColsCommand struct {
 
 	removed        []storage.CellSnapshot
 	removedMeta    map[int32]workbook.ColProps
+	sheetMetaSnap  workbook.SheetMetadataSnapshot
 	formulaBackups []workbook.FormulaBackup
 }
 
@@ -78,14 +85,17 @@ func (c *DeleteColsCommand) Label() string {
 	return fmt.Sprintf("Delete %d Column(s)", c.Count)
 }
 
-// Do removes columns and rewrites formula references across the workbook.
+// Do removes columns and rewrites formula references and sheet metadata across the workbook.
 func (c *DeleteColsCommand) Do(wb *workbook.Workbook) (ChangeSet, error) {
 	sh, err := wb.SheetByID(c.SheetID)
 	if err != nil {
 		return ChangeSet{}, err
 	}
+	c.sheetMetaSnap = wb.SnapshotSheetMeta(sh)
+	sh.ClearSpilledValues()
 	c.removed = sh.Grid.ShiftCols(c.AtCol, -c.Count)
 	c.removedMeta = sh.ShiftColMeta(c.AtCol, -c.Count)
+	sh.ShiftMetadata(true, c.AtCol, -c.Count)
 	sh.Touch()
 	if wb.Recalc != nil {
 		c.formulaBackups = wb.Recalc.OnStructuralEdit(wb, sh.Name, true, c.AtCol, -c.Count)
@@ -94,12 +104,13 @@ func (c *DeleteColsCommand) Do(wb *workbook.Workbook) (ChangeSet, error) {
 	return ChangeSet{SheetID: c.SheetID, FullViewport: true}, nil
 }
 
-// Undo re-inserts deleted columns and restores cells, widths, and formulas.
+// Undo re-inserts deleted columns and restores cells, widths, metadata, and formulas.
 func (c *DeleteColsCommand) Undo(wb *workbook.Workbook) (ChangeSet, error) {
 	sh, err := wb.SheetByID(c.SheetID)
 	if err != nil {
 		return ChangeSet{}, err
 	}
+	sh.ClearSpilledValues()
 	restoreFormulaBackups(wb, c.formulaBackups)
 	sh.Grid.ShiftCols(c.AtCol, c.Count)
 	sh.ShiftColMeta(c.AtCol, c.Count)
@@ -109,6 +120,7 @@ func (c *DeleteColsCommand) Undo(wb *workbook.Workbook) (ChangeSet, error) {
 	for col, p := range c.removedMeta {
 		sh.ColMeta[col] = p
 	}
+	wb.RestoreSheetMeta(sh, c.sheetMetaSnap)
 	sh.Touch()
 	if wb.Recalc != nil {
 		wb.Recalc.RecalcAll(wb)

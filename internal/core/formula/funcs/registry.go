@@ -96,6 +96,7 @@ func NewDefaultRegistry() *Registry {
 	registerMore(r)
 	registerOfficeComplete(r)
 	registerExcel365Wave5(r)
+	registerExcelPopular(r)
 	return r
 }
 
@@ -231,13 +232,13 @@ func Compare(a, b value.Value) int {
 	}
 	switch a.Kind {
 	case value.KindNumber:
+		if value.EqualNumbers(a.Num, b.Num) {
+			return 0
+		}
 		if a.Num < b.Num {
 			return -1
 		}
-		if a.Num > b.Num {
-			return 1
-		}
-		return 0
+		return 1
 	case value.KindString:
 		return strings.Compare(strings.ToLower(a.Str), strings.ToLower(b.Str))
 	case value.KindBool:

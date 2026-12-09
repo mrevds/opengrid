@@ -8,15 +8,21 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
 	"golang.org/x/text/encoding/charmap"
 
 	"opengrid/internal/core/coord"
+	"opengrid/internal/core/numfmt"
+	"opengrid/internal/core/style"
 	"opengrid/internal/core/value"
 	"opengrid/internal/core/workbook"
 )
+
+var utf8BOMBytes = []byte{0xEF, 0xBB, 0xBF}
 
 // ReadOptions configures CSV/TSV import behavior.
 type ReadOptions struct {
@@ -30,15 +36,28 @@ func Read(r io.Reader, opts ReadOptions) (*workbook.Workbook, error) {
 	br := bufio.NewReaderSize(r, 64*1024)
 
 	// Strip optional UTF-8 BOM.
-	if bom, err := br.Peek(3); err == nil && bytes.Equal(bom, []byte{0xEF, 0xBB, 0xBF}) {
+	hasBOM := false
+	if bom, err := br.Peek(3); err == nil && bytes.Equal(bom, utf8BOMBytes) {
 		_, _ = br.Discard(3)
+		hasBOM = true
 	}
 
-	// Auto-detect Windows-1251 (CP1251) when stream contains invalid UTF-8 bytes (e.g. 1C / Russian bank exports).
+	// Auto-detect Windows-1251 (CP1251) when stream contains invalid UTF-8 bytes
+	// (e.g. 1C / Russian bank exports), without misclassifying a valid multi-byte
+	// UTF-8 rune split across the peek boundary.
 	var src io.Reader = br
-	if probe, _ := br.Peek(4096); len(probe) > 0 && !utf8.Valid(probe) {
-		src = charmap.Windows1251.NewDecoder().Reader(br)
-		br = bufio.NewReaderSize(src, 64*1024)
+	if !hasBOM {
+		probe, peekErr := br.Peek(4096)
+		if len(probe) > 0 {
+			validUTF8 := utf8.Valid(probe)
+			if !validUTF8 && !errors.Is(peekErr, io.EOF) {
+				validUTF8 = isValidUTF8Prefix(probe)
+			}
+			if !validUTF8 {
+				src = charmap.Windows1251.NewDecoder().Reader(br)
+				br = bufio.NewReaderSize(src, 64*1024)
+			}
+		}
 	}
 
 	delim := opts.Delimiter
@@ -76,7 +95,7 @@ func Read(r io.Reader, opts ReadOptions) (*workbook.Workbook, error) {
 			if int32(c) >= coord.MaxCols || raw == "" {
 				continue
 			}
-			parsed := value.ParseUserInput(raw)
+			parsed := value.ParseUserInputWithLocale(raw, delim == ';')
 			ref := coord.CellRef{Row: rowIdx, Col: int32(c)}
 			if parsed.IsFormula {
 				rec := sh.Grid.GetRecord(ref)
@@ -98,6 +117,12 @@ func Read(r io.Reader, opts ReadOptions) (*workbook.Workbook, error) {
 
 // Write exports sh to w using the requested delimiter (defaults to ',').
 func Write(w io.Writer, sh *workbook.Sheet, delimiter rune) error {
+	return WriteFormatted(w, nil, sh, delimiter)
+}
+
+// WriteFormatted exports sh to w formatting cells via styles/numfmt when styles is non-nil
+// (so dates export as "15.03.2025", percentages as "15%", and numbers respect their cell format).
+func WriteFormatted(w io.Writer, styles *style.Table, sh *workbook.Sheet, delimiter rune) error {
 	if delimiter == 0 {
 		delimiter = ','
 	}
@@ -113,7 +138,16 @@ func Write(w io.Writer, sh *workbook.Sheet, delimiter rune) error {
 	rowBuf := make([]string, cols)
 	for r := int32(0); r <= bounds.End.Row; r++ {
 		for c := 0; c < cols; c++ {
-			v := sh.ValueAt(coord.CellRef{Row: r, Col: int32(c)})
+			ref := coord.CellRef{Row: r, Col: int32(c)}
+			rec := sh.Grid.GetRecord(ref)
+			v := sh.Grid.RecordToValue(rec)
+			if styles != nil && rec.StyleID != style.DefaultStyleID {
+				st := styles.Get(rec.StyleID)
+				if st.NumFmt != "" && !strings.EqualFold(st.NumFmt, "General") {
+					rowBuf[c] = numfmt.Format(v, st.NumFmt)
+					continue
+				}
+			}
 			rowBuf[c] = v.DisplayString()
 		}
 		if err := cw.Write(rowBuf); err != nil {
@@ -125,6 +159,105 @@ func Write(w io.Writer, sh *workbook.Sheet, delimiter rune) error {
 		return fmt.Errorf("csvio: flush: %w", err)
 	}
 	return nil
+}
+
+// WriteFileAtomic writes sh to path atomically via a temporary file in the same
+// directory, optionally prepending a UTF-8 BOM for Excel on Windows and preserving
+// existing file permissions (or 0644 for new files).
+func WriteFileAtomic(path string, sh *workbook.Sheet, delimiter rune, utf8BOM bool) error {
+	return WriteFileAtomicFormatted(path, nil, sh, delimiter, utf8BOM)
+}
+
+// WriteFileAtomicFormatted writes sh atomically using styles for formatted display output.
+func WriteFileAtomicFormatted(path string, styles *style.Table, sh *workbook.Sheet, delimiter rune, utf8BOM bool) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("csvio: create dir: %w", err)
+	}
+
+	targetPerm := os.FileMode(0o644)
+	if info, err := os.Stat(path); err == nil {
+		targetPerm = info.Mode().Perm()
+	}
+
+	tmp, err := os.CreateTemp(dir, ".opengrid-csv-*.tmp")
+	if err != nil {
+		return fmt.Errorf("csvio: create temp file: %w", err)
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if utf8BOM {
+		if _, err := tmp.Write(utf8BOMBytes); err != nil {
+			_ = tmp.Close()
+			return fmt.Errorf("csvio: write bom: %w", err)
+		}
+	}
+	if err := WriteFormatted(tmp, styles, sh, delimiter); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("csvio: sync: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("csvio: close: %w", err)
+	}
+	if err := os.Chmod(tmpPath, targetPerm); err != nil {
+		return fmt.Errorf("csvio: chmod: %w", err)
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return fmt.Errorf("csvio: atomic rename: %w", err)
+	}
+	cleanup = false
+	return nil
+}
+
+func isValidUTF8Prefix(b []byte) bool {
+	if utf8.Valid(b) {
+		return true
+	}
+	maxTrim := min(3, len(b))
+	for trim := 1; trim <= maxTrim; trim++ {
+		tail := b[len(b)-trim:]
+		if isIncompleteUTF8Start(tail) {
+			return utf8.Valid(b[:len(b)-trim])
+		}
+	}
+	return false
+}
+
+func isIncompleteUTF8Start(tail []byte) bool {
+	if len(tail) == 0 {
+		return false
+	}
+	lead := tail[0]
+	var expected int
+	switch {
+	case lead >= 0xC2 && lead <= 0xDF:
+		expected = 2
+	case lead >= 0xE0 && lead <= 0xEF:
+		expected = 3
+	case lead >= 0xF0 && lead <= 0xF4:
+		expected = 4
+	default:
+		return false
+	}
+	if len(tail) >= expected {
+		return false
+	}
+	for _, c := range tail[1:] {
+		if c&0xC0 != 0x80 {
+			return false
+		}
+	}
+	return true
 }
 
 func detectDelimiter(sample string) rune {

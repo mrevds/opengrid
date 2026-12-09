@@ -45,13 +45,16 @@ func TestAppEndToEndWorkflow(t *testing.T) {
 		t.Errorf("B3 = %q, want 300 (relative shifted formula)", got[[2]int32{2, 1}])
 	}
 
-	// Copy & Paste with relative formula shift.
+	// Copy & Paste: TSV exports evaluated value for external apps, RawTSV preserves formula for internal paste.
 	clip, err := a.CopyRange(sid, 2, 0, 2, 0)
 	if err != nil {
 		t.Fatalf("CopyRange: %v", err)
 	}
-	if clip.TSV != "=SUM(A1:A2)" {
-		t.Errorf("CopyRange TSV = %q, want =SUM(A1:A2)", clip.TSV)
+	if clip.TSV != "30" {
+		t.Errorf("CopyRange TSV = %q, want 30", clip.TSV)
+	}
+	if clip.RawTSV != "=SUM(A1:A2)" {
+		t.Errorf("CopyRange RawTSV = %q, want =SUM(A1:A2)", clip.RawTSV)
 	}
 
 	// Save & reopen .xlsx end-to-end.

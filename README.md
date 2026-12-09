@@ -1,6 +1,15 @@
-# OpenGrid
+<p align="center">
+  <img src="packaging/linux/icons/opengrid.svg" width="92" height="92" alt="OpenGrid Logo" />
+</p>
 
-**OpenGrid** is a fast, clean, open-source desktop spreadsheet editor built with **Go**, **Wails v2**, and **TypeScript + HTML5 Canvas** (zero heavy JS frameworks).
+<h1 align="center">OpenGrid</h1>
+
+<p align="center">
+  <strong>Fast, clean, open-source desktop spreadsheet editor</strong><br/>
+  Built with Go, Wails v2, and TypeScript + HTML5 Canvas (zero heavy JS frameworks)
+</p>
+
+---
 
 Designed with a familiar Microsoft Excel Ribbon interface, native `.xlsx` compatibility, and a pure-Go calculation engine capable of handling `1,048,576 × 16,384` sparse grids at 60 FPS.
 

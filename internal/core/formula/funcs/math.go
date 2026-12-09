@@ -47,6 +47,15 @@ func fnSum(_ Context, args []Arg) value.Value {
 				}
 			}
 		} else if !arg.Omitted {
+			if arg.CellRef != nil {
+				if arg.Scalar.Kind == value.KindError {
+					return arg.Scalar
+				}
+				if arg.Scalar.Kind == value.KindNumber {
+					sum += arg.Scalar.Num
+				}
+				continue
+			}
 			n, errCode := ToNumber(arg.Scalar)
 			if errCode != value.ErrNone {
 				return value.Error(errCode)
@@ -106,6 +115,16 @@ func fnProduct(_ Context, args []Arg) value.Value {
 				}
 			}
 		} else if !arg.Omitted {
+			if arg.CellRef != nil {
+				if arg.Scalar.Kind == value.KindError {
+					return arg.Scalar
+				}
+				if arg.Scalar.Kind == value.KindNumber {
+					prod *= arg.Scalar.Num
+					hasAny = true
+				}
+				continue
+			}
 			n, errCode := ToNumber(arg.Scalar)
 			if errCode != value.ErrNone {
 				return value.Error(errCode)
@@ -176,8 +195,7 @@ func fnRound(_ Context, args []Arg) value.Value {
 	if e2 != value.ErrNone {
 		return value.Error(e2)
 	}
-	factor := math.Pow(10, math.Trunc(digits))
-	return value.Number(math.Round(n*factor) / factor)
+	return value.Number(value.ExcelRound(n, int(math.Trunc(digits))))
 }
 
 func fnRoundUp(_ Context, args []Arg) value.Value {

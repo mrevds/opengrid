@@ -2,6 +2,7 @@
 package xlsxio
 
 import (
+	"bytes"
 	"encoding/base64"
 	"fmt"
 	_ "image/gif"
@@ -16,6 +17,9 @@ import (
 	"github.com/xuri/excelize/v2"
 
 	"opengrid/internal/core/coord"
+	"opengrid/internal/core/formula/ast"
+	"opengrid/internal/core/formula/funcs"
+	"opengrid/internal/core/formula/parser"
 	"opengrid/internal/core/storage"
 	"opengrid/internal/core/style"
 	"opengrid/internal/core/value"
@@ -40,6 +44,12 @@ func ReadFileWithProgress(path, password string, onProgress ProgressFunc) (*work
 	if onProgress != nil {
 		onProgress("Распаковка архива .xlsx...", 10)
 	}
+	var xmlMeta map[int]worksheetXMLMeta
+	if password == "" {
+		if rawBytes, rErr := os.ReadFile(path); rErr == nil {
+			xmlMeta = extractWorksheetXMLMeta(rawBytes)
+		}
+	}
 	var opts []excelize.Options
 	if password != "" {
 		opts = append(opts, excelize.Options{Password: password})
@@ -49,7 +59,7 @@ func ReadFileWithProgress(path, password string, onProgress ProgressFunc) (*work
 		return nil, fmt.Errorf("xlsxio: open %q: %w", path, err)
 	}
 	defer func() { _ = f.Close() }()
-	wb, err := fromExcelize(f, onProgress)
+	wb, err := fromExcelize(f, xmlMeta, onProgress)
 	if err != nil {
 		return nil, err
 	}
@@ -59,12 +69,17 @@ func ReadFileWithProgress(path, password string, onProgress ProgressFunc) (*work
 
 // Read parses an .xlsx stream from r into a Workbook.
 func Read(r io.Reader) (*workbook.Workbook, error) {
-	f, err := excelize.OpenReader(r)
+	rawBytes, err := io.ReadAll(r)
+	if err != nil {
+		return nil, fmt.Errorf("xlsxio: read stream: %w", err)
+	}
+	xmlMeta := extractWorksheetXMLMeta(rawBytes)
+	f, err := excelize.OpenReader(bytes.NewReader(rawBytes))
 	if err != nil {
 		return nil, fmt.Errorf("xlsxio: open reader: %w", err)
 	}
 	defer func() { _ = f.Close() }()
-	return fromExcelize(f, nil)
+	return fromExcelize(f, xmlMeta, nil)
 }
 
 // WriteFileAtomic writes wb to path atomically (write temp file -> sync -> rename).
@@ -74,7 +89,7 @@ func WriteFileAtomic(path string, wb *workbook.Workbook) error {
 
 // WriteFileAtomicWithPassword writes wb atomically, optionally encrypting the .xlsx with password.
 func WriteFileAtomicWithPassword(path string, wb *workbook.Workbook, password string) error {
-	f, err := toExcelize(wb)
+	f, formulaCaches, err := toExcelize(wb)
 	if err != nil {
 		return err
 	}
@@ -83,6 +98,25 @@ func WriteFileAtomicWithPassword(path string, wb *workbook.Workbook, password st
 	var opts []excelize.Options
 	if password != "" {
 		opts = append(opts, excelize.Options{Password: password})
+	}
+
+	var buf bytes.Buffer
+	if err := f.Write(&buf, opts...); err != nil {
+		return fmt.Errorf("xlsxio: serialize xlsx: %w", err)
+	}
+	outBytes := buf.Bytes()
+	if password == "" && len(formulaCaches) > 0 {
+		patched, pErr := patchXLSXFormulaCaches(outBytes, formulaCaches)
+		if pErr != nil {
+			return pErr
+		}
+		outBytes = patched
+	}
+
+	// Preserve existing file permissions or default to 0644 instead of 0600 from os.CreateTemp.
+	targetPerm := os.FileMode(0o644)
+	if info, statErr := os.Stat(path); statErr == nil {
+		targetPerm = info.Mode().Perm()
 	}
 
 	dir := filepath.Dir(path)
@@ -98,7 +132,7 @@ func WriteFileAtomicWithPassword(path string, wb *workbook.Workbook, password st
 		}
 	}()
 
-	if err := f.Write(tmp, opts...); err != nil {
+	if _, err := tmp.Write(outBytes); err != nil {
 		_ = tmp.Close()
 		return fmt.Errorf("xlsxio: write temp xlsx: %w", err)
 	}
@@ -109,6 +143,7 @@ func WriteFileAtomicWithPassword(path string, wb *workbook.Workbook, password st
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("xlsxio: close temp xlsx: %w", err)
 	}
+	_ = os.Chmod(tmpPath, targetPerm)
 	if err := os.Rename(tmpPath, path); err != nil {
 		return fmt.Errorf("xlsxio: rename temp to %q: %w", path, err)
 	}
@@ -118,18 +153,30 @@ func WriteFileAtomicWithPassword(path string, wb *workbook.Workbook, password st
 
 // Write serializes wb into w as an .xlsx archive.
 func Write(w io.Writer, wb *workbook.Workbook) error {
-	f, err := toExcelize(wb)
+	f, formulaCaches, err := toExcelize(wb)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	if err := f.Write(w); err != nil {
+	buf, err := f.WriteToBuffer()
+	if err != nil {
+		return fmt.Errorf("xlsxio: serialize stream: %w", err)
+	}
+	outBytes := buf.Bytes()
+	if len(formulaCaches) > 0 {
+		patched, pErr := patchXLSXFormulaCaches(outBytes, formulaCaches)
+		if pErr != nil {
+			return pErr
+		}
+		outBytes = patched
+	}
+	if _, err := w.Write(outBytes); err != nil {
 		return fmt.Errorf("xlsxio: write stream: %w", err)
 	}
 	return nil
 }
 
-func fromExcelize(f *excelize.File, onProgress ProgressFunc) (*workbook.Workbook, error) {
+func fromExcelize(f *excelize.File, xmlMeta map[int]worksheetXMLMeta, onProgress ProgressFunc) (*workbook.Workbook, error) {
 	sheetNames := f.GetSheetList()
 	if len(sheetNames) == 0 {
 		return workbook.New(), nil
@@ -154,10 +201,11 @@ func fromExcelize(f *excelize.File, onProgress ProgressFunc) (*workbook.Workbook
 			wb.Sheets = append(wb.Sheets, sh)
 		}
 
-		if err := readSheetCells(f, wb, sh, styleCache, onProgress, basePct, nextPct); err != nil {
+		sheetMeta := xmlMeta[idx+1]
+		if err := readSheetCells(f, wb, sh, sheetMeta, styleCache, onProgress, basePct, nextPct); err != nil {
 			return nil, fmt.Errorf("xlsxio: sheet %q: %w", sName, err)
 		}
-		readSheetGeometry(f, sh)
+		readSheetGeometry(f, sh, sheetMeta)
 	}
 
 	activeIdx := f.GetActiveSheetIndex()
@@ -181,10 +229,24 @@ func readSheetCells(
 	f *excelize.File,
 	wb *workbook.Workbook,
 	sh *workbook.Sheet,
+	sheetMeta worksheetXMLMeta,
 	styleCache map[int]uint32,
 	onProgress ProgressFunc,
 	basePct, nextPct int,
 ) error {
+	// Pre-populate dynamic array spill ranges from worksheet XML so secondary cached
+	// spill values are marked Spilled=true and do not cause #SPILL! on RecalcAll.
+	for anchor, rg := range sheetMeta.arraySpills {
+		sh.Spills[anchor] = rg
+	}
+	isSecondarySpillCell := func(ref coord.CellRef) bool {
+		for anchor, rg := range sheetMeta.arraySpills {
+			if ref != anchor && rg.Contains(ref) {
+				return true
+			}
+		}
+		return false
+	}
 	rows, err := f.Rows(sh.Name)
 	if err != nil {
 		return err
@@ -236,6 +298,7 @@ func readSheetCells(
 				if !strings.HasPrefix(formulaStr, "=") {
 					formulaStr = "=" + formulaStr
 				}
+				formulaStr = normalizeImportedFormula(formulaStr)
 				rec.FormulaID = sh.InternFormula(formulaStr)
 			}
 
@@ -243,6 +306,9 @@ func readSheetCells(
 				ct, _ := f.GetCellType(sh.Name, cellAddr)
 				v := parseExcelCellValue(rawVal, ct)
 				sh.Grid.ApplyValue(&rec, v)
+				if formulaStr == "" && isSecondarySpillCell(ref) {
+					rec.Spilled = true
+				}
 			}
 
 			sh.Grid.SetRecord(ref, rec)
@@ -351,7 +417,12 @@ func importStyle(f *excelize.File, wb *workbook.Workbook, excelID int, cache map
 	return sid
 }
 
-func readSheetGeometry(f *excelize.File, sh *workbook.Sheet) {
+func readSheetGeometry(f *excelize.File, sh *workbook.Sheet, sheetMeta worksheetXMLMeta) {
+	if sheetMeta.protected {
+		sh.Protected = true
+	} else if prot, err := f.GetSheetProtection(sh.Name); err == nil && prot != (excelize.SheetProtectionOptions{}) {
+		sh.Protected = true
+	}
 	if merges, err := f.GetMergeCells(sh.Name); err == nil {
 		for _, m := range merges {
 			if rg, err := coord.ParseRangeA1(m.GetStartAxis() + ":" + m.GetEndAxis()); err == nil {
@@ -377,6 +448,9 @@ func readSheetGeometry(f *excelize.File, sh *workbook.Sheet) {
 	}
 	if vis, err := f.GetSheetVisible(sh.Name); err == nil && !vis {
 		sh.Hidden = true
+	}
+	if props, err := f.GetSheetProps(sh.Name); err == nil && props.TabColorRGB != nil && *props.TabColorRGB != "" {
+		sh.TabColor = normalizeHexColor(*props.TabColorRGB)
 	}
 	if bounds, ok := sh.Grid.UsedBounds(); ok {
 		maxCol := min(bounds.End.Col, 256)
@@ -533,40 +607,55 @@ func readSheetGeometry(f *excelize.File, sh *workbook.Sheet) {
 	}
 }
 
-func toExcelize(wb *workbook.Workbook) (*excelize.File, error) {
+func toExcelize(wb *workbook.Workbook) (*excelize.File, map[int]map[string]value.Value, error) {
 	f := excelize.NewFile()
 	styleExportCache := make(map[uint32]int)
+	formulaCaches := make(map[int]map[string]value.Value)
 
 	for i, sh := range wb.Sheets {
 		if i == 0 {
 			if err := f.SetSheetName("Sheet1", sh.Name); err != nil {
-				return nil, fmt.Errorf("xlsxio: rename default sheet: %w", err)
+				return nil, nil, fmt.Errorf("xlsxio: rename default sheet: %w", err)
 			}
 		} else {
 			if _, err := f.NewSheet(sh.Name); err != nil {
-				return nil, fmt.Errorf("xlsxio: create sheet %q: %w", sh.Name, err)
+				return nil, nil, fmt.Errorf("xlsxio: create sheet %q: %w", sh.Name, err)
 			}
 		}
 
 		// Fast StreamWriter export path for giant data sheets (>50,000 cells) without complex overlays.
 		if sh.Grid.Count() > 50_000 && len(sh.Merges) == 0 && len(sh.Charts) == 0 &&
-			len(sh.Comments) == 0 && len(sh.Tables) == 0 && len(sh.Images) == 0 {
+			len(sh.Comments) == 0 && len(sh.Tables) == 0 && len(sh.Images) == 0 && len(sh.Spills) == 0 {
 			if err := writeSheetStreaming(f, wb, sh, styleExportCache); err != nil {
-				return nil, fmt.Errorf("xlsxio: stream write %q: %w", sh.Name, err)
+				return nil, nil, fmt.Errorf("xlsxio: stream write %q: %w", sh.Name, err)
 			}
 		} else {
-			// Write populated cells.
+			sheetCache := make(map[string]value.Value)
 			var writeErr error
 			sh.Grid.ForEach(func(ref coord.CellRef, rec storage.CellRecord) bool {
 				addr := ref.String()
+				v := sh.Grid.RecordToValue(rec)
 				if rec.FormulaID != 0 {
-					raw := strings.TrimPrefix(sh.FormulaByID(rec.FormulaID), "=")
-					if err := f.SetCellFormula(sh.Name, addr, raw); err != nil {
-						writeErr = err
+					// Write formula without pre-calling SetCellStr (which would leave an SST index in <v>).
+					// Exact cached values (<v> and type attr t) are patched into worksheet XML below.
+					raw := normalizeExportedFormula(sh.FormulaByID(rec.FormulaID))
+					if spillRg, isSpill := sh.Spills[ref]; isSpill && spillRg.Start != spillRg.End {
+						fType := excelize.STCellFormulaTypeArray
+						refStr := spillRg.Normalize().String()
+						writeErr = f.SetCellFormula(sh.Name, addr, raw, excelize.FormulaOpts{
+							Type: &fType,
+							Ref:  &refStr,
+						})
+					} else {
+						writeErr = f.SetCellFormula(sh.Name, addr, raw)
+					}
+					if writeErr != nil {
 						return false
 					}
+					if v.Kind != value.KindEmpty {
+						sheetCache[addr] = v
+					}
 				} else {
-					v := sh.Grid.RecordToValue(rec)
 					switch v.Kind {
 					case value.KindNumber:
 						writeErr = f.SetCellFloat(sh.Name, addr, v.Num, -1, 64)
@@ -590,7 +679,10 @@ func toExcelize(wb *workbook.Workbook) (*excelize.File, error) {
 				return true
 			})
 			if writeErr != nil {
-				return nil, fmt.Errorf("xlsxio: write cells on %q: %w", sh.Name, writeErr)
+				return nil, nil, fmt.Errorf("xlsxio: write cells on %q: %w", sh.Name, writeErr)
+			}
+			if len(sheetCache) > 0 {
+				formulaCaches[i+1] = sheetCache
 			}
 		}
 
@@ -765,6 +857,19 @@ func toExcelize(wb *workbook.Workbook) (*excelize.File, error) {
 			})
 		}
 
+		if sh.TabColor != "" {
+			rgb := strings.TrimPrefix(sh.TabColor, "#")
+			if len(rgb) == 6 {
+				full := "FF" + strings.ToUpper(rgb)
+				_ = f.SetSheetProps(sh.Name, &excelize.SheetPropsOptions{TabColorRGB: &full})
+			}
+		}
+		if sh.Protected {
+			_ = f.ProtectSheet(sh.Name, &excelize.SheetProtectionOptions{
+				SelectLockedCells:   true,
+				SelectUnlockedCells: true,
+			})
+		}
 		if sh.Hidden {
 			_ = f.SetSheetVisible(sh.Name, false)
 		}
@@ -783,7 +888,7 @@ func toExcelize(wb *workbook.Workbook) (*excelize.File, error) {
 		})
 	}
 
-	return f, nil
+	return f, formulaCaches, nil
 }
 
 func exportStyle(f *excelize.File, wb *workbook.Workbook, sid uint32, cache map[uint32]int) (int, error) {
@@ -1024,28 +1129,32 @@ func writeSheetStreaming(f *excelize.File, wb *workbook.Workbook, sh *workbook.S
 			}
 			hasAny = true
 			var val any
+			v := sh.Grid.RecordToValue(rec)
+			switch v.Kind {
+			case value.KindNumber:
+				val = v.Num
+			case value.KindString:
+				val = v.Str
+			case value.KindBool:
+				val = v.Bool
+			case value.KindError:
+				val = v.Err.String()
+			}
+			var formulaStr string
 			if rec.FormulaID != 0 {
-				val = sh.FormulaByID(rec.FormulaID)
-			} else {
-				v := sh.Grid.RecordToValue(rec)
-				switch v.Kind {
-				case value.KindNumber:
-					val = v.Num
-				case value.KindString:
-					val = v.Str
-				case value.KindBool:
-					val = v.Bool
-				case value.KindError:
-					val = v.Err.String()
-				}
+				formulaStr = normalizeExportedFormula(sh.FormulaByID(rec.FormulaID))
 			}
+			var eid int
 			if rec.StyleID != style.DefaultStyleID {
-				if eid, sErr := exportStyle(f, wb, rec.StyleID, styleExportCache); sErr == nil && eid > 0 {
-					rowBuf[c] = excelize.Cell{StyleID: eid, Value: val}
-					continue
+				if id, sErr := exportStyle(f, wb, rec.StyleID, styleExportCache); sErr == nil && id > 0 {
+					eid = id
 				}
 			}
-			rowBuf[c] = val
+			if formulaStr != "" || eid > 0 {
+				rowBuf[c] = excelize.Cell{StyleID: eid, Formula: formulaStr, Value: val}
+			} else {
+				rowBuf[c] = val
+			}
 		}
 		if hasAny {
 			anchor := coord.CellRef{Row: r, Col: bounds.Start.Col}.String()
@@ -1055,4 +1164,25 @@ func writeSheetStreaming(f *excelize.File, wb *workbook.Workbook, sh *workbook.S
 		}
 	}
 	return sw.Flush()
+}
+
+func normalizeImportedFormula(raw string) string {
+	if !strings.Contains(strings.ToLower(raw), "_xlfn.") && !strings.Contains(strings.ToLower(raw), "_xlws.") {
+		return raw
+	}
+	parsed, err := parser.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	cleaned := ast.RewriteFuncNames(parsed, funcs.StripXLFNPrefix)
+	return "=" + cleaned.Format()
+}
+
+func normalizeExportedFormula(raw string) string {
+	parsed, err := parser.Parse(raw)
+	if err != nil {
+		return strings.TrimPrefix(raw, "=")
+	}
+	exported := ast.RewriteFuncNames(parsed, funcs.ToXLSXFuncName)
+	return exported.Format()
 }

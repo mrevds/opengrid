@@ -64,6 +64,56 @@ func Tokenize(input string) ([]Token, error) {
 	i := 0
 	n := len(s)
 
+	// Detect whether ';' is used as an argument separator outside quotes and array literals {...}.
+	// When true (RU/EU formulas like =ROUND(1,005;2)), ',' between digits is a decimal point.
+	hasArgSemicolon := false
+	{
+		inStr, inQuote := false, false
+		bDepth := 0
+		for k := 0; k < n; k++ {
+			c := s[k]
+			if inStr {
+				if c == '"' {
+					if k+1 < n && s[k+1] == '"' {
+						k++
+					} else {
+						inStr = false
+					}
+				}
+				continue
+			}
+			if inQuote {
+				if c == '\'' {
+					if k+1 < n && s[k+1] == '\'' {
+						k++
+					} else {
+						inQuote = false
+					}
+				}
+				continue
+			}
+			switch c {
+			case '"':
+				inStr = true
+			case '\'':
+				inQuote = true
+			case '{':
+				bDepth++
+			case '}':
+				if bDepth > 0 {
+					bDepth--
+				}
+			case ';':
+				if bDepth == 0 {
+					hasArgSemicolon = true
+				}
+			}
+		}
+	}
+
+	parenDepth := 0
+	braceDepth := 0
+
 	for i < n {
 		ch := s[i]
 		if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' {
@@ -95,15 +145,23 @@ func Tokenize(input string) ([]Token, error) {
 			tokens = append(tokens, Token{Kind: TokenPercent, Text: "%", Start: offset + start, End: offset + i + 1})
 			i++
 		case '(':
+			parenDepth++
 			tokens = append(tokens, Token{Kind: TokenLParen, Text: "(", Start: offset + start, End: offset + i + 1})
 			i++
 		case ')':
+			if parenDepth > 0 {
+				parenDepth--
+			}
 			tokens = append(tokens, Token{Kind: TokenRParen, Text: ")", Start: offset + start, End: offset + i + 1})
 			i++
 		case '{':
+			braceDepth++
 			tokens = append(tokens, Token{Kind: TokenLBrace, Text: "{", Start: offset + start, End: offset + i + 1})
 			i++
 		case '}':
+			if braceDepth > 0 {
+				braceDepth--
+			}
 			tokens = append(tokens, Token{Kind: TokenRBrace, Text: "}", Start: offset + start, End: offset + i + 1})
 			i++
 		case '[':
@@ -220,6 +278,12 @@ func Tokenize(input string) ([]Token, error) {
 					for i < n && isDigit(s[i]) {
 						i++
 					}
+				} else if i < n && s[i] == ',' && i+1 < n && isDigit(s[i+1]) && braceDepth == 0 && (hasArgSemicolon || parenDepth == 0) {
+					// Support RU/EU decimal comma in formulas (e.g. =A1*1,5 or =ROUND(1,005;2)).
+					i++
+					for i < n && isDigit(s[i]) {
+						i++
+					}
 				}
 				if i < n && (s[i] == 'e' || s[i] == 'E') {
 					expPos := i
@@ -235,7 +299,8 @@ func Tokenize(input string) ([]Token, error) {
 						i = expPos
 					}
 				}
-				tokens = append(tokens, Token{Kind: TokenNumber, Text: s[start:i], Start: offset + start, End: offset + i})
+				numText := strings.Replace(s[start:i], ",", ".", 1)
+				tokens = append(tokens, Token{Kind: TokenNumber, Text: numText, Start: offset + start, End: offset + i})
 			} else if isIdentStart(ch) {
 				for i < n && isIdentPart(s[i]) {
 					i++

@@ -54,29 +54,38 @@ type parsedFormula struct {
 // dynamic array spilling (#SPILL!), cycle detection (#CYCLE!), structural reference rewriting,
 // and level-parallel topological recalculation.
 type Engine struct {
-	evaluator    *eval.Evaluator
-	AutoRecalc   bool
-	Iterative    bool
-	MaxIter      int
-	MaxChange    float64
-	formulas     map[CellKey]*parsedFormula
-	directRev    map[CellKey]map[CellKey]struct{}
-	rangeBuckets map[chunkBucketKey][]rangeSub
-	volatiles    map[CellKey]struct{}
+	evaluator     *eval.Evaluator
+	AutoRecalc    bool
+	Iterative     bool
+	MaxIter       int
+	MaxChange     float64
+	formulas      map[CellKey]*parsedFormula
+	directRev     map[CellKey]map[CellKey]struct{}
+	rangeBuckets  map[chunkBucketKey][]rangeSub
+	volatiles     map[CellKey]struct{}
+	blockedSpills map[CellKey]struct{}
 }
 
 // NewEngine creates a formula dependency and recalculation engine.
 func NewEngine(reg *funcs.Registry) *Engine {
 	return &Engine{
-		evaluator:    eval.New(reg),
-		AutoRecalc:   true,
-		MaxIter:      100,
-		MaxChange:    1e-5,
-		formulas:     make(map[CellKey]*parsedFormula),
-		directRev:    make(map[CellKey]map[CellKey]struct{}),
-		rangeBuckets: make(map[chunkBucketKey][]rangeSub),
-		volatiles:    make(map[CellKey]struct{}),
+		evaluator:     eval.New(reg),
+		AutoRecalc:    true,
+		MaxIter:       100,
+		MaxChange:     1e-5,
+		formulas:      make(map[CellKey]*parsedFormula),
+		directRev:     make(map[CellKey]map[CellKey]struct{}),
+		rangeBuckets:  make(map[chunkBucketKey][]rangeSub),
+		volatiles:     make(map[CellKey]struct{}),
+		blockedSpills: make(map[CellKey]struct{}),
 	}
+}
+
+// SetAutoRecalc toggles automatic per-cell recalculation and returns the previous setting.
+func (e *Engine) SetAutoRecalc(enabled bool) bool {
+	prev := e.AutoRecalc
+	e.AutoRecalc = enabled
+	return prev
 }
 
 // Evaluator returns the underlying AST evaluator.
@@ -91,9 +100,19 @@ func (e *Engine) OnCellChanged(wb *workbook.Workbook, sheetID string, ref coord.
 	key := CellKey{SheetID: sheetID, Ref: ref}
 
 	// If a previously spilling formula was overwritten or deleted, clear its old spill cells first.
+	var clearedRefs []coord.CellRef
+	var spillAnchors []CellKey
 	if sh, err := wb.SheetByID(sheetID); err == nil {
 		if rec := sh.Grid.GetRecord(ref); rec.FormulaID == 0 {
-			clearSpillCells(sh, ref)
+			clearedRefs = clearSpillCells(sh, ref)
+			delete(e.blockedSpills, key)
+		}
+		// If ref lies inside another formula's spill range, that anchor must re-evaluate
+		// (so writing user data into a spill cell triggers #SPILL! instead of getting silently overwritten).
+		for anchor, rg := range sh.Spills {
+			if anchor != ref && rg.Normalize().Contains(ref) {
+				spillAnchors = append(spillAnchors, CellKey{SheetID: sheetID, Ref: anchor})
+			}
 		}
 	}
 
@@ -102,6 +121,60 @@ func (e *Engine) OnCellChanged(wb *workbook.Workbook, sheetID string, ref coord.
 		return nil
 	}
 	dirty := e.collectDirty(key)
+	for _, sa := range spillAnchors {
+		for k := range e.collectDirty(sa) {
+			dirty[k] = struct{}{}
+		}
+	}
+	for _, cr := range clearedRefs {
+		for k := range e.collectDirty(CellKey{SheetID: sheetID, Ref: cr}) {
+			dirty[k] = struct{}{}
+		}
+	}
+	return e.recalcDirty(wb, dirty, sheetID)
+}
+
+// OnCellsChanged recalculates the union of dependents for a batch of edited cells in one partial pass
+// (avoiding a full-workbook RecalcAll on multi-cell edits like Paste or Delete).
+func (e *Engine) OnCellsChanged(wb *workbook.Workbook, sheetID string, refs []coord.CellRef) []coord.CellRef {
+	if len(refs) == 0 {
+		return nil
+	}
+	dirty := make(map[CellKey]struct{})
+	sh, _ := wb.SheetByID(sheetID)
+
+	for _, ref := range refs {
+		key := CellKey{SheetID: sheetID, Ref: ref}
+		var clearedRefs []coord.CellRef
+		if sh != nil {
+			if rec := sh.Grid.GetRecord(ref); rec.FormulaID == 0 {
+				clearedRefs = clearSpillCells(sh, ref)
+				delete(e.blockedSpills, key)
+			}
+			for anchor, rg := range sh.Spills {
+				if anchor != ref && rg.Normalize().Contains(ref) {
+					for k := range e.collectDirty(CellKey{SheetID: sheetID, Ref: anchor}) {
+						dirty[k] = struct{}{}
+					}
+				}
+			}
+		}
+		e.syncCellFormula(wb, key)
+		if !e.AutoRecalc {
+			continue
+		}
+		for k := range e.collectDirty(key) {
+			dirty[k] = struct{}{}
+		}
+		for _, cr := range clearedRefs {
+			for k := range e.collectDirty(CellKey{SheetID: sheetID, Ref: cr}) {
+				dirty[k] = struct{}{}
+			}
+		}
+	}
+	if !e.AutoRecalc || len(dirty) == 0 {
+		return nil
+	}
 	return e.recalcDirty(wb, dirty, sheetID)
 }
 
@@ -224,6 +297,22 @@ func (e *Engine) OnStructuralEdit(wb *workbook.Workbook, targetSheetName string,
 			sh.Touch()
 		}
 	}
+
+	// Also shift workbook-level Named Ranges referencing targetSheetName (or unqualified).
+	for name, refersTo := range wb.Names {
+		raw := refersTo
+		if !strings.HasPrefix(raw, "=") {
+			raw = "=" + raw
+		}
+		parsed, err := parser.Parse(raw)
+		if err != nil {
+			continue
+		}
+		rewritten, changed := ast.RewriteForStructuralEdit(parsed, targetSheetName, targetSheetName, axis, atIndex, delta)
+		if changed {
+			wb.Names[name] = rewritten.Format()
+		}
+	}
 	return backups
 }
 
@@ -233,6 +322,7 @@ func (e *Engine) RecalcAll(wb *workbook.Workbook) {
 	clear(e.directRev)
 	clear(e.rangeBuckets)
 	clear(e.volatiles)
+	clear(e.blockedSpills)
 
 	allFormulas := make(map[CellKey]struct{})
 	for _, sh := range wb.Sheets {
@@ -319,6 +409,7 @@ func (e *Engine) removeEdges(key CellKey) {
 		})
 	}
 	delete(e.volatiles, key)
+	delete(e.blockedSpills, key)
 	delete(e.formulas, key)
 }
 
@@ -431,6 +522,15 @@ func (e *Engine) extractDeps(wb *workbook.Workbook, owner CellKey, expr ast.Expr
 		for _, a := range n.Args {
 			e.extractDeps(wb, owner, a, pf)
 		}
+	case *ast.InvokeExpr:
+		e.extractDeps(wb, owner, n.Callee, pf)
+		for _, a := range n.Args {
+			e.extractDeps(wb, owner, a, pf)
+		}
+	case *ast.UnionExpr:
+		for _, p := range n.Parts {
+			e.extractDeps(wb, owner, p, pf)
+		}
 	}
 }
 
@@ -454,6 +554,13 @@ func (e *Engine) collectDirty(root CellKey) map[CellKey]struct{} {
 	}
 	for vk := range e.volatiles {
 		enqueue(vk)
+	}
+	// Re-evaluate any previously blocked #SPILL! formulas on the same sheet so clearing
+	// an obstructing cell automatically recovers the spill without manual F9.
+	for bk := range e.blockedSpills {
+		if bk.SheetID == root.SheetID {
+			enqueue(bk)
+		}
 	}
 
 	for len(queue) > 0 {
@@ -491,6 +598,10 @@ func (e *Engine) dependentsOf(src CellKey) []CellKey {
 // recalcDirty groups acyclic nodes into topological levels (Kahn's algorithm) so independent
 // nodes on large levels can evaluate in parallel, applies dynamic array spills, and marks cycles #CYCLE!.
 func (e *Engine) recalcDirty(wb *workbook.Workbook, dirty map[CellKey]struct{}, filterSheetID string) []coord.CellRef {
+	return e.recalcDirtyDepth(wb, dirty, filterSheetID, 0)
+}
+
+func (e *Engine) recalcDirtyDepth(wb *workbook.Workbook, dirty map[CellKey]struct{}, filterSheetID string, depth int) []coord.CellRef {
 	if len(dirty) == 0 {
 		return nil
 	}
@@ -517,6 +628,7 @@ func (e *Engine) recalcDirty(wb *workbook.Workbook, dirty map[CellKey]struct{}, 
 	}
 
 	var affected []coord.CellRef
+	var spillTouched []CellKey
 	processed := 0
 
 	applyScalar := func(k CellKey, v value.Value) {
@@ -524,7 +636,10 @@ func (e *Engine) recalcDirty(wb *workbook.Workbook, dirty map[CellKey]struct{}, 
 		if err != nil {
 			return
 		}
-		clearSpillCells(sh, k.Ref)
+		for _, cr := range clearSpillCells(sh, k.Ref) {
+			spillTouched = append(spillTouched, CellKey{SheetID: k.SheetID, Ref: cr})
+		}
+		delete(e.blockedSpills, k)
 		sh.Grid.SetValue(k.Ref, v)
 		sh.Touch()
 		if filterSheetID == "" || k.SheetID == filterSheetID {
@@ -537,8 +652,11 @@ func (e *Engine) recalcDirty(wb *workbook.Workbook, dirty map[CellKey]struct{}, 
 		if err != nil {
 			return
 		}
-		clearSpillCells(sh, k.Ref)
+		for _, cr := range clearSpillCells(sh, k.Ref) {
+			spillTouched = append(spillTouched, CellKey{SheetID: k.SheetID, Ref: cr})
+		}
 		if !res.IsArray || (res.Array.Rows <= 1 && res.Array.Cols <= 1) {
+			delete(e.blockedSpills, k)
 			sh.Grid.SetValue(k.Ref, res.AsScalar())
 			sh.Touch()
 			if filterSheetID == "" || k.SheetID == filterSheetID {
@@ -554,6 +672,7 @@ func (e *Engine) recalcDirty(wb *workbook.Workbook, dirty map[CellKey]struct{}, 
 			Col: k.Ref.Col + int32(mat.Cols) - 1,
 		}
 		if !endRef.Valid() {
+			e.blockedSpills[k] = struct{}{}
 			sh.Grid.SetValue(k.Ref, value.Error(value.ErrSpill))
 			sh.Touch()
 			return
@@ -566,6 +685,7 @@ func (e *Engine) recalcDirty(wb *workbook.Workbook, dirty map[CellKey]struct{}, 
 				target := coord.CellRef{Row: k.Ref.Row + int32(r), Col: k.Ref.Col + int32(c)}
 				rec := sh.Grid.GetRecord(target)
 				if rec.FormulaID != 0 || rec.Kind != value.KindEmpty {
+					e.blockedSpills[k] = struct{}{}
 					sh.Grid.SetValue(k.Ref, value.Error(value.ErrSpill))
 					sh.Touch()
 					if filterSheetID == "" || k.SheetID == filterSheetID {
@@ -576,11 +696,17 @@ func (e *Engine) recalcDirty(wb *workbook.Workbook, dirty map[CellKey]struct{}, 
 			}
 		}
 
-		// Commit spilled matrix!
+		// Commit spilled matrix and record all secondary spill cells for downstream propagation!
+		delete(e.blockedSpills, k)
 		for r := 0; r < mat.Rows; r++ {
 			for c := 0; c < mat.Cols; c++ {
 				target := coord.CellRef{Row: k.Ref.Row + int32(r), Col: k.Ref.Col + int32(c)}
-				sh.Grid.SetValue(target, mat.At(r, c))
+				if r == 0 && c == 0 {
+					sh.Grid.SetValue(target, mat.At(r, c))
+				} else {
+					sh.Grid.SetSpilledValue(target, mat.At(r, c))
+					spillTouched = append(spillTouched, CellKey{SheetID: k.SheetID, Ref: target})
+				}
 				if filterSheetID == "" || k.SheetID == filterSheetID {
 					affected = append(affected, target)
 				}
@@ -725,14 +851,48 @@ func (e *Engine) recalcDirty(wb *workbook.Workbook, dirty map[CellKey]struct{}, 
 		}
 	}
 
+	// Propagate changes from cells written/cleared by dynamic array spills to their dependents!
+	if len(spillTouched) > 0 && depth < 8 {
+		nextDirty := make(map[CellKey]struct{})
+		for _, tk := range spillTouched {
+			for _, dep := range e.dependentsOf(tk) {
+				if _, already := dirty[dep]; already {
+					// Still re-evaluate if dep depends on a cell that was just spilled!
+					nextDirty[dep] = struct{}{}
+					continue
+				}
+				nextDirty[dep] = struct{}{}
+			}
+		}
+		if len(nextDirty) > 0 {
+			// Expand transitive dependents of nextDirty.
+			queue := make([]CellKey, 0, len(nextDirty))
+			for k := range nextDirty {
+				queue = append(queue, k)
+			}
+			for len(queue) > 0 {
+				cur := queue[0]
+				queue = queue[1:]
+				for _, nxt := range e.dependentsOf(cur) {
+					if _, seen := nextDirty[nxt]; !seen {
+						nextDirty[nxt] = struct{}{}
+						queue = append(queue, nxt)
+					}
+				}
+			}
+			affected = append(affected, e.recalcDirtyDepth(wb, nextDirty, filterSheetID, depth+1)...)
+		}
+	}
+
 	return affected
 }
 
-func clearSpillCells(sh *workbook.Sheet, anchor coord.CellRef) {
+func clearSpillCells(sh *workbook.Sheet, anchor coord.CellRef) []coord.CellRef {
 	rg, ok := sh.Spills[anchor]
 	if !ok {
-		return
+		return nil
 	}
+	var cleared []coord.CellRef
 	n := rg.Normalize()
 	for r := n.Start.Row; r <= n.End.Row; r++ {
 		for c := n.Start.Col; c <= n.End.Col; c++ {
@@ -741,12 +901,14 @@ func clearSpillCells(sh *workbook.Sheet, anchor coord.CellRef) {
 				continue
 			}
 			rec := sh.Grid.GetRecord(ref)
-			if rec.FormulaID == 0 {
+			if rec.FormulaID == 0 && rec.Spilled {
 				sh.Grid.SetValue(ref, value.Empty())
+				cleared = append(cleared, ref)
 			}
 		}
 	}
 	delete(sh.Spills, anchor)
+	return cleared
 }
 
 func forEachChunkInRange(sheetID string, rg coord.RangeRef, fn func(chunkBucketKey)) {

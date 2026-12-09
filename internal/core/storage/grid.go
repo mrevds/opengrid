@@ -115,8 +115,18 @@ func (g *SparseGrid) RecordToValue(rec CellRecord) value.Value {
 }
 
 // SetValue updates the value fields of ref while preserving its StyleID and FormulaID.
+// Writing a direct value always clears the Spilled flag so user edits are never wiped as spill cache.
 func (g *SparseGrid) SetValue(ref coord.CellRef, v value.Value) {
 	rec := g.GetRecord(ref)
+	rec.Spilled = false
+	g.ApplyValue(&rec, v)
+	g.SetRecord(ref, rec)
+}
+
+// SetSpilledValue writes a secondary dynamic-array spilled value at ref, marking Spilled=true.
+func (g *SparseGrid) SetSpilledValue(ref coord.CellRef, v value.Value) {
+	rec := g.GetRecord(ref)
+	rec.Spilled = true
 	g.ApplyValue(&rec, v)
 	g.SetRecord(ref, rec)
 }

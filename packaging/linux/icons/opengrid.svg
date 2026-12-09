@@ -1,16 +1,25 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#1d4ed8"/>
-      <stop offset="100%" stop-color="#0ea5e9"/>
+    <linearGradient id="og-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fbbf24"/>
+      <stop offset="55%" stop-color="#d97706"/>
+      <stop offset="100%" stop-color="#92400e"/>
+    </linearGradient>
+    <linearGradient id="og-tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#b45309"/>
+      <stop offset="100%" stop-color="#78350f"/>
     </linearGradient>
   </defs>
-  <rect width="128" height="128" rx="24" fill="url(#bg)"/>
-  <g stroke="#ffffff" stroke-width="5" fill="none" stroke-linecap="round">
-    <rect x="24" y="26" width="80" height="76" rx="8" fill="rgba(255,255,255,0.12)"/>
-    <line x1="24" y1="50" x2="104" y2="50"/>
-    <line x1="24" y1="76" x2="104" y2="76"/>
-    <line x1="56" y1="26" x2="56" y2="102"/>
-    <line x1="80" y1="26" x2="80" y2="102"/>
+  <!-- Back layered sheet -->
+  <rect x="34" y="14" width="84" height="100" rx="16" fill="url(#og-bg)"/>
+  <rect x="34" y="48" width="84" height="33" fill="#b45309" fill-opacity="0.45"/>
+  <rect x="34" y="81" width="84" height="33" rx="16" fill="#78350f" fill-opacity="0.65"/>
+  <rect x="76" y="14" width="42" height="100" rx="16" fill="#000000" fill-opacity="0.1"/>
+  <!-- Front elevated Copper Tile with crisp grid -->
+  <rect x="10" y="32" width="64" height="64" rx="15" fill="url(#og-tile)" stroke="#fef3c7" stroke-opacity="0.28" stroke-width="2.5"/>
+  <g stroke="#ffffff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="25" y="47" width="34" height="34" rx="5"/>
+    <line x1="25" y1="64" x2="59" y2="64"/>
+    <line x1="42" y1="47" x2="42" y2="81"/>
   </g>
 </svg>

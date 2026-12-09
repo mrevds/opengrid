@@ -1,5 +1,150 @@
 import type { CellStyle, SortKeyDTO, StylePatch } from "../bridge/types";
 
+export type UnsavedChoice = "save" | "discard" | "cancel";
+
+export function openUnsavedChangesModal(actionDesc: string): Promise<UnsavedChoice> {
+  return new Promise((resolve) => {
+    const backdrop = document.createElement("div");
+    backdrop.className = "og-modal-backdrop";
+
+    const card = document.createElement("div");
+    card.className = "og-modal-card";
+
+    const head = document.createElement("div");
+    head.className = "og-modal-head";
+    const titleEl = document.createElement("span");
+    titleEl.textContent = "Несохранённые изменения";
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "og-btn og-btn-sm";
+    closeBtn.textContent = "✕";
+    head.append(titleEl, closeBtn);
+
+    const body = document.createElement("div");
+    body.className = "og-modal-body";
+    const msgEl = document.createElement("p");
+    msgEl.style.margin = "4px 0";
+    msgEl.style.lineHeight = "1.45";
+    msgEl.textContent = `В текущей книге есть несохранённые изменения. Сохранить их перед действием «${actionDesc}»?`;
+    body.appendChild(msgEl);
+
+    const footer = document.createElement("div");
+    footer.className = "og-modal-footer";
+    const discardBtn = document.createElement("button");
+    discardBtn.type = "button";
+    discardBtn.className = "og-btn og-btn-danger";
+    discardBtn.textContent = "Не сохранять";
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "og-btn";
+    cancelBtn.textContent = "Отмена";
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "og-btn og-btn-primary";
+    saveBtn.textContent = "Сохранить";
+    footer.append(discardBtn, cancelBtn, saveBtn);
+
+    const finish = (choice: UnsavedChoice): void => {
+      window.removeEventListener("keydown", onKeyDown);
+      backdrop.remove();
+      resolve(choice);
+    };
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        finish("cancel");
+      }
+      // Deliberately do NOT intercept Enter globally so pressing Enter activates
+      // whichever button currently holds focus (Cancel/Save), never discarding by accident.
+    };
+
+    closeBtn.addEventListener("click", () => { finish("cancel"); });
+    cancelBtn.addEventListener("click", () => { finish("cancel"); });
+    discardBtn.addEventListener("click", () => { finish("discard"); });
+    saveBtn.addEventListener("click", () => { finish("save"); });
+    backdrop.addEventListener("click", (e) => {
+      if (e.target === backdrop) finish("cancel");
+    });
+    window.addEventListener("keydown", onKeyDown);
+
+    card.append(head, body, footer);
+    backdrop.appendChild(card);
+    document.body.appendChild(backdrop);
+    saveBtn.focus();
+  });
+}
+
+export function openConfirmModal(opts: {
+  title: string;
+  message: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  danger?: boolean;
+}): Promise<boolean> {
+  return new Promise((resolve) => {
+    const backdrop = document.createElement("div");
+    backdrop.className = "og-modal-backdrop";
+
+    const card = document.createElement("div");
+    card.className = "og-modal-card";
+
+    const head = document.createElement("div");
+    head.className = "og-modal-head";
+    const titleEl = document.createElement("span");
+    titleEl.textContent = opts.title;
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "og-btn og-btn-sm";
+    closeBtn.textContent = "✕";
+    head.append(titleEl, closeBtn);
+
+    const body = document.createElement("div");
+    body.className = "og-modal-body";
+    const msgEl = document.createElement("p");
+    msgEl.style.margin = "4px 0";
+    msgEl.style.lineHeight = "1.45";
+    msgEl.textContent = opts.message;
+    body.appendChild(msgEl);
+
+    const footer = document.createElement("div");
+    footer.className = "og-modal-footer";
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "og-btn";
+    cancelBtn.textContent = opts.cancelLabel ?? "Отмена";
+    const okBtn = document.createElement("button");
+    okBtn.type = "button";
+    okBtn.className = opts.danger ? "og-btn og-btn-danger" : "og-btn og-btn-primary";
+    okBtn.textContent = opts.confirmLabel ?? "Продолжить";
+    footer.append(cancelBtn, okBtn);
+
+    const finish = (accepted: boolean): void => {
+      window.removeEventListener("keydown", onKeyDown);
+      backdrop.remove();
+      resolve(accepted);
+    };
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        finish(false);
+      }
+    };
+
+    closeBtn.addEventListener("click", () => { finish(false); });
+    cancelBtn.addEventListener("click", () => { finish(false); });
+    okBtn.addEventListener("click", () => { finish(true); });
+    backdrop.addEventListener("click", (e) => {
+      if (e.target === backdrop) finish(false);
+    });
+    window.addEventListener("keydown", onKeyDown);
+
+    card.append(head, body, footer);
+    backdrop.appendChild(card);
+    document.body.appendChild(backdrop);
+    cancelBtn.focus();
+  });
+}
+
 export function openInputModal(opts: {
   title: string;
   label: string;

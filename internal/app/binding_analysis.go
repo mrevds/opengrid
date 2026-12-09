@@ -65,6 +65,9 @@ func (a *App) AutoFitCol(sheetID string, col int32) (dto.MutationResponse, error
 func (a *App) InsertCols(sheetID string, atCol, count int32) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if err := a.checkSheetEditableLocked(sheetID); err != nil {
+		return dto.MutationResponse{}, err
+	}
 	cs, err := a.history.Execute(a.wb, &command.InsertColsCommand{SheetID: sheetID, AtCol: atCol, Count: count})
 	if err != nil {
 		return dto.MutationResponse{}, err
@@ -76,6 +79,9 @@ func (a *App) InsertCols(sheetID string, atCol, count int32) (dto.MutationRespon
 func (a *App) DeleteCols(sheetID string, atCol, count int32) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if err := a.checkSheetEditableLocked(sheetID); err != nil {
+		return dto.MutationResponse{}, err
+	}
 	cs, err := a.history.Execute(a.wb, &command.DeleteColsCommand{SheetID: sheetID, AtCol: atCol, Count: count})
 	if err != nil {
 		return dto.MutationResponse{}, err
@@ -109,6 +115,10 @@ func (a *App) SetColHidden(sheetID string, col int32, hidden bool) (dto.Mutation
 func (a *App) SetComment(sheetID string, row, col int32, text string) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	ref := coord.CellRef{Row: row, Col: col}
+	if err := a.checkRangeEditableLocked(sheetID, coord.RangeRef{Start: ref, End: ref}); err != nil {
+		return dto.MutationResponse{}, err
+	}
 	cs, err := a.history.Execute(a.wb, &command.SetCommentCommand{
 		SheetID: sheetID,
 		Ref:     coord.CellRef{Row: row, Col: col},
@@ -124,6 +134,10 @@ func (a *App) SetComment(sheetID string, row, col int32, text string) (dto.Mutat
 func (a *App) CopyFormatRange(sheetID string, srcR, srcC, r1, c1, r2, c2 int32) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	rg := coord.RangeRef{Start: coord.CellRef{Row: r1, Col: c1}, End: coord.CellRef{Row: r2, Col: c2}}
+	if err := a.checkRangeEditableLocked(sheetID, rg); err != nil {
+		return dto.MutationResponse{}, err
+	}
 	sh, err := a.wb.SheetByID(sheetID)
 	if err != nil {
 		return dto.MutationResponse{}, err
@@ -171,6 +185,10 @@ func (a *App) PasteSpecial(sheetID string, startRow, startCol int32, tsv, mode s
 		matrix = trans
 	}
 
+	sh, err := a.wb.SheetByID(sheetID)
+	if err != nil {
+		return dto.MutationResponse{}, err
+	}
 	var cmds []command.Command
 	for rOff, row := range matrix {
 		for cOff, raw := range row {
@@ -178,9 +196,15 @@ func (a *App) PasteSpecial(sheetID string, startRow, startCol int32, tsv, mode s
 			if !ref.Valid() {
 				continue
 			}
+			if sh.Protected && !sh.UnlockedCells[ref] {
+				return dto.MutationResponse{}, fmt.Errorf("лист «%s» защищён: ячейка %s заблокирована", sh.Name, ref)
+			}
 			val := raw
 			if mode == "values" && strings.HasPrefix(val, "=") {
 				val = "'" + val
+			}
+			if vErr := analysis.ValidateInput(a.wb, sheetID, sh.Validations, ref, val); vErr != nil {
+				return dto.MutationResponse{}, vErr
 			}
 			cmds = append(cmds, &command.SetCellInputCommand{SheetID: sheetID, Ref: ref, Raw: val})
 		}
@@ -211,6 +235,9 @@ func (a *App) ReplaceInSheet(sheetID, findText, replaceText string, matchCase, w
 
 	cmds := make([]command.Command, 0, len(hits))
 	for _, h := range hits {
+		if sh.Protected && !sh.UnlockedCells[h.Ref] {
+			return dto.MutationResponse{}, fmt.Errorf("лист «%s» защищён: ячейка %s заблокирована", sh.Name, h.Ref)
+		}
 		orig := sh.RawInputAt(h.Ref)
 		var next string
 		if wholeCell {
@@ -219,6 +246,9 @@ func (a *App) ReplaceInSheet(sheetID, findText, replaceText string, matchCase, w
 			next = strings.ReplaceAll(orig, findText, replaceText)
 		} else {
 			next = replaceCaseInsensitive(orig, findText, replaceText)
+		}
+		if vErr := analysis.ValidateInput(a.wb, sheetID, sh.Validations, h.Ref, next); vErr != nil {
+			return dto.MutationResponse{}, vErr
 		}
 		cmds = append(cmds, &command.SetCellInputCommand{SheetID: sheetID, Ref: h.Ref, Raw: next})
 	}
@@ -456,21 +486,24 @@ func (a *App) DeleteChart(sheetID, chartID string) {
 
 // --- Name Manager ---
 
-// DefineName adds or updates a workbook-level named range or constant.
+// DefineName adds or updates a workbook-level named range or constant (undoable).
 func (a *App) DefineName(name, refersTo string) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if err := a.wb.DefineName(name, refersTo); err != nil {
+	cs, err := a.history.Execute(a.wb, &command.DefineNameCommand{Name: name, RefersTo: refersTo})
+	if err != nil {
 		return dto.MutationResponse{}, err
 	}
-	return a.mutationRespLocked(a.wb.ActiveSheetID, true), nil
+	return a.mutationRespLocked(cs.SheetID, true), nil
 }
 
-// DeleteName deletes a defined name.
+// DeleteName deletes a defined name (undoable).
 func (a *App) DeleteName(name string) dto.MutationResponse {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.wb.DeleteName(name)
+	if cs, err := a.history.Execute(a.wb, &command.DeleteNameCommand{Name: name}); err == nil {
+		return a.mutationRespLocked(cs.SheetID, true)
+	}
 	return a.mutationRespLocked(a.wb.ActiveSheetID, true)
 }
 
@@ -535,6 +568,9 @@ func (a *App) RunSQL(sqlText string, materialize bool) (dto.SQLQueryResponse, er
 func (a *App) RunMacro(sheetID, source string) (dto.MacroResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if err := a.checkSheetEditableLocked(sheetID); err != nil {
+		return dto.MacroResponse{}, err
+	}
 	out, err := analysis.RunMacro(a.wb, a.history, sheetID, source)
 	if err != nil {
 		return dto.MacroResponse{}, err

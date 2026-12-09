@@ -104,24 +104,17 @@ func (a *App) SaveFile(path string) (dto.MutationResponse, error) {
 		defer wailsruntime.EventsEmit(a.ctx, "opengrid:progress", ProgressEvent{Active: false, Percent: 100})
 	}
 
+	prevPath := a.wb.FilePath
 	ext := strings.ToLower(filepath.Ext(target))
+	isCSVExport := ext == ".csv" || ext == ".tsv"
 	switch ext {
 	case ".csv", ".tsv":
-		f, err := os.Create(target)
-		if err != nil {
-			return dto.MutationResponse{}, fmt.Errorf("app: create %q: %w", target, err)
-		}
 		delim := ','
 		if ext == ".tsv" {
 			delim = '\t'
 		}
-		writeErr := csvio.Write(f, a.wb.ActiveSheet(), delim)
-		closeErr := f.Close()
-		if writeErr != nil {
-			return dto.MutationResponse{}, writeErr
-		}
-		if closeErr != nil {
-			return dto.MutationResponse{}, closeErr
+		if err := csvio.WriteFileAtomicFormatted(target, a.wb.Styles, a.wb.ActiveSheet(), delim, true); err != nil {
+			return dto.MutationResponse{}, err
 		}
 	default:
 		if ext != ".xlsx" {
@@ -132,22 +125,32 @@ func (a *App) SaveFile(path string) (dto.MutationResponse, error) {
 		}
 	}
 
+	// Exporting a single sheet to CSV/TSV from a multi-sheet workbook must NOT
+	// overwrite FilePath or mark the workbook saved — otherwise the remaining
+	// sheets would be silently lost on close or subsequent Save.
+	if isCSVExport && len(a.wb.Sheets) > 1 {
+		return a.mutationRespLocked(a.wb.ActiveSheetID, false), nil
+	}
+
 	a.wb.FilePath = target
 	a.history.MarkSaved()
 	_ = a.autosave.ClearSnapshot(target)
+	if prevPath != target {
+		_ = a.autosave.ClearSnapshot(prevPath)
+	}
 	return a.mutationRespLocked(a.wb.ActiveSheetID, false), nil
 }
 
-// OpenFileDialog opens a native Ubuntu GTK file picker and loads the selected spreadsheet.
+// OpenFileDialog opens a native OS file picker and loads the selected spreadsheet.
 func (a *App) OpenFileDialog() (dto.MutationResponse, error) {
 	if a.ctx == nil {
 		return dto.MutationResponse{}, fmt.Errorf("app: desktop runtime not initialized")
 	}
 	selected, err := wailsruntime.OpenFileDialog(a.ctx, wailsruntime.OpenDialogOptions{
-		Title: "Open Spreadsheet",
+		Title: "Открыть таблицу",
 		Filters: []wailsruntime.FileFilter{
-			{DisplayName: "Spreadsheets (*.xlsx, *.csv, *.tsv)", Pattern: "*.xlsx;*.csv;*.tsv"},
-			{DisplayName: "Excel Workbook (*.xlsx)", Pattern: "*.xlsx"},
+			{DisplayName: "Таблицы (*.xlsx, *.csv, *.tsv)", Pattern: "*.xlsx;*.csv;*.tsv"},
+			{DisplayName: "Книга Excel (*.xlsx)", Pattern: "*.xlsx"},
 			{DisplayName: "CSV / TSV (*.csv, *.tsv)", Pattern: "*.csv;*.tsv"},
 		},
 	})
@@ -157,7 +160,7 @@ func (a *App) OpenFileDialog() (dto.MutationResponse, error) {
 	return a.OpenFile(selected)
 }
 
-// SaveFileDialog opens a native Ubuntu GTK save dialog and writes the workbook atomically.
+// SaveFileDialog opens a native OS save dialog and writes the workbook atomically.
 func (a *App) SaveFileDialog() (dto.MutationResponse, error) {
 	if a.ctx == nil {
 		return dto.MutationResponse{}, fmt.Errorf("app: desktop runtime not initialized")
@@ -167,19 +170,41 @@ func (a *App) SaveFileDialog() (dto.MutationResponse, error) {
 	if a.wb.FilePath != "" {
 		defaultName = filepath.Base(a.wb.FilePath)
 	}
+	sheetCount := len(a.wb.Sheets)
+	activeName := a.wb.ActiveSheet().Name
 	a.mu.RUnlock()
 
 	selected, err := wailsruntime.SaveFileDialog(a.ctx, wailsruntime.SaveDialogOptions{
-		Title:           "Save Spreadsheet",
+		Title:           "Сохранить таблицу",
 		DefaultFilename: defaultName,
 		Filters: []wailsruntime.FileFilter{
-			{DisplayName: "Excel Workbook (*.xlsx)", Pattern: "*.xlsx"},
-			{DisplayName: "CSV (*.csv)", Pattern: "*.csv"},
-			{DisplayName: "TSV (*.tsv)", Pattern: "*.tsv"},
+			{DisplayName: "Книга Excel (*.xlsx)", Pattern: "*.xlsx"},
+			{DisplayName: "CSV UTF-8 (*.csv)", Pattern: "*.csv"},
+			{DisplayName: "TSV UTF-8 (*.tsv)", Pattern: "*.tsv"},
 		},
 	})
 	if err != nil || selected == "" {
 		return a.GetWorkbookMetaAsMutation(), err
+	}
+
+	ext := strings.ToLower(filepath.Ext(selected))
+	if (ext == ".csv" || ext == ".tsv") && sheetCount > 1 {
+		choice, dlgErr := wailsruntime.MessageDialog(a.ctx, wailsruntime.MessageDialogOptions{
+			Type:  wailsruntime.QuestionDialog,
+			Title: "Экспорт только активного листа",
+			Message: fmt.Sprintf(
+				"Формат %s поддерживает только один лист. Будет экспортирован только активный лист «%s» (остальные %d лист(ов) останутся в текущей книге). Продолжить?",
+				strings.ToUpper(strings.TrimPrefix(ext, ".")),
+				activeName,
+				sheetCount-1,
+			),
+			Buttons:       []string{"Экспортировать лист", "Отмена"},
+			DefaultButton: "Экспортировать лист",
+			CancelButton:  "Отмена",
+		})
+		if dlgErr == nil && choice != "Экспортировать лист" && choice != "Yes" && choice != "Да" {
+			return a.GetWorkbookMetaAsMutation(), nil
+		}
 	}
 	return a.SaveFile(selected)
 }

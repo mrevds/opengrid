@@ -472,8 +472,45 @@ func fnSLN(_ Context, args []Arg) value.Value {
 	return value.Number((cost - salvage) / life)
 }
 
+func findDelimInstance(text, delim string, instance int, caseInsensitive bool) int {
+	if delim == "" {
+		if instance > 0 {
+			return 0
+		}
+		return len(text)
+	}
+	hay := text
+	ndl := delim
+	if caseInsensitive {
+		hay = strings.ToLower(text)
+		ndl = strings.ToLower(delim)
+	}
+	var positions []int
+	from := 0
+	for {
+		idx := strings.Index(hay[from:], ndl)
+		if idx < 0 {
+			break
+		}
+		pos := from + idx
+		positions = append(positions, pos)
+		from = pos + len(ndl)
+	}
+	if instance > 0 {
+		if instance > len(positions) {
+			return -1
+		}
+		return positions[instance-1]
+	}
+	idx := len(positions) + instance
+	if idx < 0 || idx >= len(positions) {
+		return -1
+	}
+	return positions[idx]
+}
+
 func fnTextBefore(_ Context, args []Arg) value.Value {
-	if len(args) < 2 || len(args) > 3 {
+	if len(args) < 2 || len(args) > 6 {
 		return value.Error(value.ErrValue)
 	}
 	text, e1 := ToString(args[0].AsScalar())
@@ -481,15 +518,33 @@ func fnTextBefore(_ Context, args []Arg) value.Value {
 	if e1 != value.ErrNone || e2 != value.ErrNone {
 		return value.Error(value.ErrValue)
 	}
-	idx := strings.Index(text, delim)
-	if idx < 0 {
+	inst := 1
+	if len(args) >= 3 && !args[2].Omitted {
+		nf, e := ToNumber(args[2].AsScalar())
+		if e != value.ErrNone || int(math.Trunc(nf)) == 0 {
+			return value.Error(value.ErrValue)
+		}
+		inst = int(math.Trunc(nf))
+	}
+	caseInsens := false
+	if len(args) >= 4 && !args[3].Omitted {
+		mf, e := ToNumber(args[3].AsScalar())
+		if e == value.ErrNone && int(math.Trunc(mf)) == 1 {
+			caseInsens = true
+		}
+	}
+	pos := findDelimInstance(text, delim, inst, caseInsens)
+	if pos < 0 {
+		if len(args) >= 6 && !args[5].Omitted {
+			return args[5].AsScalar()
+		}
 		return value.Error(value.ErrNA)
 	}
-	return value.String(text[:idx])
+	return value.String(text[:pos])
 }
 
 func fnTextAfter(_ Context, args []Arg) value.Value {
-	if len(args) < 2 || len(args) > 3 {
+	if len(args) < 2 || len(args) > 6 {
 		return value.Error(value.ErrValue)
 	}
 	text, e1 := ToString(args[0].AsScalar())
@@ -497,11 +552,29 @@ func fnTextAfter(_ Context, args []Arg) value.Value {
 	if e1 != value.ErrNone || e2 != value.ErrNone {
 		return value.Error(value.ErrValue)
 	}
-	idx := strings.Index(text, delim)
-	if idx < 0 {
+	inst := 1
+	if len(args) >= 3 && !args[2].Omitted {
+		nf, e := ToNumber(args[2].AsScalar())
+		if e != value.ErrNone || int(math.Trunc(nf)) == 0 {
+			return value.Error(value.ErrValue)
+		}
+		inst = int(math.Trunc(nf))
+	}
+	caseInsens := false
+	if len(args) >= 4 && !args[3].Omitted {
+		mf, e := ToNumber(args[3].AsScalar())
+		if e == value.ErrNone && int(math.Trunc(mf)) == 1 {
+			caseInsens = true
+		}
+	}
+	pos := findDelimInstance(text, delim, inst, caseInsens)
+	if pos < 0 {
+		if len(args) >= 6 && !args[5].Omitted {
+			return args[5].AsScalar()
+		}
 		return value.Error(value.ErrNA)
 	}
-	return value.String(text[idx+len(delim):])
+	return value.String(text[pos+len(delim):])
 }
 
 func fnRegexMatch(_ Context, args []Arg) value.Value {

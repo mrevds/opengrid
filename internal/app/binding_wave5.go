@@ -29,6 +29,9 @@ func (a *App) ApplyOuterBorder(sheetID string, r1, c1, r2, c2 int32, thick bool,
 	}
 	side := style.BorderSide{Line: line, Color: color}
 	rg := coord.RangeRef{Start: coord.CellRef{Row: r1, Col: c1}, End: coord.CellRef{Row: r2, Col: c2}}.Normalize()
+	if err := a.checkRangeEditableLocked(sheetID, rg); err != nil {
+		return dto.MutationResponse{}, err
+	}
 
 	var cmds []command.Command
 	cmds = append(cmds, &command.PatchRangeStyleCommand{
@@ -85,6 +88,12 @@ func (a *App) MoveRange(sheetID string, srcR1, srcC1, srcR2, srcC2, dstR, dstC i
 	dstRange := coord.RangeRef{
 		Start: coord.CellRef{Row: dstR, Col: dstC},
 		End:   coord.CellRef{Row: dstR + int32(rows) - 1, Col: dstC + int32(cols) - 1},
+	}
+	if err := a.checkRangeEditableLocked(sheetID, src); err != nil {
+		return dto.MutationResponse{}, err
+	}
+	if err := a.checkRangeEditableLocked(sheetID, dstRange); err != nil {
+		return dto.MutationResponse{}, err
 	}
 
 	for r := src.Start.Row; r <= src.End.Row; r++ {
@@ -202,6 +211,9 @@ func (a *App) AutoFitRow(sheetID string, row int32) (dto.MutationResponse, error
 func (a *App) SortRangeMulti(sheetID string, r1, c1, r2, c2 int32, keys []dto.SortKeyDTO, hasHeader bool) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if err := a.checkSheetEditableLocked(sheetID); err != nil {
+		return dto.MutationResponse{}, err
+	}
 	if len(keys) == 0 {
 		return a.mutationRespLocked(sheetID, false), nil
 	}

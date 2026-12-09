@@ -19,41 +19,114 @@ type BatchCommand struct {
 // Label returns the human-readable description of the batch.
 func (b *BatchCommand) Label() string { return b.Name }
 
-// Do executes all sub-commands in order; rolls back completed ones if any fails.
+type batchRecalcController interface {
+	SetAutoRecalc(enabled bool) bool
+	RecalcAll(wb *workbook.Workbook)
+	OnCellsChanged(wb *workbook.Workbook, sheetID string, refs []coord.CellRef) []coord.CellRef
+}
+
+// Do executes all sub-commands in order; suppresses redundant per-cell recalculations
+// during batches and runs a single partial topological recalculation over all touched cells
+// (avoiding both O(N^2) paste and full-workbook RecalcAll on small multi-cell edits).
 func (b *BatchCommand) Do(wb *workbook.Workbook) (ChangeSet, error) {
+	var ctrl batchRecalcController
+	prevAuto := false
+	if len(b.Commands) > 1 {
+		if c, ok := wb.Recalc.(batchRecalcController); ok {
+			ctrl = c
+			prevAuto = ctrl.SetAutoRecalc(false)
+		}
+	}
 	var merged ChangeSet
+	touchedBySheet := make(map[string][]coord.CellRef)
 	for i, cmd := range b.Commands {
 		cs, err := cmd.Do(wb)
 		if err != nil {
 			for j := i - 1; j >= 0; j-- {
 				_, _ = b.Commands[j].Undo(wb)
 			}
+			if ctrl != nil {
+				ctrl.SetAutoRecalc(prevAuto)
+				if prevAuto {
+					ctrl.RecalcAll(wb)
+				}
+			}
 			return ChangeSet{}, err
 		}
 		if merged.SheetID == "" {
 			merged.SheetID = cs.SheetID
+		}
+		if cs.SheetID != "" && len(cs.AffectedCells) > 0 {
+			touchedBySheet[cs.SheetID] = append(touchedBySheet[cs.SheetID], cs.AffectedCells...)
 		}
 		merged.AffectedCells = append(merged.AffectedCells, cs.AffectedCells...)
 		merged.FullViewport = merged.FullViewport || cs.FullViewport
 		merged.SheetsModified = merged.SheetsModified || cs.SheetsModified
 	}
+	if ctrl != nil {
+		ctrl.SetAutoRecalc(prevAuto)
+		if prevAuto {
+			if merged.SheetsModified || len(touchedBySheet) == 0 {
+				ctrl.RecalcAll(wb)
+				merged.FullViewport = true
+			} else {
+				for sid, refs := range touchedBySheet {
+					recalced := ctrl.OnCellsChanged(wb, sid, refs)
+					if sid == merged.SheetID {
+						merged.AffectedCells = append(merged.AffectedCells, recalced...)
+					}
+				}
+			}
+		}
+	}
 	return merged, nil
 }
 
-// Undo reverts all sub-commands in reverse order.
+// Undo reverts all sub-commands in reverse order with a single partial recalculation.
 func (b *BatchCommand) Undo(wb *workbook.Workbook) (ChangeSet, error) {
+	var ctrl batchRecalcController
+	prevAuto := false
+	if len(b.Commands) > 1 {
+		if c, ok := wb.Recalc.(batchRecalcController); ok {
+			ctrl = c
+			prevAuto = ctrl.SetAutoRecalc(false)
+		}
+	}
 	var merged ChangeSet
+	touchedBySheet := make(map[string][]coord.CellRef)
 	for i := len(b.Commands) - 1; i >= 0; i-- {
 		cs, err := b.Commands[i].Undo(wb)
 		if err != nil {
+			if ctrl != nil {
+				ctrl.SetAutoRecalc(prevAuto)
+			}
 			return ChangeSet{}, err
 		}
 		if merged.SheetID == "" {
 			merged.SheetID = cs.SheetID
 		}
+		if cs.SheetID != "" && len(cs.AffectedCells) > 0 {
+			touchedBySheet[cs.SheetID] = append(touchedBySheet[cs.SheetID], cs.AffectedCells...)
+		}
 		merged.AffectedCells = append(merged.AffectedCells, cs.AffectedCells...)
 		merged.FullViewport = merged.FullViewport || cs.FullViewport
 		merged.SheetsModified = merged.SheetsModified || cs.SheetsModified
+	}
+	if ctrl != nil {
+		ctrl.SetAutoRecalc(prevAuto)
+		if prevAuto {
+			if merged.SheetsModified || len(touchedBySheet) == 0 {
+				ctrl.RecalcAll(wb)
+				merged.FullViewport = true
+			} else {
+				for sid, refs := range touchedBySheet {
+					recalced := ctrl.OnCellsChanged(wb, sid, refs)
+					if sid == merged.SheetID {
+						merged.AffectedCells = append(merged.AffectedCells, recalced...)
+					}
+				}
+			}
+		}
 	}
 	return merged, nil
 }
@@ -91,6 +164,7 @@ func (c *SetCellInputCommand) Do(wb *workbook.Workbook) (ChangeSet, error) {
 	parsed := value.ParseUserInput(c.Raw)
 	rec := c.prevRecord // preserve existing StyleID
 	rec.FormulaID = 0
+	rec.Spilled = false
 	if parsed.IsFormula {
 		rec.FormulaID = sh.InternFormula(parsed.FormulaRaw)
 		sh.Grid.ApplyValue(&rec, value.Empty())
@@ -367,6 +441,48 @@ func (c *ResizeRowCommand) Undo(wb *workbook.Workbook) (ChangeSet, error) {
 	return ChangeSet{SheetID: c.SheetID, FullViewport: true}, nil
 }
 
+// SetCellStyleIDCommand sets a cell's StyleID directly with Undo support.
+type SetCellStyleIDCommand struct {
+	SheetID     string
+	Ref         coord.CellRef
+	StyleID     uint32
+	prevStyleID uint32
+	captured    bool
+}
+
+// Label describes the style assignment.
+func (c *SetCellStyleIDCommand) Label() string { return "Set Style" }
+
+// Do assigns StyleID to Ref.
+func (c *SetCellStyleIDCommand) Do(wb *workbook.Workbook) (ChangeSet, error) {
+	sh, err := wb.SheetByID(c.SheetID)
+	if err != nil {
+		return ChangeSet{}, err
+	}
+	rec := sh.Grid.GetRecord(c.Ref)
+	if !c.captured {
+		c.prevStyleID = rec.StyleID
+		c.captured = true
+	}
+	rec.StyleID = c.StyleID
+	sh.Grid.SetRecord(c.Ref, rec)
+	sh.Touch()
+	return ChangeSet{SheetID: c.SheetID, AffectedCells: []coord.CellRef{c.Ref}}, nil
+}
+
+// Undo restores the previous StyleID on Ref.
+func (c *SetCellStyleIDCommand) Undo(wb *workbook.Workbook) (ChangeSet, error) {
+	sh, err := wb.SheetByID(c.SheetID)
+	if err != nil {
+		return ChangeSet{}, err
+	}
+	rec := sh.Grid.GetRecord(c.Ref)
+	rec.StyleID = c.prevStyleID
+	sh.Grid.SetRecord(c.Ref, rec)
+	sh.Touch()
+	return ChangeSet{SheetID: c.SheetID, AffectedCells: []coord.CellRef{c.Ref}}, nil
+}
+
 // InsertRowsCommand inserts Count blank rows at AtRow.
 type InsertRowsCommand struct {
 	SheetID string
@@ -375,6 +491,7 @@ type InsertRowsCommand struct {
 
 	evicted        []storage.CellSnapshot
 	evictedMeta    map[int32]workbook.RowProps
+	sheetMetaSnap  workbook.SheetMetadataSnapshot
 	formulaBackups []workbook.FormulaBackup
 }
 
@@ -383,14 +500,17 @@ func (c *InsertRowsCommand) Label() string {
 	return fmt.Sprintf("Insert %d Row(s)", c.Count)
 }
 
-// Do shifts rows downward and rewrites formula references across all sheets.
+// Do shifts rows downward and rewrites formula references, sheet metadata, and Named Ranges across all sheets.
 func (c *InsertRowsCommand) Do(wb *workbook.Workbook) (ChangeSet, error) {
 	sh, err := wb.SheetByID(c.SheetID)
 	if err != nil {
 		return ChangeSet{}, err
 	}
+	c.sheetMetaSnap = wb.SnapshotSheetMeta(sh)
+	sh.ClearSpilledValues()
 	c.evicted = sh.Grid.ShiftRows(c.AtRow, c.Count)
 	c.evictedMeta = sh.ShiftRowMeta(c.AtRow, c.Count)
+	sh.ShiftMetadata(false, c.AtRow, c.Count)
 	sh.Touch()
 	if wb.Recalc != nil {
 		c.formulaBackups = wb.Recalc.OnStructuralEdit(wb, sh.Name, false, c.AtRow, c.Count)
@@ -405,6 +525,7 @@ func (c *InsertRowsCommand) Undo(wb *workbook.Workbook) (ChangeSet, error) {
 	if err != nil {
 		return ChangeSet{}, err
 	}
+	sh.ClearSpilledValues()
 	restoreFormulaBackups(wb, c.formulaBackups)
 	sh.Grid.ShiftRows(c.AtRow, -c.Count)
 	sh.ShiftRowMeta(c.AtRow, -c.Count)
@@ -414,6 +535,7 @@ func (c *InsertRowsCommand) Undo(wb *workbook.Workbook) (ChangeSet, error) {
 	for r, p := range c.evictedMeta {
 		sh.RowMeta[r] = p
 	}
+	wb.RestoreSheetMeta(sh, c.sheetMetaSnap)
 	sh.Touch()
 	if wb.Recalc != nil {
 		wb.Recalc.RecalcAll(wb)
@@ -429,6 +551,7 @@ type DeleteRowsCommand struct {
 
 	removed        []storage.CellSnapshot
 	removedMeta    map[int32]workbook.RowProps
+	sheetMetaSnap  workbook.SheetMetadataSnapshot
 	formulaBackups []workbook.FormulaBackup
 }
 
@@ -437,14 +560,17 @@ func (c *DeleteRowsCommand) Label() string {
 	return fmt.Sprintf("Delete %d Row(s)", c.Count)
 }
 
-// Do deletes the rows, shifts subsequent rows up, and rewrites formula references across all sheets.
+// Do deletes the rows, shifts subsequent rows up, and rewrites formula references and sheet metadata.
 func (c *DeleteRowsCommand) Do(wb *workbook.Workbook) (ChangeSet, error) {
 	sh, err := wb.SheetByID(c.SheetID)
 	if err != nil {
 		return ChangeSet{}, err
 	}
+	c.sheetMetaSnap = wb.SnapshotSheetMeta(sh)
+	sh.ClearSpilledValues()
 	c.removed = sh.Grid.ShiftRows(c.AtRow, -c.Count)
 	c.removedMeta = sh.ShiftRowMeta(c.AtRow, -c.Count)
+	sh.ShiftMetadata(false, c.AtRow, -c.Count)
 	sh.Touch()
 	if wb.Recalc != nil {
 		c.formulaBackups = wb.Recalc.OnStructuralEdit(wb, sh.Name, false, c.AtRow, -c.Count)
@@ -453,12 +579,13 @@ func (c *DeleteRowsCommand) Do(wb *workbook.Workbook) (ChangeSet, error) {
 	return ChangeSet{SheetID: c.SheetID, FullViewport: true}, nil
 }
 
-// Undo re-inserts the deleted rows and restores their cells, heights, and original formulas.
+// Undo re-inserts the deleted rows and restores their cells, heights, metadata, and original formulas.
 func (c *DeleteRowsCommand) Undo(wb *workbook.Workbook) (ChangeSet, error) {
 	sh, err := wb.SheetByID(c.SheetID)
 	if err != nil {
 		return ChangeSet{}, err
 	}
+	sh.ClearSpilledValues()
 	restoreFormulaBackups(wb, c.formulaBackups)
 	sh.Grid.ShiftRows(c.AtRow, c.Count)
 	sh.ShiftRowMeta(c.AtRow, c.Count)
@@ -468,6 +595,7 @@ func (c *DeleteRowsCommand) Undo(wb *workbook.Workbook) (ChangeSet, error) {
 	for r, p := range c.removedMeta {
 		sh.RowMeta[r] = p
 	}
+	wb.RestoreSheetMeta(sh, c.sheetMetaSnap)
 	sh.Touch()
 	if wb.Recalc != nil {
 		wb.Recalc.RecalcAll(wb)
@@ -562,7 +690,7 @@ type DeleteSheetCommand struct {
 // Label describes sheet deletion.
 func (c *DeleteSheetCommand) Label() string { return "Delete Sheet" }
 
-// Do deletes the worksheet.
+// Do deletes the worksheet and recalculates remaining sheets so dangling cross-sheet refs become #REF!.
 func (c *DeleteSheetCommand) Do(wb *workbook.Workbook) (ChangeSet, error) {
 	c.prevActiveID = wb.ActiveSheetID
 	sh, idx, err := wb.DeleteSheet(c.SheetID)
@@ -571,12 +699,18 @@ func (c *DeleteSheetCommand) Do(wb *workbook.Workbook) (ChangeSet, error) {
 	}
 	c.removed = sh
 	c.removedIdx = idx
+	if wb.Recalc != nil {
+		wb.Recalc.RecalcAll(wb)
+	}
 	return ChangeSet{SheetID: wb.ActiveSheetID, FullViewport: true, SheetsModified: true}, nil
 }
 
-// Undo re-inserts the deleted worksheet at its original tab index.
+// Undo re-inserts the deleted worksheet at its original tab index and recalculates formulas.
 func (c *DeleteSheetCommand) Undo(wb *workbook.Workbook) (ChangeSet, error) {
 	wb.InsertExistingSheet(c.removed, c.removedIdx)
 	wb.ActiveSheetID = c.prevActiveID
+	if wb.Recalc != nil {
+		wb.Recalc.RecalcAll(wb)
+	}
 	return ChangeSet{SheetID: wb.ActiveSheetID, FullViewport: true, SheetsModified: true}, nil
 }

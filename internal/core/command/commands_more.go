@@ -273,3 +273,69 @@ func (c *MoveSheetCommand) Undo(wb *workbook.Workbook) (ChangeSet, error) {
 	wb.InsertExistingSheet(sh, c.fromIdx)
 	return ChangeSet{SheetID: c.SheetID, SheetsModified: true}, nil
 }
+
+// DefineNameCommand creates or updates a workbook Named Range reversibly.
+type DefineNameCommand struct {
+	Name     string
+	RefersTo string
+	prevVal  string
+	hadPrev  bool
+	captured bool
+}
+
+// Label describes defined name creation/edit.
+func (c *DefineNameCommand) Label() string { return "Define Name " + c.Name }
+
+// Do validates and sets the defined name.
+func (c *DefineNameCommand) Do(wb *workbook.Workbook) (ChangeSet, error) {
+	if err := workbook.ValidateDefinedName(c.Name); err != nil {
+		return ChangeSet{}, err
+	}
+	if !c.captured {
+		c.prevVal, c.hadPrev = wb.ResolveName(c.Name)
+		c.captured = true
+	}
+	if err := wb.DefineName(c.Name, c.RefersTo); err != nil {
+		return ChangeSet{}, err
+	}
+	return ChangeSet{SheetID: wb.ActiveSheetID, FullViewport: true}, nil
+}
+
+// Undo restores or deletes the defined name.
+func (c *DefineNameCommand) Undo(wb *workbook.Workbook) (ChangeSet, error) {
+	if c.hadPrev {
+		_ = wb.DefineName(c.Name, c.prevVal)
+	} else {
+		wb.DeleteName(c.Name)
+	}
+	return ChangeSet{SheetID: wb.ActiveSheetID, FullViewport: true}, nil
+}
+
+// DeleteNameCommand deletes a workbook Named Range reversibly.
+type DeleteNameCommand struct {
+	Name     string
+	prevVal  string
+	hadPrev  bool
+	captured bool
+}
+
+// Label describes defined name deletion.
+func (c *DeleteNameCommand) Label() string { return "Delete Name " + c.Name }
+
+// Do removes the defined name.
+func (c *DeleteNameCommand) Do(wb *workbook.Workbook) (ChangeSet, error) {
+	if !c.captured {
+		c.prevVal, c.hadPrev = wb.ResolveName(c.Name)
+		c.captured = true
+	}
+	wb.DeleteName(c.Name)
+	return ChangeSet{SheetID: wb.ActiveSheetID, FullViewport: true}, nil
+}
+
+// Undo restores the deleted defined name.
+func (c *DeleteNameCommand) Undo(wb *workbook.Workbook) (ChangeSet, error) {
+	if c.hadPrev {
+		_ = wb.DefineName(c.Name, c.prevVal)
+	}
+	return ChangeSet{SheetID: wb.ActiveSheetID, FullViewport: true}, nil
+}

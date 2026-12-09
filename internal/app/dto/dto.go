@@ -117,10 +117,12 @@ type SelectionStats struct {
 	Max      float64 `json:"max"`
 }
 
-// ClipboardPayload carries both TSV and HTML representations for Ubuntu clipboard interop.
+// ClipboardPayload carries TSV (evaluated display values for external apps),
+// RawTSV (raw formulas for internal paste), and HTML table markup.
 type ClipboardPayload struct {
-	TSV  string `json:"tsv"`
-	HTML string `json:"html"`
+	TSV    string `json:"tsv"`
+	RawTSV string `json:"rawTsv"`
+	HTML   string `json:"html"`
 }
 
 // StylePatch describes partial style fields toggled or set from the formatting toolbar.

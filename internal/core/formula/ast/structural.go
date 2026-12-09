@@ -126,6 +126,37 @@ func RewriteForStructuralEdit(expr Expr, formulaSheetName, targetSheetName strin
 		}
 		return &CallExpr{Name: e.Name, Args: nextArgs}, true
 
+	case *InvokeExpr:
+		callee, chC := RewriteForStructuralEdit(e.Callee, formulaSheetName, targetSheetName, axis, atIndex, delta)
+		anyChanged := chC
+		nextArgs := make([]Expr, len(e.Args))
+		for i, a := range e.Args {
+			na, ch := RewriteForStructuralEdit(a, formulaSheetName, targetSheetName, axis, atIndex, delta)
+			nextArgs[i] = na
+			if ch {
+				anyChanged = true
+			}
+		}
+		if !anyChanged {
+			return e, false
+		}
+		return &InvokeExpr{Callee: callee, Args: nextArgs}, true
+
+	case *UnionExpr:
+		anyChanged := false
+		nextParts := make([]Expr, len(e.Parts))
+		for i, p := range e.Parts {
+			np, ch := RewriteForStructuralEdit(p, formulaSheetName, targetSheetName, axis, atIndex, delta)
+			nextParts[i] = np
+			if ch {
+				anyChanged = true
+			}
+		}
+		if !anyChanged {
+			return e, false
+		}
+		return &UnionExpr{Parts: nextParts}, true
+
 	default:
 		return e, false
 	}
@@ -313,6 +344,35 @@ func RewriteForSheetRename(expr Expr, oldName, newName string) (Expr, bool) {
 			return e, false
 		}
 		return &CallExpr{Name: e.Name, Args: nextArgs}, true
+	case *InvokeExpr:
+		callee, chC := RewriteForSheetRename(e.Callee, oldName, newName)
+		anyCh := chC
+		nextArgs := make([]Expr, len(e.Args))
+		for i, a := range e.Args {
+			na, ch := RewriteForSheetRename(a, oldName, newName)
+			nextArgs[i] = na
+			if ch {
+				anyCh = true
+			}
+		}
+		if !anyCh {
+			return e, false
+		}
+		return &InvokeExpr{Callee: callee, Args: nextArgs}, true
+	case *UnionExpr:
+		anyCh := false
+		nextParts := make([]Expr, len(e.Parts))
+		for i, p := range e.Parts {
+			np, ch := RewriteForSheetRename(p, oldName, newName)
+			nextParts[i] = np
+			if ch {
+				anyCh = true
+			}
+		}
+		if !anyCh {
+			return e, false
+		}
+		return &UnionExpr{Parts: nextParts}, true
 	case *ArrayLitExpr:
 		anyCh := false
 		rows := make([][]Expr, len(e.Rows))
@@ -332,5 +392,49 @@ func RewriteForSheetRename(expr Expr, oldName, newName string) (Expr, bool) {
 		return &ArrayLitExpr{Rows: rows}, true
 	default:
 		return expr, false
+	}
+}
+
+// RewriteFuncNames walks expr and transforms every CallExpr function name via mapFn.
+func RewriteFuncNames(expr Expr, mapFn func(string) string) Expr {
+	if expr == nil || mapFn == nil {
+		return expr
+	}
+	switch e := expr.(type) {
+	case *UnaryExpr:
+		return &UnaryExpr{Op: e.Op, Postfix: e.Postfix, Operand: RewriteFuncNames(e.Operand, mapFn)}
+	case *BinaryExpr:
+		return &BinaryExpr{Op: e.Op, Left: RewriteFuncNames(e.Left, mapFn), Right: RewriteFuncNames(e.Right, mapFn)}
+	case *ParenExpr:
+		return &ParenExpr{Inner: RewriteFuncNames(e.Inner, mapFn)}
+	case *CallExpr:
+		args := make([]Expr, len(e.Args))
+		for i, a := range e.Args {
+			args[i] = RewriteFuncNames(a, mapFn)
+		}
+		return &CallExpr{Name: mapFn(e.Name), Args: args}
+	case *InvokeExpr:
+		args := make([]Expr, len(e.Args))
+		for i, a := range e.Args {
+			args[i] = RewriteFuncNames(a, mapFn)
+		}
+		return &InvokeExpr{Callee: RewriteFuncNames(e.Callee, mapFn), Args: args}
+	case *UnionExpr:
+		parts := make([]Expr, len(e.Parts))
+		for i, p := range e.Parts {
+			parts[i] = RewriteFuncNames(p, mapFn)
+		}
+		return &UnionExpr{Parts: parts}
+	case *ArrayLitExpr:
+		rows := make([][]Expr, len(e.Rows))
+		for r, row := range e.Rows {
+			rows[r] = make([]Expr, len(row))
+			for c, el := range row {
+				rows[r][c] = RewriteFuncNames(el, mapFn)
+			}
+		}
+		return &ArrayLitExpr{Rows: rows}
+	default:
+		return expr
 	}
 }

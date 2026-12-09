@@ -51,6 +51,8 @@ const (
 	ErrCycle
 	// ErrSpill represents a blocked dynamic array spill range (#SPILL!).
 	ErrSpill
+	// ErrCalc represents a calculation engine error such as empty FILTER (#CALC!).
+	ErrCalc
 )
 
 // String returns the canonical Excel error token.
@@ -74,6 +76,8 @@ func (e ErrorCode) String() string {
 		return "#CYCLE!"
 	case ErrSpill:
 		return "#SPILL!"
+	case ErrCalc:
+		return "#CALC!"
 	default:
 		return ""
 	}
@@ -100,6 +104,8 @@ func ParseErrorCode(s string) (ErrorCode, bool) {
 		return ErrCycle, true
 	case "#SPILL!":
 		return ErrSpill, true
+	case "#CALC!":
+		return ErrCalc, true
 	default:
 		return ErrNone, false
 	}
@@ -164,7 +170,7 @@ func (v Value) DisplayString() string {
 	case KindEmpty:
 		return ""
 	case KindNumber:
-		return strconv.FormatFloat(v.Num, 'g', 12, 64)
+		return strconv.FormatFloat(v.Num, 'g', 15, 64)
 	case KindString:
 		return v.Str
 	case KindBool:
@@ -190,8 +196,16 @@ type ParsedInput struct {
 }
 
 // ParseUserInput classifies raw text entered by the user using Excel conventions,
-// including RU/EU decimal comma ("12,50") and standard date formats ("08.12.2026", "2026-12-08").
+// defaulting to decimal-comma awareness for RU/EU numbers ("12,50", "1,250" -> 1.25)
+// while still accepting unambiguous multi-comma thousands ("1,234,567", "1,234.56").
 func ParseUserInput(raw string) ParsedInput {
+	return ParseUserInputWithLocale(raw, true)
+}
+
+// ParseUserInputWithLocale classifies raw text with explicit control over whether a single
+// comma followed by 3 digits (e.g. "1,250") is treated as a decimal comma (commaDecimal=true,
+// RU/EU locale & semicolon CSV) or an English thousands separator (commaDecimal=false, comma CSV).
+func ParseUserInputWithLocale(raw string, commaDecimal bool) ParsedInput {
 	if raw == "" {
 		return ParsedInput{Value: Empty()}
 	}
@@ -226,7 +240,7 @@ func ParseUserInput(raw string) ParsedInput {
 	// Percentage shorthand: "42.5%" or "42,5%" -> 0.425 + IsPercent flag.
 	if strings.HasSuffix(trimmed, "%") && len(trimmed) > 1 {
 		numPart := strings.TrimSpace(trimmed[:len(trimmed)-1])
-		if n, ok := parseLocalizedFloat(numPart); ok {
+		if n, ok := parseLocalizedFloat(numPart, commaDecimal); ok {
 			return ParsedInput{
 				IsPercent: true,
 				Value:     Number(n / 100.0),
@@ -243,18 +257,50 @@ func ParseUserInput(raw string) ParsedInput {
 		}
 	}
 
-	if n, ok := parseLocalizedFloat(trimmed); ok {
+	// Preserve leading-zero codes (e.g. "00123") and >15-digit identifiers
+	// (e.g. 20-digit bank account numbers "40817810099910004312") as exact text
+	// so IEEE-754 float64 does not drop leading zeros or round digits.
+	if isPreservedDigitString(trimmed) {
+		return ParsedInput{Value: String(raw)}
+	}
+
+	if n, ok := parseLocalizedFloat(trimmed, commaDecimal); ok {
 		return ParsedInput{Value: Number(n)}
 	}
 
 	return ParsedInput{Value: String(raw)}
 }
 
-func parseLocalizedFloat(s string) (float64, bool) {
+func isPreservedDigitString(s string) bool {
+	if len(s) == 0 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	if len(s) > 1 && s[0] == '0' {
+		return true
+	}
+	return len(s) > 15
+}
+
+func parseLocalizedFloat(s string, commaDecimal bool) (float64, bool) {
 	if n, err := strconv.ParseFloat(s, 64); err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) {
 		return n, true
 	}
-	// Support RU/EU decimal comma when there is exactly one comma and no dot (e.g. "12,50" or "1 234,56").
+	// Support English comma thousands grouping:
+	// - Unambiguous when there are 2+ commas ("1,234,567") or comma + dot ("1,234.56").
+	// - When commaDecimal is false (e.g. comma-delimited EN CSV), single comma "1,234" is also thousands.
+	// - When commaDecimal is true (RU/EU locale or semicolon CSV), "1,250" is treated as decimal 1.25!
+	if isCommaThousandsNumber(s) && (!commaDecimal || strings.Count(s, ",") >= 2 || strings.Contains(s, ".")) {
+		cleaned := strings.ReplaceAll(s, ",", "")
+		if n, err := strconv.ParseFloat(cleaned, 64); err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) {
+			return n, true
+		}
+	}
+	// Support RU/EU decimal comma when there is exactly one comma and no dot (e.g. "12,50", "1,250", "1 234,56").
 	if strings.Count(s, ",") == 1 && !strings.Contains(s, ".") {
 		cleaned := strings.ReplaceAll(strings.ReplaceAll(s, " ", ""), "\u00a0", "")
 		cleaned = strings.Replace(cleaned, ",", ".", 1)
@@ -263,6 +309,53 @@ func parseLocalizedFloat(s string) (float64, bool) {
 		}
 	}
 	return 0, false
+}
+
+// isCommaThousandsNumber reports whether s matches [+-]?[1-9]\d{0,2}(,\d{3})+(\.\d+)?
+// so "1,234" parses as 1234 rather than 1.234, while "0,123" and "12,50" remain decimal commas.
+func isCommaThousandsNumber(s string) bool {
+	if s == "" || !strings.Contains(s, ",") {
+		return false
+	}
+	body := s
+	if body[0] == '+' || body[0] == '-' {
+		body = body[1:]
+	}
+	intPart, fracPart, hasDot := strings.Cut(body, ".")
+	if hasDot {
+		if fracPart == "" {
+			return false
+		}
+		for i := 0; i < len(fracPart); i++ {
+			if fracPart[i] < '0' || fracPart[i] > '9' {
+				return false
+			}
+		}
+	}
+	groups := strings.Split(intPart, ",")
+	if len(groups) < 2 {
+		return false
+	}
+	first := groups[0]
+	if len(first) < 1 || len(first) > 3 || first[0] < '1' || first[0] > '9' {
+		return false
+	}
+	for i := 1; i < len(first); i++ {
+		if first[i] < '0' || first[i] > '9' {
+			return false
+		}
+	}
+	for _, g := range groups[1:] {
+		if len(g) != 3 {
+			return false
+		}
+		for i := 0; i < 3; i++ {
+			if g[i] < '0' || g[i] > '9' {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func parseCommonDate(s string) (float64, string, bool) {

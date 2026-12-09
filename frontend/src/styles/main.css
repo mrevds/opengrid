@@ -1,39 +1,127 @@
 :root {
-  --og-excel-green: #217346;
-  --og-excel-green-dark: #185c37;
-  --og-excel-green-hover: #1b653d;
+  /* Default Brand Palette: Copper / Amber */
+  --og-excel-green: #b45309;
+  --og-excel-green-dark: #78350f;
+  --og-excel-green-hover: #92400e;
   --og-bg: #ffffff;
-  --og-surface: #f3f2f1;
+  --og-surface: #f5f4f2;
   --og-ribbon-card: #ffffff;
-  --og-header-bg: #f3f2f1;
-  --og-header-active: #e2e8e4;
-  --og-border: #d2d0ce;
-  --og-grid-line: #d9d9d9;
+  --og-header-bg: #f5f4f2;
+  --og-header-active: #fef3c7;
+  --og-border: #d6d3d1;
+  --og-grid-line: #e2dfdc;
   --og-text: #201f1e;
   --og-text-muted: #605e5c;
-  --og-accent: #217346;
-  --og-accent-soft: rgba(33, 115, 70, 0.11);
+  --og-accent: #b45309;
+  --og-accent-soft: rgba(180, 83, 9, 0.13);
   --og-error: #c50f1f;
   --og-font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "Ubuntu", "Cantarell", "Noto Sans", sans-serif;
   --og-font-mono: "JetBrains Mono", "SF Mono", "Ubuntu Mono", monospace;
 }
 
 [data-theme="dark"] {
-  --og-excel-green: #185c37;
-  --og-excel-green-dark: #104427;
-  --og-excel-green-hover: #217346;
-  --og-bg: #1f1f1f;
-  --og-surface: #292929;
-  --og-ribbon-card: #252525;
-  --og-header-bg: #262626;
-  --og-header-active: #1f3b2c;
+  --og-excel-green: #92400e;
+  --og-excel-green-dark: #78350f;
+  --og-excel-green-hover: #b45309;
+  --og-bg: #1e1e1e;
+  --og-surface: #272727;
+  --og-ribbon-card: #242424;
+  --og-header-bg: #252525;
+  --og-header-active: #3c2612;
   --og-border: #3b3a39;
   --og-grid-line: #333333;
   --og-text: #f3f2f1;
   --og-text-muted: #a19f9d;
-  --og-accent: #2fa366;
-  --og-accent-soft: rgba(47, 163, 102, 0.22);
+  --og-accent: #f59e0b;
+  --og-accent-soft: rgba(245, 158, 11, 0.22);
   --og-error: #f87171;
+}
+
+/* Optional Accent Palettes (switchable in top titlebar) */
+[data-palette="emerald"] {
+  --og-excel-green: #217346;
+  --og-excel-green-dark: #14532d;
+  --og-excel-green-hover: #185c37;
+  --og-header-active: #e2e8e4;
+  --og-accent: #217346;
+  --og-accent-soft: rgba(33, 115, 70, 0.12);
+}
+[data-theme="dark"][data-palette="emerald"] {
+  --og-excel-green: #185c37;
+  --og-header-active: #1f3b2c;
+  --og-accent: #34d399;
+  --og-accent-soft: rgba(52, 211, 153, 0.2);
+}
+
+[data-palette="teal"] {
+  --og-excel-green: #0f766e;
+  --og-excel-green-dark: #115e59;
+  --og-excel-green-hover: #0d665f;
+  --og-header-active: #d9f0ee;
+  --og-accent: #0f766e;
+  --og-accent-soft: rgba(15, 118, 110, 0.13);
+}
+[data-theme="dark"][data-palette="teal"] {
+  --og-excel-green: #115e59;
+  --og-header-active: #163b38;
+  --og-accent: #2dd4bf;
+  --og-accent-soft: rgba(45, 212, 191, 0.2);
+}
+
+[data-palette="cobalt"] {
+  --og-excel-green: #1d4ed8;
+  --og-excel-green-dark: #1e3a8a;
+  --og-excel-green-hover: #1e40af;
+  --og-header-active: #dbeafe;
+  --og-accent: #1d4ed8;
+  --og-accent-soft: rgba(29, 78, 216, 0.13);
+}
+[data-theme="dark"][data-palette="cobalt"] {
+  --og-excel-green: #1e40af;
+  --og-header-active: #1d2f52;
+  --og-accent: #60a5fa;
+  --og-accent-soft: rgba(96, 165, 250, 0.22);
+}
+
+[data-palette="graphite"] {
+  --og-excel-green: #1e293b;
+  --og-excel-green-dark: #0f172a;
+  --og-excel-green-hover: #334155;
+  --og-header-active: #e2e8f0;
+  --og-accent: #334155;
+  --og-accent-soft: rgba(51, 65, 85, 0.13);
+}
+[data-theme="dark"][data-palette="graphite"] {
+  --og-excel-green: #0f172a;
+  --og-header-active: #2e3440;
+  --og-accent: #94a3b8;
+  --og-accent-soft: rgba(148, 163, 184, 0.22);
+}
+
+.og-palette-dots {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: 6px;
+}
+
+.og-pal-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.65);
+  cursor: pointer;
+  padding: 0;
+  transition: transform 120ms ease;
+}
+
+.og-pal-dot:hover {
+  transform: scale(1.2);
+}
+
+.og-pal-dot.active {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.45);
 }
 
 * {

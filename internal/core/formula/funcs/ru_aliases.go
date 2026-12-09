@@ -185,11 +185,80 @@ var ruToEnAliases = map[string]string{
 	"Ч":        "N",
 }
 
-// ResolveAlias converts a Russian (or lowercase) Excel function name to its canonical uppercase English name.
-func ResolveAlias(name string) string {
+// xlfnFuncs lists modern Excel functions requiring the _xlfn. OOXML prefix in .xlsx files.
+var xlfnFuncs = map[string]string{
+	"XLOOKUP":      "_xlfn.XLOOKUP",
+	"XMATCH":       "_xlfn.XMATCH",
+	"IFS":          "_xlfn.IFS",
+	"SWITCH":       "_xlfn.SWITCH",
+	"MAXIFS":       "_xlfn.MAXIFS",
+	"MINIFS":       "_xlfn.MINIFS",
+	"TEXTJOIN":     "_xlfn.TEXTJOIN",
+	"CONCAT":       "_xlfn.CONCAT",
+	"IFNA":         "_xlfn.IFNA",
+	"FORMULATEXT":  "_xlfn.FORMULATEXT",
+	"ISFORMULA":    "_xlfn.ISFORMULA",
+	"SHEET":        "_xlfn.SHEET",
+	"SHEETS":       "_xlfn.SHEETS",
+	"LET":          "_xlfn.LET",
+	"LAMBDA":       "_xlfn.LAMBDA",
+	"MAP":          "_xlfn.MAP",
+	"REDUCE":       "_xlfn.REDUCE",
+	"SCAN":         "_xlfn.SCAN",
+	"SEQUENCE":     "_xlfn.SEQUENCE",
+	"RANDARRAY":    "_xlfn.RANDARRAY",
+	"SINGLE":       "_xlfn.SINGLE",
+	"TEXTSPLIT":    "_xlfn.TEXTSPLIT",
+	"TEXTBEFORE":   "_xlfn.TEXTBEFORE",
+	"TEXTAFTER":    "_xlfn.TEXTAFTER",
+	"VSTACK":       "_xlfn.VSTACK",
+	"HSTACK":       "_xlfn.HSTACK",
+	"TOCOL":        "_xlfn.TOCOL",
+	"TOROW":        "_xlfn.TOROW",
+	"TAKE":         "_xlfn.TAKE",
+	"DROP":         "_xlfn.DROP",
+	"CHOOSECOLS":   "_xlfn.CHOOSECOLS",
+	"CHOOSEROWS":   "_xlfn.CHOOSEROWS",
+	"REGEXTEST":    "_xlfn.REGEXTEST",
+	"REGEXEXTRACT": "_xlfn.REGEXEXTRACT",
+	"REGEXREPLACE": "_xlfn.REGEXREPLACE",
+	"FILTER":       "_xlfn._xlws.FILTER",
+	"SORT":         "_xlfn._xlws.SORT",
+	"SORTBY":       "_xlfn._xlws.SORTBY",
+	"UNIQUE":       "_xlfn.UNIQUE",
+	"XOR":          "_xlfn.XOR",
+	"DAYS":         "_xlfn.DAYS",
+	"ISOWEEKNUM":   "_xlfn.ISOWEEKNUM",
+	"NUMBERVALUE":  "_xlfn.NUMBERVALUE",
+	"UNICHAR":      "_xlfn.UNICHAR",
+	"UNICODE":      "_xlfn.UNICODE",
+}
+
+// StripXLFNPrefix strips Excel OOXML compatibility prefixes (_xlfn._xlws., _xlfn., _xlws.).
+func StripXLFNPrefix(name string) string {
 	upper := strings.ToUpper(strings.TrimSpace(name))
-	if en, ok := ruToEnAliases[upper]; ok {
+	upper = strings.TrimPrefix(upper, "_XLFN._XLWS.")
+	upper = strings.TrimPrefix(upper, "_XLFN.")
+	upper = strings.TrimPrefix(upper, "_XLWS.")
+	return upper
+}
+
+// ResolveAlias converts a Russian, _xlfn.-prefixed, or lowercase Excel function name
+// to its canonical uppercase English name.
+func ResolveAlias(name string) string {
+	clean := StripXLFNPrefix(name)
+	if en, ok := ruToEnAliases[clean]; ok {
 		return en
 	}
-	return upper
+	return clean
+}
+
+// ToXLSXFuncName converts any function name (including Russian aliases) into the exact
+// canonical English OOXML name expected by Microsoft Excel (adding _xlfn. where required).
+func ToXLSXFuncName(name string) string {
+	en := ResolveAlias(name)
+	if prefixed, ok := xlfnFuncs[en]; ok {
+		return prefixed
+	}
+	return en
 }

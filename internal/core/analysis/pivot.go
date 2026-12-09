@@ -48,16 +48,18 @@ type PivotResult struct {
 }
 
 type accumulator struct {
-	sum   float64
-	count int64
-	min   float64
-	max   float64
-	has   bool
+	sum      float64
+	count    int64
+	numCount int64
+	min      float64
+	max      float64
+	has      bool
 }
 
 func (a *accumulator) add(v value.Value) {
 	if v.Kind == value.KindNumber {
 		a.sum += v.Num
+		a.numCount++
 		if !a.has || v.Num < a.min {
 			a.min = v.Num
 		}
@@ -81,10 +83,10 @@ func (a *accumulator) result(fn AggFunc) value.Value {
 		}
 		return value.Number(a.sum)
 	case AggAvg:
-		if !a.has || a.count == 0 {
+		if !a.has || a.numCount == 0 {
 			return value.Empty()
 		}
-		return value.Number(a.sum / float64(a.count))
+		return value.Number(a.sum / float64(a.numCount))
 	case AggMin:
 		if !a.has {
 			return value.Empty()

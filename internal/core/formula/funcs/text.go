@@ -265,6 +265,13 @@ func fnFind(caseSensitive bool) Fn {
 			return value.Error(value.ErrValue)
 		}
 		sub := string(hayRunes[startPos-1:])
+		if !caseSensitive && HasWildcards(needle) {
+			rIdx := WildcardSearch(sub, needle)
+			if rIdx < 0 {
+				return value.Error(value.ErrValue)
+			}
+			return value.Number(float64(startPos + rIdx))
+		}
 		if !caseSensitive {
 			needle = strings.ToLower(needle)
 			sub = strings.ToLower(sub)
@@ -381,11 +388,17 @@ func fnValue(_ Context, args []Arg) value.Value {
 	if len(args) != 1 {
 		return value.Error(value.ErrValue)
 	}
-	n, e := ToNumber(args[0].AsScalar())
-	if e != value.ErrNone {
-		return value.Error(e)
+	sc := args[0].AsScalar()
+	if n, e := ToNumber(sc); e == value.ErrNone {
+		return value.Number(n)
 	}
-	return value.Number(n)
+	if sc.Kind == value.KindString {
+		parsed := value.ParseUserInputWithLocale(sc.Str, true)
+		if parsed.Value.Kind == value.KindNumber {
+			return parsed.Value
+		}
+	}
+	return value.Error(value.ErrValue)
 }
 
 func fnExact(_ Context, args []Arg) value.Value {

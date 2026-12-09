@@ -478,7 +478,7 @@ func fnArrayFilter(_ Context, args []Arg) (Matrix, value.ErrorCode) {
 		if len(args) == 3 && !args[2].Omitted {
 			return Matrix{Rows: 1, Cols: 1, Data: []value.Value{args[2].AsScalar()}}, value.ErrNone
 		}
-		return Matrix{}, value.ErrNA
+		return Matrix{}, value.ErrCalc
 	}
 	return Matrix{Rows: keptRows, Cols: src.Cols, Data: kept}, value.ErrNone
 }

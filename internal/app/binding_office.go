@@ -141,6 +141,9 @@ func (a *App) GetCurrentRegion(sheetID string, row, col int32) (dto.MergeDTO, er
 func (a *App) RemoveDuplicates(sheetID string, r1, c1, r2, c2 int32, hasHeader bool) (int, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if err := a.checkSheetEditableLocked(sheetID); err != nil {
+		return 0, err
+	}
 	rg := coord.RangeRef{Start: coord.CellRef{Row: r1, Col: c1}, End: coord.CellRef{Row: r2, Col: c2}}
 	return analysis.RemoveDuplicates(a.wb, a.history, sheetID, rg, nil, hasHeader)
 }
@@ -149,6 +152,9 @@ func (a *App) RemoveDuplicates(sheetID string, r1, c1, r2, c2 int32, hasHeader b
 func (a *App) TextToColumns(sheetID string, r1, c1, r2, c2 int32, delimiter string) (int, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if err := a.checkSheetEditableLocked(sheetID); err != nil {
+		return 0, err
+	}
 	rg := coord.RangeRef{Start: coord.CellRef{Row: r1, Col: c1}, End: coord.CellRef{Row: r2, Col: c2}}
 	return analysis.TextToColumns(a.wb, a.history, sheetID, rg, delimiter)
 }
@@ -164,6 +170,9 @@ func (a *App) GoalSeek(sheetID, targetA1, changingA1 string, goalVal float64) (a
 	cRef, err := coord.ParseA1(changingA1)
 	if err != nil {
 		return analysis.GoalSeekResult{}, fmt.Errorf("invalid changing cell %q", changingA1)
+	}
+	if err := a.checkRangeEditableLocked(sheetID, coord.RangeRef{Start: cRef, End: cRef}); err != nil {
+		return analysis.GoalSeekResult{}, err
 	}
 	return analysis.GoalSeek(a.wb, a.history, sheetID, tRef, cRef, goalVal)
 }

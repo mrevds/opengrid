@@ -167,6 +167,29 @@ func (e *Evaluator) evalWithScope(
 		return e.evalBinary(wb, sheetID, currentRef, n, scope, depth)
 	case *ast.CallExpr:
 		return e.evalCall(wb, sheetID, currentRef, n, scope, depth)
+	case *ast.InvokeExpr:
+		callee := e.evalWithScope(wb, sheetID, currentRef, n.Callee, scope, depth+1)
+		if callee.Lambda == nil {
+			return Result{Scalar: value.Error(value.ErrValue)}
+		}
+		return e.invokeLambdaExprs(wb, sheetID, currentRef, callee.Lambda, n.Args, scope, depth)
+	case *ast.UnionExpr:
+		var vals []value.Value
+		for _, part := range n.Parts {
+			pr := e.evalWithScope(wb, sheetID, currentRef, part, scope, depth+1)
+			if pr.IsArray {
+				vals = append(vals, pr.Array.Data...)
+			} else {
+				vals = append(vals, pr.Scalar)
+			}
+		}
+		if len(vals) == 0 {
+			return Result{Scalar: value.Error(value.ErrValue)}
+		}
+		if len(vals) == 1 {
+			return Result{Scalar: vals[0]}
+		}
+		return Result{IsArray: true, Array: funcs.Matrix{Rows: len(vals), Cols: 1, Data: vals}}
 	default:
 		return Result{Scalar: value.Error(value.ErrValue)}
 	}
@@ -218,6 +241,10 @@ func (e *Evaluator) evalBinary(
 	scope map[string]Result,
 	depth int,
 ) Result {
+	// Range intersection operator (space): A1:A2 A1:B1 -> A1, empty intersection -> #NULL!
+	if b.Op == " " {
+		return evalRangeIntersection(wb, sheetID, b.Left, b.Right)
+	}
 	lr := e.evalWithScope(wb, sheetID, currentRef, b.Left, scope, depth+1)
 	rr := e.evalWithScope(wb, sheetID, currentRef, b.Right, scope, depth+1)
 
@@ -1163,4 +1190,59 @@ func broadcastAt(m funcs.Matrix, r, c int) value.Value {
 		return value.Error(value.ErrNA)
 	}
 	return m.At(rr, cc)
+}
+
+func resolveExprRange(wb *workbook.Workbook, sheetID string, expr ast.Expr) (*workbook.Sheet, coord.RangeRef, bool) {
+	switch e := expr.(type) {
+	case *ast.CellRefExpr:
+		sh, ok := resolveSheet(wb, sheetID, e.Ref.Sheet)
+		if !ok {
+			return nil, coord.RangeRef{}, false
+		}
+		return sh, coord.RangeRef{Start: e.Ref.Ref, End: e.Ref.Ref}, true
+	case *ast.RangeExpr:
+		sh, ok := resolveSheet(wb, sheetID, e.Sheet)
+		if !ok {
+			return nil, coord.RangeRef{}, false
+		}
+		return sh, coord.RangeRef{Start: e.Start.Ref, End: e.End.Ref}.Normalize(), true
+	case *ast.SpillRefExpr:
+		sh, ok := resolveSheet(wb, sheetID, e.Ref.Sheet)
+		if !ok {
+			return nil, coord.RangeRef{}, false
+		}
+		if rg, has := sh.Spills[e.Ref.Ref]; has {
+			return sh, rg.Normalize(), true
+		}
+		return sh, coord.RangeRef{Start: e.Ref.Ref, End: e.Ref.Ref}, true
+	default:
+		return nil, coord.RangeRef{}, false
+	}
+}
+
+func evalRangeIntersection(wb *workbook.Workbook, sheetID string, left, right ast.Expr) Result {
+	shL, rgL, okL := resolveExprRange(wb, sheetID, left)
+	shR, rgR, okR := resolveExprRange(wb, sheetID, right)
+	if !okL || !okR || shL.ID != shR.ID {
+		return Result{Scalar: value.Error(value.ErrNull)}
+	}
+	r1 := max(rgL.Start.Row, rgR.Start.Row)
+	r2 := min(rgL.End.Row, rgR.End.Row)
+	c1 := max(rgL.Start.Col, rgR.Start.Col)
+	c2 := min(rgL.End.Col, rgR.End.Col)
+	if r1 > r2 || c1 > c2 {
+		return Result{Scalar: value.Error(value.ErrNull)}
+	}
+	inter := coord.RangeRef{
+		Start: coord.CellRef{Row: r1, Col: c1},
+		End:   coord.CellRef{Row: r2, Col: c2},
+	}
+	if r1 == r2 && c1 == c2 {
+		return Result{Scalar: shL.ValueAt(inter.Start)}
+	}
+	mat, errCode := materializeCoords(shL, inter)
+	if errCode != value.ErrNone {
+		return Result{Scalar: value.Error(errCode)}
+	}
+	return Result{IsArray: true, Array: mat}
 }

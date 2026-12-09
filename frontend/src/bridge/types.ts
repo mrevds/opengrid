@@ -191,6 +191,7 @@ export interface SelectionStats {
 
 export interface ClipboardPayload {
   tsv: string;
+  rawTsv?: string;
   html: string;
 }
 

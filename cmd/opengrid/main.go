@@ -88,8 +88,9 @@ func main() {
 		AssetServer: &assetserver.Options{
 			Assets: frontend.Assets,
 		},
-		OnStartup:  application.Startup,
-		OnShutdown: application.Shutdown,
+		OnStartup:     application.Startup,
+		OnBeforeClose: application.BeforeClose,
+		OnShutdown:    application.Shutdown,
 		Bind: []any{
 			application,
 		},

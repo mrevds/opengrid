@@ -114,8 +114,8 @@ func TestRenameSheetRewritesFormulasAndUndo(t *testing.T) {
 
 func TestNumFmt4SectionsAndCFFormulaIconSet(t *testing.T) {
 	txt, col := numfmt.FormatWithColor(value.Number(-1250.5), `#,##0.00;[Red](#,##0.00);"-"`)
-	if txt != "(1 250.50)" || col != "#c50f1f" {
-		t.Fatalf("FormatWithColor neg = (%q, %q), want ('(1 250.50)', '#c50f1f')", txt, col)
+	if txt != "(1,250.50)" || col != "#c50f1f" {
+		t.Fatalf("FormatWithColor neg = (%q, %q), want ('(1,250.50)', '#c50f1f')", txt, col)
 	}
 	dur := numfmt.Format(value.Number(1.5), "[h]:mm:ss")
 	if dur != "36:00:00" {

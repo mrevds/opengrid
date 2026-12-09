@@ -93,6 +93,8 @@ export class GridController {
   private primaryMod: "Ctrl" | "Meta" = "Ctrl";
   private lastCopyOrigin: CellPos | null = null;
   private lastCopiedTSV = "";
+  private lastCopiedRawTSV = "";
+  private pendingCutRange: { sheetId: string; r1: number; c1: number; r2: number; c2: number } | null = null;
   private formatPainterSource: CellPos | null = null;
 
   constructor(
@@ -188,6 +190,7 @@ export class GridController {
     this.state.selection = { r1: 0, c1: 0, r2: 0, c2: 0 };
     this.state.extraSelections = [];
     this.state.copyRange = null;
+    this.pendingCutRange = null;
     this.state.formulaHighlights = [];
     this.dropdownMenu.style.display = "none";
     void this.refreshViewport(true);
@@ -838,6 +841,7 @@ export class GridController {
 
     // Shortcuts bound by physical event.code (works on Russian & English Ubuntu layouts).
     this.canvas.addEventListener("keydown", (e) => {
+      if (e.isComposing || e.key === "Process") return;
       if (this.editing) return;
       const mod = this.primaryMod === "Meta" ? e.metaKey : e.ctrlKey;
 
@@ -1061,6 +1065,7 @@ export class GridController {
         }
         case "Escape":
           this.state.copyRange = null;
+          this.pendingCutRange = null;
           this.formatPainterSource = null;
           this.dropdownMenu.style.display = "none";
           this.scheduleRender();
@@ -1079,6 +1084,8 @@ export class GridController {
     });
 
     this.editor.addEventListener("keydown", (e) => {
+      // Do not commit or intercept keys while an IME composition (CJK, etc.) is active.
+      if (e.isComposing || e.key === "Process") return;
       // Alt+Enter inserts a literal newline inside the cell!
       if (e.key === "Enter" && e.altKey) {
         e.preventDefault();
@@ -1306,12 +1313,22 @@ export class GridController {
     const sel = normalizeRange(this.state.selection);
     const payload = await this.api.CopyRange(this.cache.sheetId, sel.r1, sel.c1, sel.r2, sel.c2);
     this.state.copyRange = sel;
+    this.pendingCutRange = null;
     this.lastCopyOrigin = { r: sel.r1, c: sel.c1 };
     this.lastCopiedTSV = payload.tsv;
+    this.lastCopiedRawTSV = payload.rawTsv ?? payload.tsv;
     try {
-      await navigator.clipboard.writeText(payload.tsv);
+      const item = new ClipboardItem({
+        "text/plain": new Blob([payload.tsv], { type: "text/plain" }),
+        "text/html": new Blob([payload.html], { type: "text/html" })
+      });
+      await navigator.clipboard.write([item]);
     } catch {
-      // Fallback internal clipboard still works.
+      try {
+        await navigator.clipboard.writeText(payload.tsv);
+      } catch {
+        // Fallback internal clipboard still works.
+      }
     }
     this.scheduleRender();
   }
@@ -1319,19 +1336,41 @@ export class GridController {
   async cutSelection(): Promise<void> {
     await this.copySelection();
     const sel = normalizeRange(this.state.selection);
-    const resp = await this.api.ClearRange(this.cache.sheetId, sel.r1, sel.c1, sel.r2, sel.c2, false);
-    this.handleMutation(resp);
+    // Excel behavior: defer clearing the source range until the user actually pastes internally.
+    this.pendingCutRange = { sheetId: this.cache.sheetId, ...sel };
+    this.scheduleRender();
   }
 
   async pasteClipboard(): Promise<void> {
     const text = await this.readClipboardText();
     if (!text) return;
     const internalMatch = this.lastCopyOrigin !== null && text === this.lastCopiedTSV;
+    if (
+      internalMatch &&
+      this.pendingCutRange &&
+      this.pendingCutRange.sheetId === this.cache.sheetId
+    ) {
+      const cut = this.pendingCutRange;
+      this.pendingCutRange = null;
+      this.state.copyRange = null;
+      const resp = await this.api.MoveRange(
+        this.cache.sheetId,
+        cut.r1,
+        cut.c1,
+        cut.r2,
+        cut.c2,
+        this.state.active.r,
+        this.state.active.c
+      );
+      this.handleMutation(resp);
+      return;
+    }
+    const payloadText = internalMatch ? this.lastCopiedRawTSV : text;
     const resp = await this.api.PasteTSV(
       this.cache.sheetId,
       this.state.active.r,
       this.state.active.c,
-      text,
+      payloadText,
       this.lastCopyOrigin?.r ?? 0,
       this.lastCopyOrigin?.c ?? 0,
       internalMatch

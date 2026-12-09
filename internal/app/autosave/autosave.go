@@ -2,6 +2,8 @@
 package autosave
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -38,6 +40,48 @@ func (m *Manager) SaveSnapshot(docKey string, wb *workbook.Workbook) (string, er
 	if err := xlsxio.WriteFileAtomic(target, wb); err != nil {
 		return "", fmt.Errorf("autosave: snapshot %q: %w", safeKey, err)
 	}
+	return target, nil
+}
+
+// SaveSnapshotBytes atomically writes pre-serialized .xlsx bytes to the recovery folder.
+func (m *Manager) SaveSnapshotBytes(docKey string, data []byte) (string, error) {
+	dir, err := m.env.AutoSaveDir()
+	if err != nil {
+		return "", err
+	}
+	if err := platform.EnsureDir(dir); err != nil {
+		return "", err
+	}
+	safeKey := sanitizeKey(docKey)
+	target := filepath.Join(dir, safeKey+recoveryExt)
+
+	tmp, err := os.CreateTemp(dir, ".opengrid-rec-*.tmp")
+	if err != nil {
+		return "", fmt.Errorf("autosave: create temp: %w", err)
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return "", fmt.Errorf("autosave: write temp: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return "", fmt.Errorf("autosave: sync temp: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return "", fmt.Errorf("autosave: close temp: %w", err)
+	}
+	if err := os.Rename(tmpPath, target); err != nil {
+		return "", fmt.Errorf("autosave: rename: %w", err)
+	}
+	cleanup = false
 	return target, nil
 }
 
@@ -80,18 +124,23 @@ func sanitizeKey(raw string) string {
 	if raw == "" {
 		return "untitled"
 	}
+	sum := sha256.Sum256([]byte(raw))
+	hashPrefix := hex.EncodeToString(sum[:8])
+
+	base := filepath.Base(raw)
 	var b strings.Builder
-	for i := 0; i < len(raw); i++ {
-		ch := raw[i]
+	for i := 0; i < len(base); i++ {
+		ch := base[i]
 		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' {
 			b.WriteByte(ch)
-		} else {
-			b.WriteByte('_')
 		}
 	}
-	res := b.String()
-	if len(res) > 64 {
-		res = res[len(res)-64:]
+	suffix := b.String()
+	if len(suffix) > 32 {
+		suffix = suffix[:32]
 	}
-	return res
+	if suffix == "" {
+		return hashPrefix
+	}
+	return hashPrefix + "_" + suffix
 }

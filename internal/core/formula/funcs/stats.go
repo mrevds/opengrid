@@ -39,6 +39,15 @@ func collectNumbers(args []Arg) ([]float64, value.ErrorCode) {
 				}
 			}
 		} else if !arg.Omitted {
+			if arg.CellRef != nil {
+				if arg.Scalar.Kind == value.KindError {
+					return nil, arg.Scalar.Err
+				}
+				if arg.Scalar.Kind == value.KindNumber {
+					nums = append(nums, arg.Scalar.Num)
+				}
+				continue
+			}
 			n, errCode := ToNumber(arg.Scalar)
 			if errCode != value.ErrNone {
 				return nil, errCode
@@ -109,6 +118,12 @@ func fnCount(_ Context, args []Arg) value.Value {
 				}
 			}
 		} else if !arg.Omitted {
+			if arg.CellRef != nil {
+				if arg.Scalar.Kind == value.KindNumber {
+					cnt++
+				}
+				continue
+			}
 			if _, errCode := ToNumber(arg.Scalar); errCode == value.ErrNone {
 				cnt++
 			}

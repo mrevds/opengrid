@@ -61,15 +61,15 @@ export function readThemeFromCSS(): GridTheme {
     cs.getPropertyValue(name).trim() || fallback;
   return {
     bg: get("--og-bg", "#ffffff"),
-    headerBg: get("--og-header-bg", "#f3f2f1"),
-    headerActive: get("--og-header-active", "#e2e8e4"),
+    headerBg: get("--og-header-bg", "#f5f4f2"),
+    headerActive: get("--og-header-active", "#fef3c7"),
     headerText: get("--og-text-muted", "#605e5c"),
-    gridLine: get("--og-grid-line", "#d9d9d9"),
-    border: get("--og-border", "#d2d0ce"),
+    gridLine: get("--og-grid-line", "#e2dfdc"),
+    border: get("--og-border", "#d6d3d1"),
     text: get("--og-text", "#201f1e"),
     errorText: get("--og-error", "#c50f1f"),
-    accent: get("--og-accent", "#217346"),
-    selectionFill: get("--og-accent-soft", "rgba(33, 115, 70, 0.11)"),
+    accent: get("--og-accent", "#b45309"),
+    selectionFill: get("--og-accent-soft", "rgba(180, 83, 9, 0.13)"),
     freezeLine: "#8a8886",
     fontFamily: get("--og-font-ui", "-apple-system, BlinkMacSystemFont, Segoe UI, Ubuntu, sans-serif")
   };
@@ -150,7 +150,7 @@ export class CanvasRenderer {
       const r2 = Math.max(tbl.range.start.r, tbl.range.end.r);
       const c1 = Math.min(tbl.range.start.c, tbl.range.end.c);
       const c2 = Math.max(tbl.range.start.c, tbl.range.end.c);
-      const accent = tbl.accentColor || "#2563eb";
+      const accent = tbl.accentColor && tbl.accentColor !== "#2563EB" ? tbl.accentColor : theme.accent;
 
       for (const row of layout.rows) {
         if (row.index < r1 || row.index > r2) continue;

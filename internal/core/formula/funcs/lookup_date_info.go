@@ -258,8 +258,14 @@ func fnVLookup(_ Context, args []Arg) value.Value {
 	}
 
 	if !approx {
+		useWild := needle.Kind == value.KindString && HasWildcards(needle.Str)
 		for r := 0; r < mat.Rows; r++ {
-			if Compare(mat.At(r, 0), needle) == 0 {
+			cell := mat.At(r, 0)
+			if useWild {
+				if cell.Kind == value.KindString && WildcardMatch(cell.Str, needle.Str) {
+					return mat.At(r, colIdx-1)
+				}
+			} else if Compare(cell, needle) == 0 {
 				return mat.At(r, colIdx-1)
 			}
 		}
@@ -308,8 +314,14 @@ func fnHLookup(_ Context, args []Arg) value.Value {
 		}
 	}
 	if !approx {
+		useWild := needle.Kind == value.KindString && HasWildcards(needle.Str)
 		for c := 0; c < mat.Cols; c++ {
-			if Compare(mat.At(0, c), needle) == 0 {
+			cell := mat.At(0, c)
+			if useWild {
+				if cell.Kind == value.KindString && WildcardMatch(cell.Str, needle.Str) {
+					return mat.At(rowIdx-1, c)
+				}
+			} else if Compare(cell, needle) == 0 {
 				return mat.At(rowIdx-1, c)
 			}
 		}
@@ -386,8 +398,13 @@ func fnMatch(_ Context, args []Arg) value.Value {
 
 	switch matchType {
 	case 0:
+		useWild := needle.Kind == value.KindString && HasWildcards(needle.Str)
 		for i, v := range mat.Data {
-			if Compare(v, needle) == 0 {
+			if useWild {
+				if v.Kind == value.KindString && WildcardMatch(v.Str, needle.Str) {
+					return value.Number(float64(i + 1))
+				}
+			} else if Compare(v, needle) == 0 {
 				return value.Number(float64(i + 1))
 			}
 		}
@@ -420,7 +437,7 @@ func fnMatch(_ Context, args []Arg) value.Value {
 }
 
 func fnXLookup(_ Context, args []Arg) value.Value {
-	if len(args) < 3 || len(args) > 5 || !args[1].IsRange || !args[2].IsRange {
+	if len(args) < 3 || len(args) > 6 || !args[1].IsRange || !args[2].IsRange {
 		return value.Error(value.ErrValue)
 	}
 	needle := args[0].AsScalar()
@@ -432,11 +449,93 @@ func fnXLookup(_ Context, args []Arg) value.Value {
 	if len(lookup.Data) != len(ret.Data) {
 		return value.Error(value.ErrValue)
 	}
-	for i, v := range lookup.Data {
-		if Compare(v, needle) == 0 {
-			return ret.Data[i]
+
+	matchMode := 0
+	if len(args) >= 5 && !args[4].Omitted {
+		mm, e := ToNumber(args[4].AsScalar())
+		if e != value.ErrNone {
+			return value.Error(e)
+		}
+		matchMode = int(math.Trunc(mm))
+	}
+	searchMode := 1
+	if len(args) >= 6 && !args[5].Omitted {
+		sm, e := ToNumber(args[5].AsScalar())
+		if e != value.ErrNone {
+			return value.Error(e)
+		}
+		searchMode = int(math.Trunc(sm))
+	}
+
+	order := make([]int, len(lookup.Data))
+	if searchMode == -1 {
+		for i := range lookup.Data {
+			order[i] = len(lookup.Data) - 1 - i
+		}
+	} else {
+		for i := range lookup.Data {
+			order[i] = i
 		}
 	}
+
+	switch matchMode {
+	case 0:
+		for _, i := range order {
+			if Compare(lookup.Data[i], needle) == 0 {
+				return ret.Data[i]
+			}
+		}
+	case 2: // wildcard match
+		for _, i := range order {
+			v := lookup.Data[i]
+			if needle.Kind == value.KindString {
+				if v.Kind == value.KindString && WildcardMatch(v.Str, needle.Str) {
+					return ret.Data[i]
+				}
+			} else if Compare(v, needle) == 0 {
+				return ret.Data[i]
+			}
+		}
+	case -1: // exact match, or next smaller item
+		bestIdx := -1
+		for _, i := range order {
+			v := lookup.Data[i]
+			if v.Kind != needle.Kind {
+				continue
+			}
+			cmp := Compare(v, needle)
+			if cmp == 0 {
+				return ret.Data[i]
+			}
+			if cmp < 0 && (bestIdx < 0 || Compare(v, lookup.Data[bestIdx]) > 0) {
+				bestIdx = i
+			}
+		}
+		if bestIdx >= 0 {
+			return ret.Data[bestIdx]
+		}
+	case 1: // exact match, or next larger item
+		bestIdx := -1
+		for _, i := range order {
+			v := lookup.Data[i]
+			if v.Kind != needle.Kind {
+				continue
+			}
+			cmp := Compare(v, needle)
+			if cmp == 0 {
+				return ret.Data[i]
+			}
+			if cmp > 0 && (bestIdx < 0 || Compare(v, lookup.Data[bestIdx]) < 0) {
+				bestIdx = i
+			}
+		}
+		if bestIdx >= 0 {
+			return ret.Data[bestIdx]
+		}
+	default:
+		return value.Error(value.ErrValue)
+	}
+
 	if len(args) >= 4 && !args[3].Omitted {
 		return args[3].AsScalar()
 	}
@@ -625,7 +724,19 @@ func fnEDate(_ Context, args []Arg) value.Value {
 	if e2 != value.ErrNone {
 		return value.Error(e2)
 	}
-	t := SerialToDate(math.Floor(serial)).AddDate(0, int(math.Trunc(monthsF)), 0)
+	base := SerialToDate(math.Floor(serial))
+	months := int(math.Trunc(monthsF))
+	totalMonths := base.Year()*12 + int(base.Month()-1) + months
+	y := totalMonths / 12
+	mIdx := totalMonths % 12
+	if mIdx < 0 {
+		mIdx += 12
+		y--
+	}
+	m := time.Month(mIdx + 1)
+	maxDay := time.Date(y, m+1, 0, 0, 0, 0, 0, time.UTC).Day()
+	day := min(base.Day(), maxDay)
+	t := time.Date(y, m, day, 0, 0, 0, 0, time.UTC)
 	return value.Number(math.Floor(DateToSerial(t)))
 }
 

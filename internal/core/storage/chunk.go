@@ -12,10 +12,11 @@ const (
 // CellRecord is the compact representation of a cell's stored state.
 type CellRecord struct {
 	Kind      value.Kind
+	Bool      bool
+	Spilled   bool
+	Err       value.ErrorCode
 	Num       float64
 	StrID     uint32
-	Bool      bool
-	Err       value.ErrorCode
 	StyleID   uint32
 	FormulaID uint32
 }
