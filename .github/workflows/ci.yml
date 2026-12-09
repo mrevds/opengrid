@@ -53,10 +53,10 @@ jobs:
         run: make test-go
 
       - name: Run golangci-lint
-        uses: golangci/golangci-lint-action@v6
+        uses: golangci/golangci-lint-action@v9
         with:
           version: latest
-          args: ./cmd/... ./internal/...
+          args: --build-tags=webkit2_41 ./cmd/... ./internal/...
 
       - name: Build Linux desktop binary
         run: go build -tags webkit2_41 -o build/bin/opengrid ./cmd/opengrid
