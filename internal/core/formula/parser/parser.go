@@ -423,7 +423,7 @@ func (p *parser) parseStructuredRef(tableName string) (ast.Expr, error) {
 		}
 	}
 	if depth != 0 {
-		return nil, fmt.Errorf("parser: unterminated structured reference %s[...", tableName)
+		return nil, fmt.Errorf("parser: unterminated structured reference %q", tableName)
 	}
 
 	for _, part := range parts {
@@ -633,7 +633,7 @@ func parseColOnly(raw string) (int32, bool, bool) {
 	}
 	for i := 0; i < len(s); i++ {
 		ch := s[i]
-		if !((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')) {
+		if (ch < 'A' || ch > 'Z') && (ch < 'a' || ch > 'z') {
 			return 0, false, false
 		}
 	}

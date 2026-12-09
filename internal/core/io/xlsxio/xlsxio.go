@@ -1100,11 +1100,12 @@ func decodeDataURL(dataURL, fallbackExt string) ([]byte, string) {
 		return nil, ext
 	}
 	header := strings.ToLower(dataURL[:idx])
-	if strings.Contains(header, "image/jpeg") || strings.Contains(header, "image/jpg") {
+	switch {
+	case strings.Contains(header, "image/jpeg") || strings.Contains(header, "image/jpg"):
 		ext = ".jpg"
-	} else if strings.Contains(header, "image/gif") {
+	case strings.Contains(header, "image/gif"):
 		ext = ".gif"
-	} else if strings.Contains(header, "image/png") {
+	case strings.Contains(header, "image/png"):
 		ext = ".png"
 	}
 	raw, err := base64.StdEncoding.DecodeString(dataURL[idx+1:])

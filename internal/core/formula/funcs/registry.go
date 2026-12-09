@@ -313,18 +313,19 @@ func wildcardMatch(pattern, s string) bool {
 	p, t := 0, 0
 	starIdx, matchIdx := -1, 0
 	for t < len(s) {
-		if p < len(pattern) && (pattern[p] == '?' || pattern[p] == s[t]) {
+		switch {
+		case p < len(pattern) && (pattern[p] == '?' || pattern[p] == s[t]):
 			p++
 			t++
-		} else if p < len(pattern) && pattern[p] == '*' {
+		case p < len(pattern) && pattern[p] == '*':
 			starIdx = p
 			matchIdx = t
 			p++
-		} else if starIdx != -1 {
+		case starIdx != -1:
 			p = starIdx + 1
 			matchIdx++
 			t = matchIdx
-		} else {
+		default:
 			return false
 		}
 	}

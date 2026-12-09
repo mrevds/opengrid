@@ -22,6 +22,8 @@ type NumberLit struct {
 }
 
 func (*NumberLit) exprNode() {}
+
+// Format renders the numeric literal as formula text.
 func (n *NumberLit) Format() string {
 	return strconv.FormatFloat(n.Val, 'g', 15, 64)
 }
@@ -32,6 +34,8 @@ type StringLit struct {
 }
 
 func (*StringLit) exprNode() {}
+
+// Format renders the string literal with Excel double-quote escaping.
 func (s *StringLit) Format() string {
 	return `"` + strings.ReplaceAll(s.Val, `"`, `""`) + `"`
 }
@@ -42,6 +46,8 @@ type BoolLit struct {
 }
 
 func (*BoolLit) exprNode() {}
+
+// Format renders the boolean literal as TRUE or FALSE.
 func (b *BoolLit) Format() string {
 	if b.Val {
 		return "TRUE"
@@ -55,6 +61,8 @@ type ErrorLit struct {
 }
 
 func (*ErrorLit) exprNode() {}
+
+// Format renders the canonical Excel error token.
 func (e *ErrorLit) Format() string {
 	return e.Code.String()
 }
@@ -65,6 +73,8 @@ type CellRefExpr struct {
 }
 
 func (*CellRefExpr) exprNode() {}
+
+// Format renders the cell reference in A1 syntax.
 func (c *CellRefExpr) Format() string {
 	return c.Ref.String()
 }
@@ -77,6 +87,8 @@ type RangeExpr struct {
 }
 
 func (*RangeExpr) exprNode() {}
+
+// Format renders the range reference in A1 syntax.
 func (r *RangeExpr) Format() string {
 	start := r.Start
 	end := r.End
@@ -126,6 +138,8 @@ type UnaryExpr struct {
 }
 
 func (*UnaryExpr) exprNode() {}
+
+// Format renders the unary operation.
 func (u *UnaryExpr) Format() string {
 	if u.Postfix {
 		return u.Operand.Format() + u.Op
@@ -141,6 +155,8 @@ type BinaryExpr struct {
 }
 
 func (*BinaryExpr) exprNode() {}
+
+// Format renders the binary operation.
 func (b *BinaryExpr) Format() string {
 	return b.Left.Format() + b.Op + b.Right.Format()
 }
@@ -151,6 +167,8 @@ type ParenExpr struct {
 }
 
 func (*ParenExpr) exprNode() {}
+
+// Format renders the parenthesized expression.
 func (p *ParenExpr) Format() string {
 	return "(" + p.Inner.Format() + ")"
 }
@@ -162,15 +180,17 @@ type CallExpr struct {
 }
 
 func (*CallExpr) exprNode() {}
+
+// Format renders the function call, preserving lowercase OOXML prefixes (_xlfn./_xlws.).
 func (c *CallExpr) Format() string {
 	var b strings.Builder
 	name := strings.ToUpper(c.Name)
-	// Preserve lowercase OOXML compatibility prefixes (_xlfn._xlws., _xlfn., _xlws.) required by Excel.
-	if strings.HasPrefix(name, "_XLFN._XLWS.") {
+	switch {
+	case strings.HasPrefix(name, "_XLFN._XLWS."):
 		name = "_xlfn._xlws." + name[len("_XLFN._XLWS."):]
-	} else if strings.HasPrefix(name, "_XLFN.") {
+	case strings.HasPrefix(name, "_XLFN."):
 		name = "_xlfn." + name[len("_XLFN."):]
-	} else if strings.HasPrefix(name, "_XLWS.") {
+	case strings.HasPrefix(name, "_XLWS."):
 		name = "_xlws." + name[len("_XLWS."):]
 	}
 	b.WriteString(name)
@@ -194,6 +214,8 @@ type InvokeExpr struct {
 }
 
 func (*InvokeExpr) exprNode() {}
+
+// Format renders the dynamic closure invocation.
 func (c *InvokeExpr) Format() string {
 	var b strings.Builder
 	b.WriteString(c.Callee.Format())
@@ -216,6 +238,8 @@ type UnionExpr struct {
 }
 
 func (*UnionExpr) exprNode() {}
+
+// Format renders the parenthesized reference union.
 func (u *UnionExpr) Format() string {
 	var b strings.Builder
 	b.WriteByte('(')
@@ -292,6 +316,8 @@ type ArrayLitExpr struct {
 }
 
 func (*ArrayLitExpr) exprNode() {}
+
+// Format renders the array constant literal.
 func (a *ArrayLitExpr) Format() string {
 	var b strings.Builder
 	b.WriteByte('{')
@@ -318,6 +344,8 @@ type Ref3DExpr struct {
 }
 
 func (*Ref3DExpr) exprNode() {}
+
+// Format renders the 3D cross-sheet reference.
 func (r *Ref3DExpr) Format() string {
 	return coord.QuoteSheetName(r.StartSheet+":"+r.EndSheet) + "!" + r.Range.String()
 }
@@ -332,6 +360,8 @@ type StructuredRefExpr struct {
 }
 
 func (*StructuredRefExpr) exprNode() {}
+
+// Format renders the structured table reference.
 func (s *StructuredRefExpr) Format() string {
 	var b strings.Builder
 	b.WriteString(s.TableName)

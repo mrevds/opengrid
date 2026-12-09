@@ -296,13 +296,14 @@ func (a *App) AutoFill(sheetID string, srcR1, srcC1, srcR2, srcC2, dstR1, dstC1,
 			srcRef := coord.CellRef{Row: sr, Col: sc}
 			raw := sh.RawInputAt(srcRef)
 
-			if strings.HasPrefix(raw, "=") {
+			switch {
+			case strings.HasPrefix(raw, "="):
 				raw = dag.ShiftFormula(raw, r-sr, c-sc)
-			} else if srcRows == 1 && srcCols == 1 {
+			case srcRows == 1 && srcCols == 1:
 				if nextSeq, ok := extendTextSeries(raw, int((r-sr)+(c-sc))); ok {
 					raw = nextSeq
 				}
-			} else if srcRows >= 2 && dst.Start.Col == src.Start.Col && dst.End.Col == src.End.Col {
+			case srcRows >= 2 && dst.Start.Col == src.Start.Col && dst.End.Col == src.End.Col:
 				// Linear numeric series extrapolation down a column (e.g. 1, 2 -> 3, 4, 5).
 				v0 := sh.ValueAt(coord.CellRef{Row: src.Start.Row, Col: c})
 				v1 := sh.ValueAt(coord.CellRef{Row: src.Start.Row + 1, Col: c})

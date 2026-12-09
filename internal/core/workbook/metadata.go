@@ -5,6 +5,7 @@ import "opengrid/internal/core/coord"
 // CFRuleKind identifies a conditional formatting rule type.
 type CFRuleKind string
 
+// Supported conditional formatting rule kinds.
 const (
 	CFGreater    CFRuleKind = "greater"
 	CFLess       CFRuleKind = "less"
@@ -37,6 +38,7 @@ type CFRule struct {
 // ValidationKind defines the constraint type for Data Validation.
 type ValidationKind string
 
+// Supported Data Validation constraint kinds.
 const (
 	ValList          ValidationKind = "list"
 	ValRange         ValidationKind = "range"
@@ -62,6 +64,7 @@ type ValidationRule struct {
 // ChartType identifies the visualization style of an embedded chart.
 type ChartType string
 
+// Supported embedded chart types.
 const (
 	ChartLine    ChartType = "line"
 	ChartBar     ChartType = "bar"
@@ -149,6 +152,7 @@ type OutlineGroup struct {
 // SparklineType identifies a mini in-cell sparkline chart style.
 type SparklineType string
 
+// Supported in-cell sparkline types.
 const (
 	SparklineLine    SparklineType = "line"
 	SparklineColumn  SparklineType = "column"
@@ -166,6 +170,7 @@ type SparklineSpec struct {
 // ShapeKind identifies a drawing object kind on the sheet's floating layer.
 type ShapeKind string
 
+// Supported floating drawing shape kinds.
 const (
 	ShapeTextBox   ShapeKind = "textbox"
 	ShapeRect      ShapeKind = "rect"
@@ -205,6 +210,7 @@ type ShapeSpec struct {
 // SlicerKind distinguishes value slicers from date timelines.
 type SlicerKind string
 
+// Supported slicer and timeline kinds.
 const (
 	SlicerValues   SlicerKind = "slicer"
 	SlicerTimeline SlicerKind = "timeline"

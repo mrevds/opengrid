@@ -13,14 +13,14 @@ type testEnv struct {
 	dir string
 }
 
-func (e testEnv) ConfigDir() (string, error)           { return e.dir, nil }
-func (e testEnv) CacheDir() (string, error)            { return e.dir, nil }
-func (e testEnv) DataDir() (string, error)             { return e.dir, nil }
-func (e testEnv) AutoSaveDir() (string, error)         { return e.dir, nil }
+func (e testEnv) ConfigDir() (string, error)            { return e.dir, nil }
+func (e testEnv) CacheDir() (string, error)             { return e.dir, nil }
+func (e testEnv) DataDir() (string, error)              { return e.dir, nil }
+func (e testEnv) AutoSaveDir() (string, error)          { return e.dir, nil }
 func (e testEnv) PrimaryModifier() platform.ModifierKey { return platform.ModifierCtrl }
-func (e testEnv) DisplayServer() string                { return "test" }
-func (e testEnv) OpenURL(string) error                 { return nil }
-func (e testEnv) Info() (platform.Info, error)         { return platform.Info{AutoSaveDir: e.dir}, nil }
+func (e testEnv) DisplayServer() string                 { return "test" }
+func (e testEnv) OpenURL(string) error                  { return nil }
+func (e testEnv) Info() (platform.Info, error)          { return platform.Info{AutoSaveDir: e.dir}, nil }
 
 func TestSaveMultiSheetCSVPreservesDirtyAndFilePath(t *testing.T) {
 	dir := t.TempDir()

@@ -26,9 +26,9 @@ var utf8BOMBytes = []byte{0xEF, 0xBB, 0xBF}
 
 // ReadOptions configures CSV/TSV import behavior.
 type ReadOptions struct {
-	Delimiter    rune // 0 enables auto-detection among ',', ';', '\t'
-	SheetName    string
-	OnProgress   func(rowsRead int32)
+	Delimiter  rune // 0 enables auto-detection among ',', ';', '\t'
+	SheetName  string
+	OnProgress func(rowsRead int32)
 }
 
 // Read parses a CSV/TSV stream into a new Workbook.
@@ -45,7 +45,6 @@ func Read(r io.Reader, opts ReadOptions) (*workbook.Workbook, error) {
 	// Auto-detect Windows-1251 (CP1251) when stream contains invalid UTF-8 bytes
 	// (e.g. 1C / Russian bank exports), without misclassifying a valid multi-byte
 	// UTF-8 rune split across the peek boundary.
-	var src io.Reader = br
 	if !hasBOM {
 		probe, peekErr := br.Peek(4096)
 		if len(probe) > 0 {
@@ -54,7 +53,7 @@ func Read(r io.Reader, opts ReadOptions) (*workbook.Workbook, error) {
 				validUTF8 = isValidUTF8Prefix(probe)
 			}
 			if !validUTF8 {
-				src = charmap.Windows1251.NewDecoder().Reader(br)
+				src := charmap.Windows1251.NewDecoder().Reader(br)
 				br = bufio.NewReaderSize(src, 64*1024)
 			}
 		}

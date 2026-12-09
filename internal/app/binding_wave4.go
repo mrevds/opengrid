@@ -80,7 +80,7 @@ func (a *App) createTableLocked(sh *workbook.Sheet, name string, rg coord.RangeR
 			kept = append(kept, t)
 		}
 	}
-	sh.Tables = append(kept, workbook.TableSpec{
+	kept = append(kept, workbook.TableSpec{
 		Name:           clean,
 		Range:          rg,
 		HasHeaderRow:   true,
@@ -88,6 +88,7 @@ func (a *App) createTableLocked(sh *workbook.Sheet, name string, rg coord.RangeR
 		ShowRowStripes: true,
 		AccentColor:    "#2563EB",
 	})
+	sh.Tables = kept
 	// Automatically enable AutoFilter on the table range when none is active.
 	if sh.AutoFilterRange == nil {
 		rgCopy := rg

@@ -57,11 +57,11 @@ func ValidateDefinedName(name string) error {
 	}
 	runes := []rune(clean)
 	first := runes[0]
-	if !(isNameLetter(first) || first == '_' || first == '\\') {
+	if !isNameLetter(first) && first != '_' && first != '\\' {
 		return fmt.Errorf("workbook: defined name %q must start with a letter or underscore", name)
 	}
 	for _, r := range runes[1:] {
-		if !(isNameLetter(r) || (r >= '0' && r <= '9') || r == '_' || r == '.' || r == '\\') {
+		if !isNameLetter(r) && (r < '0' || r > '9') && r != '_' && r != '.' && r != '\\' {
 			return fmt.Errorf("workbook: invalid character %q in defined name %q", r, name)
 		}
 	}

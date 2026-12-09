@@ -81,12 +81,12 @@ type MergeDTO struct {
 
 // ViewportResponse delivers the sparse cells, styles, and axis overrides needed to render one frame.
 type ViewportResponse struct {
-	SheetID    string                 `json:"sheetId"`
-	Revision   uint64                 `json:"revision"`
-	Cells      []CellDTO              `json:"cells"`
-	Styles     map[uint32]style.Style `json:"styles"`
-	ColWidths  map[int32]float64      `json:"colWidths"`
-	RowHeights map[int32]float64      `json:"rowHeights"`
+	SheetID    string                  `json:"sheetId"`
+	Revision   uint64                  `json:"revision"`
+	Cells      []CellDTO               `json:"cells"`
+	Styles     map[uint32]style.Style  `json:"styles"`
+	ColWidths  map[int32]float64       `json:"colWidths"`
+	RowHeights map[int32]float64       `json:"rowHeights"`
 	Merges     []MergeDTO              `json:"merges"`
 	AutoFilter *MergeDTO               `json:"autoFilter,omitempty"`
 	RowGroups  []workbook.OutlineGroup `json:"rowGroups,omitempty"`
@@ -196,10 +196,10 @@ type DefinedNameDTO struct {
 
 // SQLQueryResponse delivers formatted string rows from an in-memory SQL query.
 type SQLQueryResponse struct {
-	Columns     []string   `json:"columns"`
-	Rows        [][]string `json:"rows"`
-	NewSheetID  string     `json:"newSheetId,omitempty"`
-	Meta        WorkbookMeta `json:"meta"`
+	Columns    []string     `json:"columns"`
+	Rows       [][]string   `json:"rows"`
+	NewSheetID string       `json:"newSheetId,omitempty"`
+	Meta       WorkbookMeta `json:"meta"`
 }
 
 // MacroResponse returns execution summary and updated workbook metadata.

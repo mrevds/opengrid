@@ -22,8 +22,8 @@ func (e stubEnv) AutoSaveDir() (string, error) { return e.dir, nil }
 func (e stubEnv) PrimaryModifier() platform.ModifierKey {
 	return platform.ModifierCtrl
 }
-func (e stubEnv) DisplayServer() string     { return "test" }
-func (e stubEnv) OpenURL(string) error      { return nil }
+func (e stubEnv) DisplayServer() string        { return "test" }
+func (e stubEnv) OpenURL(string) error         { return nil }
 func (e stubEnv) Info() (platform.Info, error) { return platform.Info{AutoSaveDir: e.dir}, nil }
 
 func TestAutosaveCyrillicPathsDoNotCollide(t *testing.T) {

@@ -392,9 +392,9 @@ func formatDateTime(serial float64, fmtStr string, isRu bool) string {
 		}
 		switch tk.lower {
 		case "yyyy", "yyy":
-			b.WriteString(fmt.Sprintf("%04d", t.Year()))
+			fmt.Fprintf(&b, "%04d", t.Year())
 		case "yy", "y":
-			b.WriteString(fmt.Sprintf("%02d", t.Year()%100))
+			fmt.Fprintf(&b, "%02d", t.Year()%100)
 		case "mmmm":
 			mIdx := int(t.Month()) - 1
 			if isRu {
@@ -415,9 +415,9 @@ func formatDateTime(serial float64, fmtStr string, isRu bool) string {
 			}
 		case "mm":
 			if isMinuteTok[i] {
-				b.WriteString(fmt.Sprintf("%02d", t.Minute()))
+				fmt.Fprintf(&b, "%02d", t.Minute())
 			} else {
-				b.WriteString(fmt.Sprintf("%02d", int(t.Month())))
+				fmt.Fprintf(&b, "%02d", int(t.Month()))
 			}
 		case "m":
 			if isMinuteTok[i] {
@@ -440,15 +440,15 @@ func formatDateTime(serial float64, fmtStr string, isRu bool) string {
 				b.WriteString(enDaysShort[wd])
 			}
 		case "dd":
-			b.WriteString(fmt.Sprintf("%02d", t.Day()))
+			fmt.Fprintf(&b, "%02d", t.Day())
 		case "d":
 			b.WriteString(strconv.Itoa(t.Day()))
 		case "hh":
-			b.WriteString(fmt.Sprintf("%02d", dispHour))
+			fmt.Fprintf(&b, "%02d", dispHour)
 		case "h":
 			b.WriteString(strconv.Itoa(dispHour))
 		case "ss":
-			b.WriteString(fmt.Sprintf("%02d", t.Second()))
+			fmt.Fprintf(&b, "%02d", t.Second())
 		case "s":
 			b.WriteString(strconv.Itoa(t.Second()))
 		case "am/pm":
@@ -660,10 +660,11 @@ func formatNumber(n float64, section string, isRu bool) string {
 	minDec := 0
 	if hasDot {
 		for i := 0; i < len(fracPat); i++ {
-			if fracPat[i] == '0' {
+			switch fracPat[i] {
+			case '0':
 				maxDec++
 				minDec = maxDec
-			} else if fracPat[i] == '#' || fracPat[i] == '?' {
+			case '#', '?':
 				maxDec++
 			}
 		}

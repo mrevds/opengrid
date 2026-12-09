@@ -56,6 +56,7 @@ jobs:
         uses: golangci/golangci-lint-action@v6
         with:
           version: latest
+          args: ./cmd/... ./internal/...
 
       - name: Build Linux desktop binary
         run: go build -tags webkit2_41 -o build/bin/opengrid ./cmd/opengrid
@@ -84,6 +85,10 @@ jobs:
 
       - name: Lint & test frontend
         run: make lint-fe && make test-fe
+
+      - name: Build frontend
+        working-directory: frontend
+        run: npm run build
 
       - name: Run Go vet & tests
         run: make test-go

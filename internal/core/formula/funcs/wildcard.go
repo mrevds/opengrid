@@ -65,18 +65,19 @@ func matchWildcardRunes(text []rune, pat []wcToken) bool {
 	ti, pi := 0, 0
 	starIdx, matchIdx := -1, 0
 	for ti < len(text) {
-		if pi < len(pat) && (pat[pi].kind == 1 || (pat[pi].kind == 0 && pat[pi].ch == text[ti])) {
+		switch {
+		case pi < len(pat) && (pat[pi].kind == 1 || (pat[pi].kind == 0 && pat[pi].ch == text[ti])):
 			ti++
 			pi++
-		} else if pi < len(pat) && pat[pi].kind == 2 {
+		case pi < len(pat) && pat[pi].kind == 2:
 			starIdx = pi
 			matchIdx = ti
 			pi++
-		} else if starIdx != -1 {
+		case starIdx != -1:
 			pi = starIdx + 1
 			matchIdx++
 			ti = matchIdx
-		} else {
+		default:
 			return false
 		}
 	}

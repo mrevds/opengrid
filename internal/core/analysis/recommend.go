@@ -14,6 +14,7 @@ import (
 // ColumnKind is the dominant content of a column in a header+data range.
 type ColumnKind string
 
+// Supported detected column content kinds.
 const (
 	ColumnText   ColumnKind = "text"
 	ColumnNumber ColumnKind = "number"

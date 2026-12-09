@@ -104,9 +104,9 @@ type xdrPos struct {
 }
 
 type xdrAnchor struct {
-	From  *xdrPos `xml:"from"`
-	To    *xdrPos `xml:"to"`
-	Ext   *struct {
+	From *xdrPos `xml:"from"`
+	To   *xdrPos `xml:"to"`
+	Ext  *struct {
 		Cx int64 `xml:"cx,attr"`
 		Cy int64 `xml:"cy,attr"`
 	} `xml:"ext"`

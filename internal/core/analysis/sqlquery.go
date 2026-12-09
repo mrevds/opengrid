@@ -409,20 +409,24 @@ func stripOuterParens(s string) string {
 		wrapsAll := true
 		for i := 0; i < len(s); i++ {
 			ch := s[i]
-			if ch == '\'' && !inDouble {
+			switch {
+			case ch == '\'' && !inDouble:
 				inSingle = !inSingle
-			} else if ch == '"' && !inSingle {
+			case ch == '"' && !inSingle:
 				inDouble = !inDouble
-			} else if !inSingle && !inDouble {
-				if ch == '(' {
+			case !inSingle && !inDouble:
+				switch ch {
+				case '(':
 					depth++
-				} else if ch == ')' {
+				case ')':
 					depth--
 					if depth == 0 && i < len(s)-1 {
 						wrapsAll = false
-						break
 					}
 				}
+			}
+			if !wrapsAll {
+				break
 			}
 		}
 		if !wrapsAll {
@@ -546,11 +550,12 @@ func findKeyword(s, kw string) int {
 	depth := 0
 	for i := 0; i+len(kw) <= len(upper); i++ {
 		ch := s[i]
-		if ch == '\'' && !inDouble {
+		switch {
+		case ch == '\'' && !inDouble:
 			inSingle = !inSingle
-		} else if ch == '"' && !inSingle {
+		case ch == '"' && !inSingle:
 			inDouble = !inDouble
-		} else if !inSingle && !inDouble {
+		case !inSingle && !inDouble:
 			if ch == '(' {
 				depth++
 			} else if ch == ')' && depth > 0 {

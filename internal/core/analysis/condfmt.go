@@ -15,12 +15,13 @@ import (
 	"opengrid/internal/core/workbook"
 )
 
-// Type aliases keep analysis API clean while persisting specs directly on workbook.Sheet.
-type (
-	CFRuleKind = workbook.CFRuleKind
-	CFRule     = workbook.CFRule
-)
+// CFRuleKind aliases workbook.CFRuleKind.
+type CFRuleKind = workbook.CFRuleKind
 
+// CFRule aliases workbook.CFRule.
+type CFRule = workbook.CFRule
+
+// Re-exported conditional formatting rule kinds.
 const (
 	CFGreater    = workbook.CFGreater
 	CFLess       = workbook.CFLess
@@ -90,11 +91,12 @@ func EvaluateCFForViewportWithWorkbook(wb *workbook.Workbook, sh *workbook.Sheet
 					ov.DataBarPct = math.Max(0.03, t)
 					ov.DataBarColor = fallbackColor(rule.BarColor, "#60A5FA")
 				case CFIconSet:
-					if t >= 0.67 {
+					switch {
+					case t >= 0.67:
 						ov.Icon = "up"
-					} else if t >= 0.33 {
+					case t >= 0.33:
 						ov.Icon = "mid"
-					} else {
+					default:
 						ov.Icon = "down"
 					}
 				}

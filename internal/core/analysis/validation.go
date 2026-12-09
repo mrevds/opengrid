@@ -11,12 +11,13 @@ import (
 	"opengrid/internal/core/workbook"
 )
 
-// Type aliases share persisted validation specs with workbook.Sheet.
-type (
-	ValidationKind = workbook.ValidationKind
-	ValidationRule = workbook.ValidationRule
-)
+// ValidationKind aliases workbook.ValidationKind.
+type ValidationKind = workbook.ValidationKind
 
+// ValidationRule aliases workbook.ValidationRule.
+type ValidationRule = workbook.ValidationRule
+
+// Re-exported Data Validation rule kinds.
 const (
 	ValList          = workbook.ValList
 	ValRange         = workbook.ValRange

@@ -153,7 +153,7 @@ func fnVarA(sample bool) Fn {
 		}
 		den := float64(len(nums))
 		if sample {
-			den -= 1
+			den--
 		}
 		return value.Number(ss / den)
 	}
@@ -280,7 +280,7 @@ func fnCovariance(sample bool) Fn {
 		}
 		den := float64(len(xs))
 		if sample {
-			den -= 1
+			den--
 		}
 		return value.Number(sum / den)
 	}
@@ -336,7 +336,7 @@ func fnTrimMean(_ Context, args []Arg) value.Value {
 		return value.Error(value.ErrNum)
 	}
 	slices.Sort(nums)
-	dropEach := int(math.Floor(float64(len(nums))*pct/2.0))
+	dropEach := int(math.Floor(float64(len(nums)) * pct / 2.0))
 	trimmed := nums[dropEach : len(nums)-dropEach]
 	if len(trimmed) == 0 {
 		return value.Error(value.ErrNum)
@@ -1283,7 +1283,7 @@ func fnDatabase(op string) Fn {
 			}
 			den := float64(len(nums))
 			if sample {
-				den -= 1
+				den--
 			}
 			res := ss / den
 			if op == "STDEV" || op == "STDEVP" {

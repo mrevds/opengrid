@@ -8,12 +8,13 @@ import (
 	"opengrid/internal/core/workbook"
 )
 
-// Type aliases share persisted chart specs with workbook.Sheet.
-type (
-	ChartType = workbook.ChartType
-	ChartSpec = workbook.ChartSpec
-)
+// ChartType aliases workbook.ChartType.
+type ChartType = workbook.ChartType
 
+// ChartSpec aliases workbook.ChartSpec.
+type ChartSpec = workbook.ChartSpec
+
+// Re-exported chart type constants.
 const (
 	ChartLine    = workbook.ChartLine
 	ChartBar     = workbook.ChartBar

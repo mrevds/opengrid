@@ -9,6 +9,7 @@ import (
 // Kind identifies the syntactic category of a formula token.
 type Kind uint8
 
+// Formula token kinds emitted by Tokenize.
 const (
 	TokenEOF Kind = iota
 	TokenNumber
@@ -189,13 +190,14 @@ func Tokenize(input string) ([]Token, error) {
 			tokens = append(tokens, Token{Kind: TokenEq, Text: "=", Start: offset + start, End: offset + i + 1})
 			i++
 		case '<':
-			if i+1 < n && s[i+1] == '=' {
+			switch {
+			case i+1 < n && s[i+1] == '=':
 				tokens = append(tokens, Token{Kind: TokenLte, Text: "<=", Start: offset + start, End: offset + i + 2})
 				i += 2
-			} else if i+1 < n && s[i+1] == '>' {
+			case i+1 < n && s[i+1] == '>':
 				tokens = append(tokens, Token{Kind: TokenNeq, Text: "<>", Start: offset + start, End: offset + i + 2})
 				i += 2
-			} else {
+			default:
 				tokens = append(tokens, Token{Kind: TokenLt, Text: "<", Start: offset + start, End: offset + i + 1})
 				i++
 			}
@@ -269,7 +271,8 @@ func Tokenize(input string) ([]Token, error) {
 				i++
 			}
 		default:
-			if isDigit(ch) || (ch == '.' && i+1 < n && isDigit(s[i+1])) {
+			switch {
+			case isDigit(ch) || (ch == '.' && i+1 < n && isDigit(s[i+1])):
 				for i < n && isDigit(s[i]) {
 					i++
 				}
@@ -301,12 +304,12 @@ func Tokenize(input string) ([]Token, error) {
 				}
 				numText := strings.Replace(s[start:i], ",", ".", 1)
 				tokens = append(tokens, Token{Kind: TokenNumber, Text: numText, Start: offset + start, End: offset + i})
-			} else if isIdentStart(ch) {
+			case isIdentStart(ch):
 				for i < n && isIdentPart(s[i]) {
 					i++
 				}
 				tokens = append(tokens, Token{Kind: TokenIdent, Text: s[start:i], Start: offset + start, End: offset + i})
-			} else {
+			default:
 				return nil, fmt.Errorf("lexer: unexpected character %q at pos %d", ch, offset+start)
 			}
 		}

@@ -605,9 +605,9 @@ func (c *DeleteRowsCommand) Undo(wb *workbook.Workbook) (ChangeSet, error) {
 
 // AddSheetCommand adds a new worksheet and switches to it.
 type AddSheetCommand struct {
-	Name          string
-	created       *workbook.Sheet
-	prevActiveID  string
+	Name           string
+	created        *workbook.Sheet
+	prevActiveID   string
 	createdSheetID string
 }
 

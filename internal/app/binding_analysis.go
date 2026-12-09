@@ -268,11 +268,12 @@ func (a *App) ReplaceInSheet(sheetID, findText, replaceText string, matchCase, w
 		}
 		orig := sh.RawInputAt(h.Ref)
 		var next string
-		if wholeCell {
+		switch {
+		case wholeCell:
 			next = replaceText
-		} else if matchCase {
+		case matchCase:
 			next = strings.ReplaceAll(orig, findText, replaceText)
-		} else {
+		default:
 			next = replaceCaseInsensitive(orig, findText, replaceText)
 		}
 		if vErr := analysis.ValidateInput(a.wb, sheetID, sh.Validations, h.Ref, next); vErr != nil {

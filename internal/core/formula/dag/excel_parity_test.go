@@ -36,9 +36,9 @@ func TestExcelFormulaParitySuite(t *testing.T) {
 		sh.Grid.SetValue(coord.CellRef{Row: 0, Col: 1}, value.String("apple")) // B1
 		sh.Grid.SetValue(coord.CellRef{Row: 1, Col: 1}, value.String("banana"))
 		sh.Grid.SetValue(coord.CellRef{Row: 2, Col: 1}, value.String("cherry"))
-		sh.Grid.SetValue(coord.CellRef{Row: 0, Col: 2}, value.Number(100))     // C1=100
-		sh.Grid.SetValue(coord.CellRef{Row: 1, Col: 2}, value.Number(200))     // C2=200
-		sh.Grid.SetValue(coord.CellRef{Row: 2, Col: 2}, value.Number(300))     // C3=300
+		sh.Grid.SetValue(coord.CellRef{Row: 0, Col: 2}, value.Number(100)) // C1=100
+		sh.Grid.SetValue(coord.CellRef{Row: 1, Col: 2}, value.Number(200)) // C2=200
+		sh.Grid.SetValue(coord.CellRef{Row: 2, Col: 2}, value.Number(300)) // C3=300
 	}
 
 	numTests := []struct {

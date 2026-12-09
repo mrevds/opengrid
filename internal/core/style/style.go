@@ -7,6 +7,7 @@ const DefaultStyleID uint32 = 0
 // HAlign controls horizontal cell text alignment.
 type HAlign uint8
 
+// Horizontal alignment modes.
 const (
 	// HAlignAuto aligns numbers/booleans right, text left, errors center.
 	HAlignAuto HAlign = iota
@@ -18,6 +19,7 @@ const (
 // VAlign controls vertical cell text alignment.
 type VAlign uint8
 
+// Vertical alignment modes.
 const (
 	VAlignMiddle VAlign = iota
 	VAlignTop
@@ -27,6 +29,7 @@ const (
 // BorderLine defines a border stroke style.
 type BorderLine uint8
 
+// Supported cell border stroke styles.
 const (
 	BorderNone BorderLine = iota
 	BorderThin

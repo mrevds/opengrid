@@ -301,8 +301,7 @@ func patchWorksheetXMLFormulaCaches(xmlBytes []byte, sheetCache map[string]value
 		if len(rm) != 2 {
 			return match
 		}
-		addr := string(rm[1])
-		v, ok := sheetCache[addr]
+		v, ok := sheetCache[string(rm[1])]
 		if !ok || v.Kind == value.KindEmpty {
 			return match
 		}

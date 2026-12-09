@@ -14,6 +14,8 @@ type NameRefExpr struct {
 }
 
 func (*NameRefExpr) exprNode() {}
+
+// Format renders the defined name identifier.
 func (n *NameRefExpr) Format() string {
 	return n.Name
 }
@@ -24,6 +26,8 @@ type SpillRefExpr struct {
 }
 
 func (*SpillRefExpr) exprNode() {}
+
+// Format renders the spill reference in A1# syntax.
 func (s *SpillRefExpr) Format() string {
 	return s.Ref.String() + "#"
 }
@@ -31,6 +35,7 @@ func (s *SpillRefExpr) Format() string {
 // StructuralAxis indicates whether a structural edit affects rows or columns.
 type StructuralAxis uint8
 
+// Structural edit axes.
 const (
 	AxisRow StructuralAxis = iota
 	AxisCol

@@ -16,6 +16,7 @@ import (
 // AggFunc selects the aggregation function used in Pivot Tables.
 type AggFunc string
 
+// Supported Pivot Table aggregation functions.
 const (
 	AggSum   AggFunc = "SUM"
 	AggCount AggFunc = "COUNT"

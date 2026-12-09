@@ -129,10 +129,11 @@ func fnAnd(_ Context, args []Arg) value.Value {
 				if v.IsError() {
 					return v
 				}
-				if v.Kind == value.KindBool {
+				switch v.Kind {
+				case value.KindBool:
 					hasBool = true
 					res = res && v.Bool
-				} else if v.Kind == value.KindNumber {
+				case value.KindNumber:
 					hasBool = true
 					res = res && (v.Num != 0)
 				}
@@ -164,10 +165,11 @@ func fnOr(_ Context, args []Arg) value.Value {
 				if v.IsError() {
 					return v
 				}
-				if v.Kind == value.KindBool {
+				switch v.Kind {
+				case value.KindBool:
 					hasBool = true
 					res = res || v.Bool
-				} else if v.Kind == value.KindNumber {
+				case value.KindNumber:
 					hasBool = true
 					res = res || (v.Num != 0)
 				}
