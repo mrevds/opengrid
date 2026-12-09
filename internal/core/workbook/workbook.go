@@ -1,0 +1,204 @@
+package workbook
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"opengrid/internal/core/coord"
+	"opengrid/internal/core/style"
+)
+
+// FormulaBackup records a cell's previous raw formula text before structural rewriting.
+type FormulaBackup struct {
+	SheetID    string
+	Ref        coord.CellRef
+	OldFormula string
+}
+
+// RecalcHook is an optional formula recalculation callback attached by higher layers (Phase 3 DAG).
+type RecalcHook interface {
+	OnCellChanged(wb *Workbook, sheetID string, ref coord.CellRef) []coord.CellRef
+	OnStructuralEdit(wb *Workbook, targetSheetName string, isCol bool, atIndex, delta int32) []FormulaBackup
+	RecalcAll(wb *Workbook)
+}
+
+// Workbook is the root in-memory spreadsheet document.
+type Workbook struct {
+	FilePath      string
+	ActiveSheetID string
+	Sheets        []*Sheet
+	Styles        *style.Table
+	Names         map[string]string // uppercase name -> expression/reference (e.g. "Sheet1!$A$1:$A$10" or "0.2")
+	Recalc        RecalcHook
+	nextSheetSeq  int
+}
+
+// New creates a new Workbook with one default worksheet ("Sheet1").
+func New() *Workbook {
+	wb := &Workbook{
+		Styles:       style.NewTable(),
+		Names:        make(map[string]string),
+		nextSheetSeq: 1,
+	}
+	first := NewSheet("sheet-1", "Sheet1")
+	wb.Sheets = []*Sheet{first}
+	wb.ActiveSheetID = first.ID
+	return wb
+}
+
+// DefineName registers or updates a workbook-level named range or constant.
+func (wb *Workbook) DefineName(name, refersTo string) error {
+	clean := strings.TrimSpace(name)
+	if clean == "" {
+		return fmt.Errorf("workbook: empty defined name")
+	}
+	if wb.Names == nil {
+		wb.Names = make(map[string]string)
+	}
+	wb.Names[strings.ToUpper(clean)] = strings.TrimSpace(refersTo)
+	if wb.Recalc != nil {
+		wb.Recalc.RecalcAll(wb)
+	}
+	return nil
+}
+
+// DeleteName removes a defined name.
+func (wb *Workbook) DeleteName(name string) {
+	if wb.Names == nil {
+		return
+	}
+	delete(wb.Names, strings.ToUpper(strings.TrimSpace(name)))
+	if wb.Recalc != nil {
+		wb.Recalc.RecalcAll(wb)
+	}
+}
+
+// ResolveName looks up a defined name (case-insensitive).
+func (wb *Workbook) ResolveName(name string) (string, bool) {
+	if wb.Names == nil {
+		return "", false
+	}
+	v, ok := wb.Names[strings.ToUpper(strings.TrimSpace(name))]
+	return v, ok
+}
+
+// SheetByID finds a worksheet by its stable ID.
+func (wb *Workbook) SheetByID(id string) (*Sheet, error) {
+	for _, s := range wb.Sheets {
+		if s.ID == id {
+			return s, nil
+		}
+	}
+	return nil, fmt.Errorf("%w: id=%q", ErrSheetNotFound, id)
+}
+
+// SheetByName finds a worksheet by name (case-insensitive, matching Excel).
+func (wb *Workbook) SheetByName(name string) (*Sheet, error) {
+	for _, s := range wb.Sheets {
+		if strings.EqualFold(s.Name, name) {
+			return s, nil
+		}
+	}
+	return nil, fmt.Errorf("%w: name=%q", ErrSheetNotFound, name)
+}
+
+// ActiveSheet returns the currently active worksheet.
+func (wb *Workbook) ActiveSheet() *Sheet {
+	if s, err := wb.SheetByID(wb.ActiveSheetID); err == nil {
+		return s
+	}
+	if len(wb.Sheets) > 0 {
+		wb.ActiveSheetID = wb.Sheets[0].ID
+		return wb.Sheets[0]
+	}
+	return nil
+}
+
+// NextDefaultSheetName returns the next unused "SheetN" name.
+func (wb *Workbook) NextDefaultSheetName() string {
+	for i := len(wb.Sheets) + 1; ; i++ {
+		candidate := "Sheet" + strconv.Itoa(i)
+		if _, err := wb.SheetByName(candidate); err != nil {
+			return candidate
+		}
+	}
+}
+
+// AddSheet creates and appends a new worksheet. If name is empty, generates a unique default name.
+func (wb *Workbook) AddSheet(name string) (*Sheet, error) {
+	if name == "" {
+		name = wb.NextDefaultSheetName()
+	}
+	if err := ValidateSheetName(name); err != nil {
+		return nil, err
+	}
+	if _, err := wb.SheetByName(name); err == nil {
+		return nil, fmt.Errorf("%w: %q", ErrDuplicateSheetName, name)
+	}
+	wb.nextSheetSeq++
+	id := "sheet-" + strconv.Itoa(wb.nextSheetSeq)
+	sh := NewSheet(id, name)
+	wb.Sheets = append(wb.Sheets, sh)
+	return sh, nil
+}
+
+// InsertExistingSheet re-inserts a previously deleted sheet at index idx (used by Undo).
+func (wb *Workbook) InsertExistingSheet(sh *Sheet, idx int) {
+	if idx < 0 {
+		idx = 0
+	}
+	if idx > len(wb.Sheets) {
+		idx = len(wb.Sheets)
+	}
+	wb.Sheets = append(wb.Sheets, nil)
+	copy(wb.Sheets[idx+1:], wb.Sheets[idx:])
+	wb.Sheets[idx] = sh
+}
+
+// DeleteSheet removes the worksheet identified by id and returns it along with its former index.
+func (wb *Workbook) DeleteSheet(id string) (*Sheet, int, error) {
+	if len(wb.Sheets) <= 1 {
+		return nil, -1, ErrCannotDeleteLastSheet
+	}
+	idx := -1
+	for i, s := range wb.Sheets {
+		if s.ID == id {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return nil, -1, fmt.Errorf("%w: id=%q", ErrSheetNotFound, id)
+	}
+	removed := wb.Sheets[idx]
+	wb.Sheets = append(wb.Sheets[:idx], wb.Sheets[idx+1:]...)
+	if wb.ActiveSheetID == id {
+		nextIdx := idx
+		if nextIdx >= len(wb.Sheets) {
+			nextIdx = len(wb.Sheets) - 1
+		}
+		wb.ActiveSheetID = wb.Sheets[nextIdx].ID
+	}
+	return removed, idx, nil
+}
+
+// RenameSheet changes the display name of the worksheet identified by id.
+func (wb *Workbook) RenameSheet(id, newName string) (string, error) {
+	if err := ValidateSheetName(newName); err != nil {
+		return "", err
+	}
+	sh, err := wb.SheetByID(id)
+	if err != nil {
+		return "", err
+	}
+	for _, other := range wb.Sheets {
+		if other.ID != id && strings.EqualFold(other.Name, newName) {
+			return "", fmt.Errorf("%w: %q", ErrDuplicateSheetName, newName)
+		}
+	}
+	oldName := sh.Name
+	sh.Name = newName
+	sh.Touch()
+	return oldName, nil
+}

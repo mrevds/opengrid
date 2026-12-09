@@ -1,0 +1,158 @@
+import type {
+  CellDiffDTO,
+  CellStyle,
+  CFRule,
+  ChartData,
+  ChartSpec,
+  ClipboardPayload,
+  DefinedNameDTO,
+  FindMatchDTO,
+  GoalSeekResult,
+  MacroResponse,
+  MergeDTO,
+  MutationResponse,
+  PivotRequest,
+  PlatformInfo,
+  PrintOptions,
+  SelectionStats,
+  SortKeyDTO,
+  SQLQueryResponse,
+  StylePatch,
+  TraceResult,
+  ValidationRule,
+  ViewportRequest,
+  ViewportResponse,
+  WorkbookMeta
+} from "./types";
+
+interface WailsAppBinding {
+  GetPlatformInfo(): Promise<PlatformInfo>;
+  GetFunctionNames(): Promise<string[]>;
+  GetWorkbookMeta(): Promise<WorkbookMeta>;
+  GetViewport(req: ViewportRequest): Promise<ViewportResponse>;
+  GetCellRaw(sheetId: string, row: number, col: number): Promise<string>;
+  GetCellStyle(sheetId: string, row: number, col: number): Promise<CellStyle>;
+  GetSelectionStats(sheetId: string, r1: number, c1: number, r2: number, c2: number): Promise<SelectionStats>;
+  FindEdgeCell(sheetId: string, row: number, col: number, dRow: number, dCol: number): Promise<{ r: number; c: number }>;
+  SetCellInput(sheetId: string, row: number, col: number, raw: string): Promise<MutationResponse>;
+  ClearRange(sheetId: string, r1: number, c1: number, r2: number, c2: number, clearStyles: boolean): Promise<MutationResponse>;
+  ClearFormatting(sheetId: string, r1: number, c1: number, r2: number, c2: number): Promise<MutationResponse>;
+  AdjustDecimals(sheetId: string, r1: number, c1: number, r2: number, c2: number, delta: number): Promise<MutationResponse>;
+  ApplyStylePatch(sheetId: string, r1: number, c1: number, r2: number, c2: number, patch: StylePatch): Promise<MutationResponse>;
+  CopyFormatRange(sheetId: string, srcR: number, srcC: number, r1: number, c1: number, r2: number, c2: number): Promise<MutationResponse>;
+  CopyRange(sheetId: string, r1: number, c1: number, r2: number, c2: number): Promise<ClipboardPayload>;
+  PasteTSV(sheetId: string, startRow: number, startCol: number, tsv: string, srcRow: number, srcCol: number, shiftFormulas: boolean): Promise<MutationResponse>;
+  PasteSpecial(sheetId: string, startRow: number, startCol: number, tsv: string, mode: string): Promise<MutationResponse>;
+  AutoFill(sheetId: string, srcR1: number, srcC1: number, srcR2: number, srcC2: number, dstR1: number, dstC1: number, dstR2: number, dstC2: number): Promise<MutationResponse>;
+  AutoFillDownAdjacent(sheetId: string, r1: number, c1: number, r2: number, c2: number): Promise<MutationResponse>;
+  TraceCell(sheetId: string, row: number, col: number): Promise<TraceResult>;
+  SetAutoRecalc(enabled: boolean): Promise<WorkbookMeta>;
+  RecalcNow(): Promise<MutationResponse>;
+  DuplicateSheet(sheetId: string): Promise<MutationResponse>;
+  MoveSheet(sheetId: string, delta: number): Promise<MutationResponse>;
+  SetSheetTabColor(sheetId: string, color: string): Promise<MutationResponse>;
+  RefreshPivot(sheetId: string): Promise<MutationResponse>;
+  UpdateChartGeometry(sheetId: string, chartId: string, x: number, y: number, w: number, h: number): Promise<void>;
+  ExportPrintHTML(sheetId: string): Promise<string>;
+  ExportPrintHTMLWithOptions(sheetId: string, opts: PrintOptions): Promise<string>;
+  AutoSum(sheetId: string, row: number, col: number): Promise<MutationResponse>;
+  FillDown(sheetId: string, r1: number, c1: number, r2: number, c2: number): Promise<MutationResponse>;
+  FillRight(sheetId: string, r1: number, c1: number, r2: number, c2: number): Promise<MutationResponse>;
+  GetCurrentRegion(sheetId: string, row: number, col: number): Promise<MergeDTO>;
+  RemoveDuplicates(sheetId: string, r1: number, c1: number, r2: number, c2: number, hasHeader: boolean): Promise<number>;
+  TextToColumns(sheetId: string, r1: number, c1: number, r2: number, c2: number, delimiter: string): Promise<number>;
+  GoalSeek(sheetId: string, targetA1: string, changingA1: string, goalVal: number): Promise<GoalSeekResult>;
+  AddRowGroup(sheetId: string, r1: number, r2: number): Promise<MutationResponse>;
+  ToggleRowGroup(sheetId: string, groupId: string): Promise<MutationResponse>;
+  SetSheetProtected(sheetId: string, isProtected: boolean): Promise<MutationResponse>;
+  SetRangeUnlocked(sheetId: string, r1: number, c1: number, r2: number, c2: number, unlocked: boolean): Promise<MutationResponse>;
+  AddSparkline(sheetId: string, targetRow: number, targetCol: number, r1: number, c1: number, r2: number, c2: number, sparkType: string, color: string): Promise<MutationResponse>;
+  OpenCellHyperlink(sheetId: string, row: number, col: number): Promise<void>;
+  CreateTable(sheetId: string, name: string, r1: number, c1: number, r2: number, c2: number, hasTotalRow: boolean): Promise<MutationResponse>;
+  DeleteTable(sheetId: string, name: string): Promise<MutationResponse>;
+  AddColGroup(sheetId: string, c1: number, c2: number): Promise<MutationResponse>;
+  ToggleColGroup(sheetId: string, groupId: string): Promise<MutationResponse>;
+  SetHyperlink(sheetId: string, row: number, col: number, url: string): Promise<MutationResponse>;
+  AddImage(sheetId: string, anchorRow: number, anchorCol: number, dataUrl: string, ext: string, x: number, y: number, w: number, h: number): Promise<MutationResponse>;
+  UpdateImageGeometry(sheetId: string, imageId: string, x: number, y: number, w: number, h: number): Promise<void>;
+  DeleteImage(sheetId: string, imageId: string): Promise<MutationResponse>;
+  SetIterativeCalc(enabled: boolean, maxIter: number, maxChange: number): Promise<MutationResponse>;
+  UnpivotToNewSheet(sheetId: string, r1: number, c1: number, r2: number, c2: number, idCols: number): Promise<MutationResponse>;
+  JoinSheetsToNew(leftSheetId: string, rightSheetId: string, leftKey: string, rightKey: string, joinType: string): Promise<MutationResponse>;
+  DiffWithSheet(sheetA: string, sheetB: string): Promise<CellDiffDTO[]>;
+  SaveEncryptedDialog(password: string): Promise<MutationResponse>;
+  OpenEncryptedDialog(password: string): Promise<MutationResponse>;
+  ApplyOuterBorder(sheetId: string, r1: number, c1: number, r2: number, c2: number, thick: boolean, color: string): Promise<MutationResponse>;
+  MoveRange(sheetId: string, srcR1: number, srcC1: number, srcR2: number, srcC2: number, dstR: number, dstC: number): Promise<MutationResponse>;
+  AutoFitRow(sheetId: string, row: number): Promise<MutationResponse>;
+  SortRangeMulti(sheetId: string, r1: number, c1: number, r2: number, c2: number, keys: SortKeyDTO[], hasHeader: boolean): Promise<MutationResponse>;
+  SetSheetHidden(sheetId: string, hidden: boolean): Promise<MutationResponse>;
+  ListCFRules(sheetId: string): Promise<CFRule[]>;
+  RemoveCFRule(sheetId: string, ruleId: string): Promise<MutationResponse>;
+  GetRangeHeaders(sheetId: string, r1: number, c1: number, r2: number, c2: number): Promise<string[]>;
+  Undo(): Promise<MutationResponse>;
+  Redo(): Promise<MutationResponse>;
+  ResizeCol(sheetId: string, col: number, width: number): Promise<MutationResponse>;
+  AutoFitCol(sheetId: string, col: number): Promise<MutationResponse>;
+  ResizeRow(sheetId: string, row: number, height: number): Promise<MutationResponse>;
+  InsertRows(sheetId: string, atRow: number, count: number): Promise<MutationResponse>;
+  DeleteRows(sheetId: string, atRow: number, count: number): Promise<MutationResponse>;
+  InsertCols(sheetId: string, atCol: number, count: number): Promise<MutationResponse>;
+  DeleteCols(sheetId: string, atCol: number, count: number): Promise<MutationResponse>;
+  SetRowHidden(sheetId: string, row: number, hidden: boolean): Promise<MutationResponse>;
+  SetColHidden(sheetId: string, col: number, hidden: boolean): Promise<MutationResponse>;
+  SetComment(sheetId: string, row: number, col: number, text: string): Promise<MutationResponse>;
+  ToggleMerge(sheetId: string, r1: number, c1: number, r2: number, c2: number): Promise<MutationResponse>;
+  SetFreezePanes(sheetId: string, rows: number, cols: number): Promise<MutationResponse>;
+  SortRange(sheetId: string, r1: number, c1: number, r2: number, c2: number, sortCol: number, desc: boolean, hasHeader: boolean): Promise<MutationResponse>;
+  ToggleAutoFilter(sheetId: string, r1: number, c1: number, r2: number, c2: number): Promise<MutationResponse>;
+  GetColumnUniqueValues(sheetId: string, col: number): Promise<string[]>;
+  ApplyColumnValuesFilter(sheetId: string, col: number, allowedValues: string[]): Promise<MutationResponse>;
+  ClearAutoFilter(sheetId: string): Promise<MutationResponse>;
+  FindInSheet(sheetId: string, queryText: string, matchCase: boolean, wholeCell: boolean): Promise<FindMatchDTO[]>;
+  ReplaceInSheet(sheetId: string, findText: string, replaceText: string, matchCase: boolean, wholeCell: boolean): Promise<MutationResponse>;
+  AddCFRule(sheetId: string, rule: CFRule): Promise<MutationResponse>;
+  ClearCFRules(sheetId: string): Promise<MutationResponse>;
+  AddValidationRule(sheetId: string, rule: ValidationRule): Promise<MutationResponse>;
+  GetDropdownOptions(sheetId: string, row: number, col: number): Promise<string[]>;
+  AddChart(spec: ChartSpec): Promise<ChartData>;
+  GetCharts(sheetId: string): Promise<ChartData[]>;
+  DeleteChart(sheetId: string, chartId: string): Promise<void>;
+  CreatePivot(req: PivotRequest): Promise<MutationResponse>;
+  DefineName(name: string, refersTo: string): Promise<MutationResponse>;
+  DeleteName(name: string): Promise<MutationResponse>;
+  ListNames(): Promise<DefinedNameDTO[]>;
+  RunSQL(sqlText: string, materialize: boolean): Promise<SQLQueryResponse>;
+  RunMacro(sheetId: string, source: string): Promise<MacroResponse>;
+  ListRecoverySnapshots(): Promise<string[]>;
+  RecoverSnapshot(path: string): Promise<MutationResponse>;
+  DiscardRecoverySnapshot(path: string): Promise<void>;
+  AddSheet(name: string): Promise<MutationResponse>;
+  SwitchSheet(sheetId: string): Promise<MutationResponse>;
+  RenameSheet(sheetId: string, newName: string): Promise<MutationResponse>;
+  DeleteSheet(sheetId: string): Promise<MutationResponse>;
+  NewWorkbook(): Promise<MutationResponse>;
+  OpenFileDialog(): Promise<MutationResponse>;
+  SaveFileDialog(): Promise<MutationResponse>;
+  SaveFile(path: string): Promise<MutationResponse>;
+}
+
+declare global {
+  interface Window {
+    go?: {
+      app?: {
+        App?: WailsAppBinding;
+      };
+    };
+  }
+}
+
+export function getBackend(): WailsAppBinding {
+  const binding = window.go?.app?.App;
+  if (!binding) {
+    throw new Error("OpenGrid Go backend binding (window.go.app.App) is not available.");
+  }
+  return binding;
+}
+
+export type BackendAPI = WailsAppBinding;

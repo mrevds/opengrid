@@ -1,0 +1,13 @@
+[Desktop Entry]
+Name=OpenGrid
+GenericName=Spreadsheet Editor
+Comment=Fast open-source spreadsheet editor powered by Go and HTML5 Canvas
+Exec=opengrid %F
+Icon=opengrid
+Terminal=false
+Type=Application
+Categories=Office;Spreadsheet;
+MimeType=application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;text/csv;text/tab-separated-values;
+StartupNotify=true
+StartupWMClass=opengrid
+Keywords=excel;spreadsheet;xlsx;csv;table;calc;

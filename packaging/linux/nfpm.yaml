@@ -1,0 +1,31 @@
+name: opengrid
+arch: amd64
+platform: linux
+version: 0.1.0
+section: editors
+priority: optional
+maintainer: OpenGrid Contributors <maintainers@opengrid.dev>
+description: |
+  OpenGrid - Fast open-source desktop spreadsheet editor
+  Built with a pure Go formula/storage engine and a 60 FPS HTML5 Canvas UI.
+homepage: https://github.com/opengrid/opengrid
+license: MIT
+
+depends:
+  - libgtk-3-0
+  - libwebkit2gtk-4.1-0
+
+contents:
+  - src: ./build/bin/opengrid
+    dst: /usr/bin/opengrid
+    file_info:
+      mode: 0755
+  - src: ./packaging/linux/opengrid.desktop
+    dst: /usr/share/applications/opengrid.desktop
+  - src: ./packaging/linux/opengrid-mime.xml
+    dst: /usr/share/mime/packages/opengrid.xml
+  - src: ./packaging/linux/icons/opengrid.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/opengrid.svg
+
+scripts:
+  postinstall: ./packaging/linux/postinstall.sh

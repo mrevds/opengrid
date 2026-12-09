@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+    <comment>Excel Spreadsheet (.xlsx)</comment>
+    <glob pattern="*.xlsx"/>
+  </mime-type>
+  <mime-type type="text/csv">
+    <comment>Comma-Separated Values (.csv)</comment>
+    <glob pattern="*.csv"/>
+  </mime-type>
+  <mime-type type="text/tab-separated-values">
+    <comment>Tab-Separated Values (.tsv)</comment>
+    <glob pattern="*.tsv"/>
+  </mime-type>
+</mime-info>

@@ -1,0 +1,1058 @@
+// Package xlsxio provides native .xlsx import and atomic export powered by excelize.
+package xlsxio
+
+import (
+	"encoding/base64"
+	"fmt"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
+	"io"
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/xuri/excelize/v2"
+
+	"opengrid/internal/core/coord"
+	"opengrid/internal/core/storage"
+	"opengrid/internal/core/style"
+	"opengrid/internal/core/value"
+	"opengrid/internal/core/workbook"
+)
+
+// ProgressFunc reports import/export progress (stage label and 0..100 percent).
+type ProgressFunc func(stage string, percent int)
+
+// ReadFile opens and parses an .xlsx file into a Workbook.
+func ReadFile(path string) (*workbook.Workbook, error) {
+	return ReadFileWithProgress(path, "", nil)
+}
+
+// ReadFileWithPassword opens an .xlsx file (optionally encrypted with password) into a Workbook.
+func ReadFileWithPassword(path, password string) (*workbook.Workbook, error) {
+	return ReadFileWithProgress(path, password, nil)
+}
+
+// ReadFileWithProgress opens an .xlsx file and reports live progress via onProgress.
+func ReadFileWithProgress(path, password string, onProgress ProgressFunc) (*workbook.Workbook, error) {
+	if onProgress != nil {
+		onProgress("Распаковка архива .xlsx...", 10)
+	}
+	var opts []excelize.Options
+	if password != "" {
+		opts = append(opts, excelize.Options{Password: password})
+	}
+	f, err := excelize.OpenFile(path, opts...)
+	if err != nil {
+		return nil, fmt.Errorf("xlsxio: open %q: %w", path, err)
+	}
+	defer func() { _ = f.Close() }()
+	wb, err := fromExcelize(f, onProgress)
+	if err != nil {
+		return nil, err
+	}
+	wb.FilePath = path
+	return wb, nil
+}
+
+// Read parses an .xlsx stream from r into a Workbook.
+func Read(r io.Reader) (*workbook.Workbook, error) {
+	f, err := excelize.OpenReader(r)
+	if err != nil {
+		return nil, fmt.Errorf("xlsxio: open reader: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	return fromExcelize(f, nil)
+}
+
+// WriteFileAtomic writes wb to path atomically (write temp file -> sync -> rename).
+func WriteFileAtomic(path string, wb *workbook.Workbook) error {
+	return WriteFileAtomicWithPassword(path, wb, "")
+}
+
+// WriteFileAtomicWithPassword writes wb atomically, optionally encrypting the .xlsx with password.
+func WriteFileAtomicWithPassword(path string, wb *workbook.Workbook, password string) error {
+	f, err := toExcelize(wb)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+
+	var opts []excelize.Options
+	if password != "" {
+		opts = append(opts, excelize.Options{Password: password})
+	}
+
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".opengrid-*.xlsx.tmp")
+	if err != nil {
+		return fmt.Errorf("xlsxio: create temp file: %w", err)
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if err := f.Write(tmp, opts...); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("xlsxio: write temp xlsx: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("xlsxio: sync temp xlsx: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("xlsxio: close temp xlsx: %w", err)
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return fmt.Errorf("xlsxio: rename temp to %q: %w", path, err)
+	}
+	cleanup = false
+	return nil
+}
+
+// Write serializes wb into w as an .xlsx archive.
+func Write(w io.Writer, wb *workbook.Workbook) error {
+	f, err := toExcelize(wb)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	if err := f.Write(w); err != nil {
+		return fmt.Errorf("xlsxio: write stream: %w", err)
+	}
+	return nil
+}
+
+func fromExcelize(f *excelize.File, onProgress ProgressFunc) (*workbook.Workbook, error) {
+	sheetNames := f.GetSheetList()
+	if len(sheetNames) == 0 {
+		return workbook.New(), nil
+	}
+
+	wb := &workbook.Workbook{
+		Styles: style.NewTable(),
+	}
+	styleCache := make(map[int]uint32)
+	totalSheets := len(sheetNames)
+
+	for idx, sName := range sheetNames {
+		basePct := 15 + (idx*65)/totalSheets
+		nextPct := 15 + ((idx+1)*65)/totalSheets
+		if onProgress != nil {
+			onProgress(fmt.Sprintf("Чтение листа «%s» (%d/%d)...", sName, idx+1, totalSheets), basePct)
+		}
+		sh, err := wb.AddSheet(sName)
+		if err != nil {
+			// Fallback if external file has unusual sheet name
+			sh = workbook.NewSheet(fmt.Sprintf("sheet-%d", idx+1), sName)
+			wb.Sheets = append(wb.Sheets, sh)
+		}
+
+		if err := readSheetCells(f, wb, sh, styleCache, onProgress, basePct, nextPct); err != nil {
+			return nil, fmt.Errorf("xlsxio: sheet %q: %w", sName, err)
+		}
+		readSheetGeometry(f, sh)
+	}
+
+	activeIdx := f.GetActiveSheetIndex()
+	if activeIdx >= 0 && activeIdx < len(wb.Sheets) {
+		wb.ActiveSheetID = wb.Sheets[activeIdx].ID
+	} else if len(wb.Sheets) > 0 {
+		wb.ActiveSheetID = wb.Sheets[0].ID
+	}
+
+	// Import workbook-level defined names (Named Ranges).
+	for _, dn := range f.GetDefinedName() {
+		if dn.Name != "" && dn.RefersTo != "" && !strings.HasPrefix(dn.Name, "_xlnm.") {
+			_ = wb.DefineName(dn.Name, dn.RefersTo)
+		}
+	}
+
+	return wb, nil
+}
+
+func readSheetCells(
+	f *excelize.File,
+	wb *workbook.Workbook,
+	sh *workbook.Sheet,
+	styleCache map[int]uint32,
+	onProgress ProgressFunc,
+	basePct, nextPct int,
+) error {
+	rows, err := f.Rows(sh.Name)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+
+	// Estimate total rows from sheet dimension for smooth intra-sheet progress.
+	var estRows int32
+	if dim, dimErr := f.GetSheetDimension(sh.Name); dimErr == nil {
+		if rg, pErr := coord.ParseRangeA1(dim); pErr == nil {
+			estRows = rg.End.Row + 1
+		}
+	}
+
+	var r int32
+	for rows.Next() {
+		if onProgress != nil && r > 0 && r%500 == 0 {
+			pct := basePct
+			if estRows > 0 && nextPct > basePct {
+				frac := min(int(r), int(estRows))
+				pct = basePct + (frac*(nextPct-basePct))/int(estRows)
+			}
+			onProgress(fmt.Sprintf("Лист «%s»: строка %d...", sh.Name, r+1), pct)
+		}
+		cols, err := rows.Columns(excelize.Options{RawCellValue: true})
+		if err != nil {
+			return err
+		}
+		for c, rawVal := range cols {
+			if int32(c) >= coord.MaxCols {
+				break
+			}
+			ref := coord.CellRef{Row: r, Col: int32(c)}
+			cellAddr := ref.String()
+
+			formulaStr, _ := f.GetCellFormula(sh.Name, cellAddr)
+			excelStyleID, _ := f.GetCellStyle(sh.Name, cellAddr)
+
+			if rawVal == "" && formulaStr == "" && excelStyleID == 0 {
+				continue
+			}
+
+			var rec storage.CellRecord
+			if excelStyleID > 0 {
+				rec.StyleID = importStyle(f, wb, excelStyleID, styleCache)
+			}
+
+			if formulaStr != "" {
+				if !strings.HasPrefix(formulaStr, "=") {
+					formulaStr = "=" + formulaStr
+				}
+				rec.FormulaID = sh.InternFormula(formulaStr)
+			}
+
+			if rawVal != "" {
+				ct, _ := f.GetCellType(sh.Name, cellAddr)
+				v := parseExcelCellValue(rawVal, ct)
+				sh.Grid.ApplyValue(&rec, v)
+			}
+
+			sh.Grid.SetRecord(ref, rec)
+		}
+		r++
+		if r >= coord.MaxRows {
+			break
+		}
+	}
+	return rows.Error()
+}
+
+func parseExcelCellValue(raw string, ct excelize.CellType) value.Value {
+	switch ct {
+	case excelize.CellTypeBool:
+		return value.Bool(raw == "1" || strings.EqualFold(raw, "TRUE"))
+	case excelize.CellTypeError:
+		if code, ok := value.ParseErrorCode(raw); ok {
+			return value.Error(code)
+		}
+		return value.Error(value.ErrValue)
+	case excelize.CellTypeInlineString, excelize.CellTypeSharedString:
+		return value.String(raw)
+	default:
+		parsed := value.ParseUserInput(raw)
+		if parsed.IsFormula {
+			return value.String(raw)
+		}
+		return parsed.Value
+	}
+}
+
+func importStyle(f *excelize.File, wb *workbook.Workbook, excelID int, cache map[int]uint32) uint32 {
+	if sid, ok := cache[excelID]; ok {
+		return sid
+	}
+	es, err := f.GetStyle(excelID)
+	if err != nil || es == nil {
+		cache[excelID] = style.DefaultStyleID
+		return style.DefaultStyleID
+	}
+
+	var st style.Style
+	if es.Font != nil {
+		st.Font = style.Font{
+			Family:        es.Font.Family,
+			Size:          float32(es.Font.Size),
+			Bold:          es.Font.Bold,
+			Italic:        es.Font.Italic,
+			Underline:     es.Font.Underline != "",
+			Strikethrough: es.Font.Strike,
+			Color:         resolveFontColor(es.Font),
+		}
+	}
+	if es.Fill.Type == "pattern" && len(es.Fill.Color) > 0 {
+		st.FillColor = resolveFillColor(es.Fill)
+	}
+	if es.Alignment != nil {
+		switch es.Alignment.Horizontal {
+		case "left":
+			st.Align.Horizontal = style.HAlignLeft
+		case "center":
+			st.Align.Horizontal = style.HAlignCenter
+		case "right":
+			st.Align.Horizontal = style.HAlignRight
+		}
+		switch es.Alignment.Vertical {
+		case "top":
+			st.Align.Vertical = style.VAlignTop
+		case "bottom":
+			st.Align.Vertical = style.VAlignBottom
+		default:
+			st.Align.Vertical = style.VAlignMiddle
+		}
+		st.Align.WrapText = es.Alignment.WrapText
+		if rot := es.Alignment.TextRotation; rot != 0 {
+			if rot > 90 && rot <= 180 {
+				// OOXML encodes clockwise -1..-90 degrees as 91..180.
+				st.Align.Rotation = int16(-(rot - 90))
+			} else if rot >= -90 && rot <= 90 {
+				st.Align.Rotation = int16(rot)
+			}
+		}
+	}
+	if es.CustomNumFmt != nil && *es.CustomNumFmt != "" {
+		st.NumFmt = *es.CustomNumFmt
+	} else if builtin := builtinNumFmt(es.NumFmt); builtin != "" {
+		st.NumFmt = builtin
+	}
+	for _, b := range es.Border {
+		side := style.BorderSide{Line: mapExcelBorderLine(b.Style), Color: normalizeHexColor(b.Color)}
+		switch b.Type {
+		case "top":
+			st.Borders.Top = side
+		case "right":
+			st.Borders.Right = side
+		case "bottom":
+			st.Borders.Bottom = side
+		case "left":
+			st.Borders.Left = side
+		}
+	}
+
+	sid := wb.Styles.Intern(st)
+	cache[excelID] = sid
+	return sid
+}
+
+func readSheetGeometry(f *excelize.File, sh *workbook.Sheet) {
+	if merges, err := f.GetMergeCells(sh.Name); err == nil {
+		for _, m := range merges {
+			if rg, err := coord.ParseRangeA1(m.GetStartAxis() + ":" + m.GetEndAxis()); err == nil {
+				_ = sh.AddMerge(rg)
+			}
+		}
+	}
+	if comments, err := f.GetComments(sh.Name); err == nil {
+		for _, cm := range comments {
+			if ref, err := coord.ParseA1(cm.Cell); err == nil && cm.Text != "" {
+				sh.Comments[ref] = cm.Text
+			}
+		}
+	}
+	if linkCells, err := f.GetHyperLinkCells(sh.Name, ""); err == nil {
+		for _, cellAddr := range linkCells {
+			if hasLink, target, hErr := f.GetCellHyperLink(sh.Name, cellAddr); hErr == nil && hasLink && target != "" {
+				if ref, pErr := coord.ParseA1(cellAddr); pErr == nil {
+					sh.Hyperlinks[ref] = target
+				}
+			}
+		}
+	}
+	if vis, err := f.GetSheetVisible(sh.Name); err == nil && !vis {
+		sh.Hidden = true
+	}
+	if bounds, ok := sh.Grid.UsedBounds(); ok {
+		maxCol := min(bounds.End.Col, 256)
+		for c := int32(0); c <= maxCol; c++ {
+			colName := coord.ColToName(c)
+			if w, err := f.GetColWidth(sh.Name, colName); err == nil && w > 0 && math.Abs(w-9.140625) > 0.5 {
+				sh.SetColWidth(c, excelWidthToPixels(w))
+			}
+			if vis, err := f.GetColVisible(sh.Name, colName); err == nil && !vis {
+				props := sh.ColMeta[c]
+				props.Hidden = true
+				sh.ColMeta[c] = props
+			}
+		}
+		maxRow := min(bounds.End.Row, 4000)
+		for r := int32(0); r <= maxRow; r++ {
+			if h, err := f.GetRowHeight(sh.Name, int(r+1)); err == nil && h > 0 && math.Abs(h-15.0) > 1.0 {
+				sh.SetRowHeight(r, math.Max(16, math.Round(h/0.75)))
+			}
+			if vis, err := f.GetRowVisible(sh.Name, int(r+1)); err == nil && !vis {
+				props := sh.RowMeta[r]
+				props.Hidden = true
+				sh.RowMeta[r] = props
+			}
+		}
+	}
+	if panes, err := f.GetPanes(sh.Name); err == nil && panes.Freeze {
+		sh.Freeze = workbook.FreezePanes{
+			Rows: int32(panes.YSplit),
+			Cols: int32(panes.XSplit),
+		}
+	}
+	if dvs, err := f.GetDataValidations(sh.Name); err == nil {
+		for idx, dv := range dvs {
+			rg, err := coord.ParseRangeA1(dv.Sqref)
+			if err != nil {
+				continue
+			}
+			if dv.Type == "list" && dv.Formula1 != "" {
+				raw := strings.Trim(dv.Formula1, `"`)
+				parts := strings.Split(raw, ",")
+				opts := make([]string, 0, len(parts))
+				for _, p := range parts {
+					if trimmed := strings.TrimSpace(p); trimmed != "" {
+						opts = append(opts, trimmed)
+					}
+				}
+				sh.Validations = append(sh.Validations, workbook.ValidationRule{
+					ID:         fmt.Sprintf("val-imp-%d", idx+1),
+					Range:      rg,
+					Kind:       workbook.ValList,
+					Options:    opts,
+					AllowBlank: dv.AllowBlank,
+					Strict:     true,
+				})
+			}
+		}
+	}
+	// Reverse-import Conditional Formatting rules from .xlsx.
+	if cfs, err := f.GetConditionalFormats(sh.Name); err == nil {
+		cfSeq := 0
+		for sqref, rules := range cfs {
+			rg, err := coord.ParseRangeA1(sqref)
+			if err != nil {
+				continue
+			}
+			for _, r := range rules {
+				cfSeq++
+				switch r.Type {
+				case "3_color_scale", "2_color_scale":
+					sh.CFRules = append(sh.CFRules, workbook.CFRule{
+						ID:       fmt.Sprintf("cf-imp-%d", cfSeq),
+						Range:    rg,
+						Kind:     workbook.CFColorScale,
+						MinColor: normalizeHexColor(r.MinColor),
+						MidColor: normalizeHexColor(r.MidColor),
+						MaxColor: normalizeHexColor(r.MaxColor),
+					})
+				case "data_bar":
+					sh.CFRules = append(sh.CFRules, workbook.CFRule{
+						ID:       fmt.Sprintf("cf-imp-%d", cfSeq),
+						Range:    rg,
+						Kind:     workbook.CFDataBar,
+						BarColor: normalizeHexColor(r.BarColor),
+					})
+				case "duplicate":
+					sh.CFRules = append(sh.CFRules, workbook.CFRule{
+						ID:    fmt.Sprintf("cf-imp-%d", cfSeq),
+						Range: rg,
+						Kind:  workbook.CFDuplicates,
+					})
+				}
+			}
+		}
+	}
+	// Import Structured Tables.
+	if tables, err := f.GetTables(sh.Name); err == nil {
+		for _, t := range tables {
+			rg, err := coord.ParseRangeA1(t.Range)
+			if err != nil {
+				continue
+			}
+			hasHdr := true
+			if t.ShowHeaderRow != nil {
+				hasHdr = *t.ShowHeaderRow
+			}
+			stripes := true
+			if t.ShowRowStripes != nil {
+				stripes = *t.ShowRowStripes
+			}
+			sh.Tables = append(sh.Tables, workbook.TableSpec{
+				Name:           t.Name,
+				Range:          rg,
+				HasHeaderRow:   hasHdr,
+				ShowRowStripes: stripes,
+				AccentColor:    "#2563EB",
+			})
+		}
+	}
+	// Import embedded Pictures.
+	if picCells, err := f.GetPictureCells(sh.Name); err == nil {
+		picSeq := 0
+		for _, cell := range picCells {
+			anchor, err := coord.ParseA1(cell)
+			if err != nil {
+				continue
+			}
+			pics, err := f.GetPictures(sh.Name, cell)
+			if err != nil {
+				continue
+			}
+			for _, pic := range pics {
+				if len(pic.File) == 0 {
+					continue
+				}
+				picSeq++
+				ext := pic.Extension
+				if ext == "" {
+					ext = ".png"
+				}
+				dataURL := "data:" + mimeForExt(ext) + ";base64," + base64.StdEncoding.EncodeToString(pic.File)
+				sh.Images = append(sh.Images, workbook.ImageSpec{
+					ID:      fmt.Sprintf("img-imp-%d", picSeq),
+					Anchor:  anchor,
+					X:       float64(anchor.Col)*100 + 20,
+					Y:       float64(anchor.Row)*24 + 20,
+					Width:   220,
+					Height:  140,
+					DataURL: dataURL,
+					Ext:     ext,
+				})
+			}
+		}
+	}
+}
+
+func toExcelize(wb *workbook.Workbook) (*excelize.File, error) {
+	f := excelize.NewFile()
+	styleExportCache := make(map[uint32]int)
+
+	for i, sh := range wb.Sheets {
+		if i == 0 {
+			if err := f.SetSheetName("Sheet1", sh.Name); err != nil {
+				return nil, fmt.Errorf("xlsxio: rename default sheet: %w", err)
+			}
+		} else {
+			if _, err := f.NewSheet(sh.Name); err != nil {
+				return nil, fmt.Errorf("xlsxio: create sheet %q: %w", sh.Name, err)
+			}
+		}
+
+		// Fast StreamWriter export path for giant data sheets (>50,000 cells) without complex overlays.
+		if sh.Grid.Count() > 50_000 && len(sh.Merges) == 0 && len(sh.Charts) == 0 &&
+			len(sh.Comments) == 0 && len(sh.Tables) == 0 && len(sh.Images) == 0 {
+			if err := writeSheetStreaming(f, wb, sh, styleExportCache); err != nil {
+				return nil, fmt.Errorf("xlsxio: stream write %q: %w", sh.Name, err)
+			}
+		} else {
+			// Write populated cells.
+			var writeErr error
+			sh.Grid.ForEach(func(ref coord.CellRef, rec storage.CellRecord) bool {
+				addr := ref.String()
+				if rec.FormulaID != 0 {
+					raw := strings.TrimPrefix(sh.FormulaByID(rec.FormulaID), "=")
+					if err := f.SetCellFormula(sh.Name, addr, raw); err != nil {
+						writeErr = err
+						return false
+					}
+				} else {
+					v := sh.Grid.RecordToValue(rec)
+					switch v.Kind {
+					case value.KindNumber:
+						writeErr = f.SetCellFloat(sh.Name, addr, v.Num, -1, 64)
+					case value.KindString:
+						writeErr = f.SetCellStr(sh.Name, addr, v.Str)
+					case value.KindBool:
+						writeErr = f.SetCellBool(sh.Name, addr, v.Bool)
+					case value.KindError:
+						writeErr = f.SetCellStr(sh.Name, addr, v.Err.String())
+					}
+					if writeErr != nil {
+						return false
+					}
+				}
+				if rec.StyleID != style.DefaultStyleID {
+					eid, err := exportStyle(f, wb, rec.StyleID, styleExportCache)
+					if err == nil && eid > 0 {
+						_ = f.SetCellStyle(sh.Name, addr, addr, eid)
+					}
+				}
+				return true
+			})
+			if writeErr != nil {
+				return nil, fmt.Errorf("xlsxio: write cells on %q: %w", sh.Name, writeErr)
+			}
+		}
+
+		// Export merges.
+		for _, m := range sh.Merges {
+			n := m.Normalize()
+			_ = f.MergeCell(sh.Name, n.Start.String(), n.End.String())
+		}
+
+		// Export comments and hyperlinks.
+		for ref, text := range sh.Comments {
+			_ = f.AddComment(sh.Name, excelize.Comment{
+				Cell:   ref.String(),
+				Author: "OpenGrid",
+				Text:   text,
+			})
+		}
+		for ref, link := range sh.Hyperlinks {
+			_ = f.SetCellHyperLink(sh.Name, ref.String(), link, "External")
+		}
+
+		// Export AutoFilter range if active.
+		if sh.AutoFilterRange != nil {
+			n := sh.AutoFilterRange.Normalize()
+			_ = f.AutoFilter(sh.Name, n.Start.String()+":"+n.End.String(), nil)
+		}
+
+		// Export Data Validations.
+		for _, vr := range sh.Validations {
+			n := vr.Range.Normalize()
+			dv := excelize.NewDataValidation(vr.AllowBlank)
+			dv.Sqref = n.String()
+			switch vr.Kind {
+			case workbook.ValList:
+				if err := dv.SetDropList(vr.Options); err == nil {
+					_ = f.AddDataValidation(sh.Name, dv)
+				}
+			case workbook.ValNumberBetween:
+				if err := dv.SetRange(vr.Min, vr.Max, excelize.DataValidationTypeDecimal, excelize.DataValidationOperatorBetween); err == nil {
+					_ = f.AddDataValidation(sh.Name, dv)
+				}
+			}
+		}
+
+		// Export Conditional Formatting rules.
+		for _, cf := range sh.CFRules {
+			n := cf.Range.Normalize()
+			sqref := n.String()
+			switch cf.Kind {
+			case workbook.CFColorScale:
+				_ = f.SetConditionalFormat(sh.Name, sqref, []excelize.ConditionalFormatOptions{{
+					Type:     "3_color_scale",
+					Criteria: "=",
+					MinType:  "min",
+					MidType:  "percentile",
+					MidValue: "50",
+					MaxType:  "max",
+					MinColor: strings.TrimPrefix(nonEmpty(cf.MinColor, "#FCA5A5"), "#"),
+					MidColor: strings.TrimPrefix(nonEmpty(cf.MidColor, "#FEF08A"), "#"),
+					MaxColor: strings.TrimPrefix(nonEmpty(cf.MaxColor, "#86EFAC"), "#"),
+				}})
+			case workbook.CFDataBar:
+				_ = f.SetConditionalFormat(sh.Name, sqref, []excelize.ConditionalFormatOptions{{
+					Type:     "data_bar",
+					Criteria: "=",
+					MinType:  "min",
+					MaxType:  "max",
+					BarColor: strings.TrimPrefix(nonEmpty(cf.BarColor, "#3B82F6"), "#"),
+				}})
+			case workbook.CFDuplicates:
+				if fmtID, err := f.NewConditionalStyle(&excelize.Style{
+					Fill: excelize.Fill{Type: "pattern", Pattern: 1, Color: []string{"FEE2E2"}},
+					Font: &excelize.Font{Color: "991B1B"},
+				}); err == nil {
+					_ = f.SetConditionalFormat(sh.Name, sqref, []excelize.ConditionalFormatOptions{{
+						Type:   "duplicate",
+						Format: &fmtID,
+					}})
+				}
+			}
+		}
+
+		// Export embedded Charts via excelize.AddChart.
+		for _, ch := range sh.Charts {
+			rg := ch.DataRange.Normalize()
+			if rg.End.Row <= rg.Start.Row || rg.End.Col <= rg.Start.Col {
+				continue
+			}
+			catRange := fmt.Sprintf("%s!%s:%s", coord.QuoteSheetName(sh.Name),
+				coord.CellRef{Row: rg.Start.Row + 1, Col: rg.Start.Col}.String(),
+				coord.CellRef{Row: rg.End.Row, Col: rg.Start.Col}.String())
+			var series []excelize.ChartSeries
+			for c := rg.Start.Col + 1; c <= rg.End.Col; c++ {
+				nameCell := fmt.Sprintf("%s!%s", coord.QuoteSheetName(sh.Name), coord.CellRef{Row: rg.Start.Row, Col: c}.String())
+				valRange := fmt.Sprintf("%s!%s:%s", coord.QuoteSheetName(sh.Name),
+					coord.CellRef{Row: rg.Start.Row + 1, Col: c}.String(),
+					coord.CellRef{Row: rg.End.Row, Col: c}.String())
+				series = append(series, excelize.ChartSeries{
+					Name:       nameCell,
+					Categories: catRange,
+					Values:     valRange,
+				})
+			}
+			anchor := coord.CellRef{Row: rg.Start.Row, Col: min(coord.MaxCols-1, rg.End.Col+2)}.String()
+			_ = f.AddChart(sh.Name, anchor, &excelize.Chart{
+				Type:   mapExcelChartType(ch.Type),
+				Series: series,
+				Title:  excelize.ChartTitle{Paragraph: []excelize.RichTextRun{{Text: ch.Title}}},
+			})
+		}
+
+		// Export Structured Tables.
+		for _, tbl := range sh.Tables {
+			n := tbl.Range.Normalize()
+			showHdr := tbl.HasHeaderRow
+			showStripes := tbl.ShowRowStripes
+			_ = f.AddTable(sh.Name, &excelize.Table{
+				Range:          n.String(),
+				Name:           tbl.Name,
+				StyleName:      "TableStyleMedium9",
+				ShowHeaderRow:  &showHdr,
+				ShowRowStripes: &showStripes,
+			})
+		}
+
+		// Export embedded Pictures.
+		for _, img := range sh.Images {
+			rawBytes, ext := decodeDataURL(img.DataURL, img.Ext)
+			if len(rawBytes) == 0 {
+				continue
+			}
+			anchor := img.Anchor
+			if !anchor.Valid() {
+				anchor = coord.CellRef{Row: 0, Col: 0}
+			}
+			_ = f.AddPictureFromBytes(sh.Name, anchor.String(), &excelize.Picture{
+				Extension: ext,
+				File:      rawBytes,
+				Format:    &excelize.GraphicOptions{AltText: img.ID},
+			})
+		}
+
+		// Export custom column widths and row heights.
+		for c, props := range sh.ColMeta {
+			colName := coord.ColToName(c)
+			if props.Width > 0 {
+				_ = f.SetColWidth(sh.Name, colName, colName, pixelsToExcelWidth(props.Width))
+			}
+			if props.Hidden {
+				_ = f.SetColVisible(sh.Name, colName, false)
+			}
+		}
+		for r, props := range sh.RowMeta {
+			if props.Height > 0 {
+				_ = f.SetRowHeight(sh.Name, int(r+1), props.Height*0.75)
+			}
+			if props.EffectiveHidden() {
+				_ = f.SetRowVisible(sh.Name, int(r+1), false)
+			}
+		}
+
+		// Export Freeze Panes.
+		if sh.Freeze.Rows > 0 || sh.Freeze.Cols > 0 {
+			topLeft := coord.CellRef{Row: sh.Freeze.Rows, Col: sh.Freeze.Cols}.String()
+			_ = f.SetPanes(sh.Name, &excelize.Panes{
+				Freeze:      true,
+				Split:       false,
+				XSplit:      int(sh.Freeze.Cols),
+				YSplit:      int(sh.Freeze.Rows),
+				TopLeftCell: topLeft,
+				ActivePane:  "bottomRight",
+			})
+		}
+
+		if sh.Hidden {
+			_ = f.SetSheetVisible(sh.Name, false)
+		}
+		if sh.ID == wb.ActiveSheetID {
+			if idx, err := f.GetSheetIndex(sh.Name); err == nil {
+				f.SetActiveSheet(idx)
+			}
+		}
+	}
+
+	// Export workbook-level defined names (Named Ranges).
+	for name, refersTo := range wb.Names {
+		_ = f.SetDefinedName(&excelize.DefinedName{
+			Name:     name,
+			RefersTo: refersTo,
+		})
+	}
+
+	return f, nil
+}
+
+func exportStyle(f *excelize.File, wb *workbook.Workbook, sid uint32, cache map[uint32]int) (int, error) {
+	if eid, ok := cache[sid]; ok {
+		return eid, nil
+	}
+	st := wb.Styles.Get(sid)
+	es := &excelize.Style{}
+	if st.Font != (style.Font{}) {
+		underline := ""
+		if st.Font.Underline {
+			underline = "single"
+		}
+		es.Font = &excelize.Font{
+			Family:    st.Font.Family,
+			Size:      float64(st.Font.Size),
+			Bold:      st.Font.Bold,
+			Italic:    st.Font.Italic,
+			Underline: underline,
+			Strike:    st.Font.Strikethrough,
+			Color:     strings.TrimPrefix(st.Font.Color, "#"),
+		}
+	}
+	if st.FillColor != "" {
+		es.Fill = excelize.Fill{
+			Type:    "pattern",
+			Pattern: 1,
+			Color:   []string{strings.TrimPrefix(st.FillColor, "#")},
+		}
+	}
+	if st.Align != (style.Alignment{}) {
+		al := &excelize.Alignment{WrapText: st.Align.WrapText}
+		switch st.Align.Horizontal {
+		case style.HAlignLeft:
+			al.Horizontal = "left"
+		case style.HAlignCenter:
+			al.Horizontal = "center"
+		case style.HAlignRight:
+			al.Horizontal = "right"
+		}
+		switch st.Align.Vertical {
+		case style.VAlignTop:
+			al.Vertical = "top"
+		case style.VAlignBottom:
+			al.Vertical = "bottom"
+		default:
+			al.Vertical = "center"
+		}
+		if st.Align.Rotation != 0 {
+			if st.Align.Rotation < 0 {
+				al.TextRotation = 90 + int(-st.Align.Rotation)
+			} else {
+				al.TextRotation = int(st.Align.Rotation)
+			}
+		}
+		es.Alignment = al
+	}
+	if st.NumFmt != "" {
+		nf := st.NumFmt
+		es.CustomNumFmt = &nf
+	}
+	addBorder := func(side string, b style.BorderSide) {
+		if b.Line == style.BorderNone {
+			return
+		}
+		col := strings.TrimPrefix(b.Color, "#")
+		if col == "" {
+			col = "000000"
+		}
+		es.Border = append(es.Border, excelize.Border{
+			Type:  side,
+			Color: col,
+			Style: mapStyleBorderLine(b.Line),
+		})
+	}
+	addBorder("top", st.Borders.Top)
+	addBorder("right", st.Borders.Right)
+	addBorder("bottom", st.Borders.Bottom)
+	addBorder("left", st.Borders.Left)
+
+	eid, err := f.NewStyle(es)
+	if err != nil {
+		return 0, err
+	}
+	cache[sid] = eid
+	return eid, nil
+}
+
+func normalizeHexColor(c string) string {
+	c = strings.TrimSpace(strings.TrimPrefix(c, "#"))
+	if len(c) == 8 {
+		c = c[2:] // strip ARGB alpha prefix
+	}
+	if len(c) != 6 {
+		return ""
+	}
+	return "#" + strings.ToUpper(c)
+}
+
+func excelWidthToPixels(w float64) float64 {
+	return math.Max(24, math.Round(w*7.5+5))
+}
+
+func pixelsToExcelWidth(px float64) float64 {
+	return math.Max(2, (px-5)/7.5)
+}
+
+func mapExcelBorderLine(s int) style.BorderLine {
+	switch s {
+	case 1:
+		return style.BorderThin
+	case 2:
+		return style.BorderMedium
+	case 3:
+		return style.BorderDashed
+	case 4:
+		return style.BorderDotted
+	case 5:
+		return style.BorderThick
+	case 6:
+		return style.BorderDouble
+	default:
+		return style.BorderNone
+	}
+}
+
+func mapStyleBorderLine(l style.BorderLine) int {
+	switch l {
+	case style.BorderThin:
+		return 1
+	case style.BorderMedium:
+		return 2
+	case style.BorderDashed:
+		return 3
+	case style.BorderDotted:
+		return 4
+	case style.BorderThick:
+		return 5
+	case style.BorderDouble:
+		return 6
+	default:
+		return 0
+	}
+}
+
+func nonEmpty(v, def string) string {
+	if strings.TrimSpace(v) == "" {
+		return def
+	}
+	return v
+}
+
+func mapExcelChartType(t workbook.ChartType) excelize.ChartType {
+	switch t {
+	case workbook.ChartLine:
+		return excelize.Line
+	case workbook.ChartBar:
+		return excelize.Bar
+	case workbook.ChartPie:
+		return excelize.Pie
+	case workbook.ChartScatter:
+		return excelize.Scatter
+	default:
+		return excelize.Col
+	}
+}
+
+func builtinNumFmt(id int) string {
+	switch id {
+	case 1:
+		return "0"
+	case 2:
+		return "0.00"
+	case 3:
+		return "#,##0"
+	case 4:
+		return "#,##0.00"
+	case 9:
+		return "0%"
+	case 10:
+		return "0.00%"
+	case 14:
+		return "dd.mm.yyyy"
+	case 22:
+		return "dd.mm.yyyy hh:mm"
+	default:
+		return ""
+	}
+}
+
+func decodeDataURL(dataURL, fallbackExt string) ([]byte, string) {
+	ext := fallbackExt
+	if ext == "" {
+		ext = ".png"
+	}
+	if !strings.HasPrefix(ext, ".") {
+		ext = "." + ext
+	}
+	idx := strings.Index(dataURL, ",")
+	if idx < 0 {
+		return nil, ext
+	}
+	header := strings.ToLower(dataURL[:idx])
+	if strings.Contains(header, "image/jpeg") || strings.Contains(header, "image/jpg") {
+		ext = ".jpg"
+	} else if strings.Contains(header, "image/gif") {
+		ext = ".gif"
+	} else if strings.Contains(header, "image/png") {
+		ext = ".png"
+	}
+	raw, err := base64.StdEncoding.DecodeString(dataURL[idx+1:])
+	if err != nil {
+		return nil, ext
+	}
+	return raw, ext
+}
+
+func writeSheetStreaming(f *excelize.File, wb *workbook.Workbook, sh *workbook.Sheet, styleExportCache map[uint32]int) error {
+	bounds, ok := sh.Grid.UsedBounds()
+	if !ok {
+		return nil
+	}
+	sw, err := f.NewStreamWriter(sh.Name)
+	if err != nil {
+		return err
+	}
+	numCols := int(bounds.End.Col - bounds.Start.Col + 1)
+	rowBuf := make([]any, numCols)
+
+	for r := bounds.Start.Row; r <= bounds.End.Row; r++ {
+		hasAny := false
+		for c := 0; c < numCols; c++ {
+			ref := coord.CellRef{Row: r, Col: bounds.Start.Col + int32(c)}
+			rec := sh.Grid.GetRecord(ref)
+			if rec.FormulaID == 0 && rec.Kind == value.KindEmpty && rec.StyleID == style.DefaultStyleID {
+				rowBuf[c] = nil
+				continue
+			}
+			hasAny = true
+			var val any
+			if rec.FormulaID != 0 {
+				val = sh.FormulaByID(rec.FormulaID)
+			} else {
+				v := sh.Grid.RecordToValue(rec)
+				switch v.Kind {
+				case value.KindNumber:
+					val = v.Num
+				case value.KindString:
+					val = v.Str
+				case value.KindBool:
+					val = v.Bool
+				case value.KindError:
+					val = v.Err.String()
+				}
+			}
+			if rec.StyleID != style.DefaultStyleID {
+				if eid, sErr := exportStyle(f, wb, rec.StyleID, styleExportCache); sErr == nil && eid > 0 {
+					rowBuf[c] = excelize.Cell{StyleID: eid, Value: val}
+					continue
+				}
+			}
+			rowBuf[c] = val
+		}
+		if hasAny {
+			anchor := coord.CellRef{Row: r, Col: bounds.Start.Col}.String()
+			if err := sw.SetRow(anchor, rowBuf); err != nil {
+				return err
+			}
+		}
+	}
+	return sw.Flush()
+}

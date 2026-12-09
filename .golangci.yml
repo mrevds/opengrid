@@ -1,0 +1,61 @@
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - errorlint
+    - gocritic
+    - govet
+    - ineffassign
+    - prealloc
+    - revive
+    - staticcheck
+    - unused
+    - depguard
+  settings:
+    depguard:
+      rules:
+        core_isolation:
+          files:
+            - "**/internal/core/**"
+          deny:
+            - pkg: "github.com/wailsapp/wails"
+              desc: "internal/core must stay UI- and Wails-agnostic"
+            - pkg: "opengrid/internal/app"
+              desc: "internal/core must not depend on application layer"
+            - pkg: "opengrid/internal/platform"
+              desc: "internal/core must not depend on OS platform layer"
+        leaf_packages:
+          files:
+            - "**/internal/core/coord/**"
+            - "**/internal/core/value/**"
+          deny:
+            - pkg: "opengrid/internal"
+              desc: "leaf core packages (coord, value) must only use Go stdlib"
+    revive:
+      rules:
+        - name: exported
+          disabled: false
+        - name: var-naming
+        - name: error-strings
+        - name: error-return
+        - name: increment-decrement
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters:
+          - errcheck
+          - prealloc
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - opengrid

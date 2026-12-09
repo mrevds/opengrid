@@ -1,0 +1,1501 @@
+:root {
+  --og-excel-green: #217346;
+  --og-excel-green-dark: #185c37;
+  --og-excel-green-hover: #1b653d;
+  --og-bg: #ffffff;
+  --og-surface: #f3f2f1;
+  --og-ribbon-card: #ffffff;
+  --og-header-bg: #f3f2f1;
+  --og-header-active: #e2e8e4;
+  --og-border: #d2d0ce;
+  --og-grid-line: #d9d9d9;
+  --og-text: #201f1e;
+  --og-text-muted: #605e5c;
+  --og-accent: #217346;
+  --og-accent-soft: rgba(33, 115, 70, 0.11);
+  --og-error: #c50f1f;
+  --og-font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "Ubuntu", "Cantarell", "Noto Sans", sans-serif;
+  --og-font-mono: "JetBrains Mono", "SF Mono", "Ubuntu Mono", monospace;
+}
+
+[data-theme="dark"] {
+  --og-excel-green: #185c37;
+  --og-excel-green-dark: #104427;
+  --og-excel-green-hover: #217346;
+  --og-bg: #1f1f1f;
+  --og-surface: #292929;
+  --og-ribbon-card: #252525;
+  --og-header-bg: #262626;
+  --og-header-active: #1f3b2c;
+  --og-border: #3b3a39;
+  --og-grid-line: #333333;
+  --og-text: #f3f2f1;
+  --og-text-muted: #a19f9d;
+  --og-accent: #2fa366;
+  --og-accent-soft: rgba(47, 163, 102, 0.22);
+  --og-error: #f87171;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#app {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--og-bg);
+  color: var(--og-text);
+  font-family: var(--og-font-ui);
+  font-size: 12px;
+  -webkit-font-smoothing: antialiased;
+}
+
+.og-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  position: relative;
+}
+
+/* ============================================================
+   1. EXCEL GREEN TITLE BAR & QUICK ACCESS TOOLBAR
+   ============================================================ */
+.og-ribbon-root {
+  display: flex;
+  flex-direction: column;
+  background: var(--og-surface);
+  border-bottom: 1px solid var(--og-border);
+  user-select: none;
+}
+
+.og-titlebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 34px;
+  padding: 0 10px;
+  background: var(--og-excel-green);
+  color: #ffffff;
+}
+
+.og-qat {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.og-qat-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 26px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: #ffffff;
+  cursor: pointer;
+}
+
+.og-qat-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.og-qat-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.og-doc-center {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.og-doc-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.og-save-pill {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.16);
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.og-save-pill.dirty {
+  background: rgba(254, 240, 138, 0.28);
+  color: #fef08a;
+}
+
+.og-titlebar-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* ============================================================
+   2. EXCEL RIBBON TABS & COMMAND GROUPS
+   ============================================================ */
+.og-ribbon-tabs {
+  display: flex;
+  align-items: flex-end;
+  height: 30px;
+  padding: 0 10px;
+  gap: 2px;
+  background: var(--og-surface);
+}
+
+.og-ribbon-file-btn {
+  height: 26px;
+  padding: 0 14px;
+  margin-right: 4px;
+  margin-bottom: 2px;
+  border: none;
+  border-radius: 4px;
+  background: var(--og-excel-green);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.og-ribbon-file-btn:hover {
+  background: var(--og-excel-green-dark);
+}
+
+.og-ribbon-tab {
+  position: relative;
+  height: 28px;
+  padding: 0 12px;
+  border: none;
+  background: transparent;
+  color: var(--og-text);
+  font-size: 12.5px;
+  font-weight: 400;
+  cursor: pointer;
+  border-radius: 4px 4px 0 0;
+}
+
+.og-ribbon-tab:hover {
+  background: rgba(0, 0, 0, 0.05);
+}
+
+.og-ribbon-tab.active {
+  font-weight: 600;
+  color: var(--og-accent);
+}
+
+.og-ribbon-tab.active::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 0;
+  height: 2.5px;
+  border-radius: 2px;
+  background: var(--og-accent);
+}
+
+.og-ribbon-collapse {
+  width: 24px;
+  height: 24px;
+  margin-bottom: 2px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--og-text-muted);
+  cursor: pointer;
+}
+
+.og-ribbon-collapse:hover {
+  background: rgba(0, 0, 0, 0.06);
+}
+
+.og-ribbon-body {
+  display: flex;
+  align-items: stretch;
+  height: 90px;
+  margin: 2px 8px 6px 8px;
+  padding: 4px 6px 2px 6px;
+  background: var(--og-ribbon-card);
+  border: 1px solid var(--og-border);
+  border-radius: 6px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.og-rb-group {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 0 8px;
+  border-right: 1px solid var(--og-border);
+  flex-shrink: 0;
+}
+
+.og-rb-group:last-child {
+  border-right: none;
+}
+
+.og-rb-group-body {
+  flex: 1;
+  display: flex;
+  align-items: center;
+}
+
+.og-rb-group-label {
+  text-align: center;
+  font-size: 10px;
+  color: var(--og-text-muted);
+  line-height: 14px;
+  white-space: nowrap;
+}
+
+.og-rb-row {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.og-rb-col {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+}
+
+.og-rb-mini-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--og-border);
+  margin: 0 2px;
+}
+
+.og-rb-lg-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 48px;
+  height: 62px;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--og-text);
+  cursor: pointer;
+}
+
+.og-rb-lg-btn:hover {
+  background: var(--og-surface);
+  border-color: var(--og-border);
+}
+
+.og-rb-lg-btn.active {
+  background: var(--og-accent-soft);
+  border-color: var(--og-accent);
+  color: var(--og-accent);
+}
+
+.og-rb-lg-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+}
+
+.og-rb-lg-label {
+  font-size: 10.5px;
+  line-height: 12px;
+  text-align: center;
+  white-space: pre-line;
+}
+
+.og-rb-sm-btn {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--og-text);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.og-rb-sm-btn:hover {
+  background: var(--og-surface);
+  border-color: var(--og-border);
+}
+
+.og-rb-sm-btn.active {
+  background: var(--og-accent-soft);
+  border-color: var(--og-accent);
+  color: var(--og-accent);
+}
+
+.og-rb-sm-icon {
+  display: inline-flex;
+  align-items: center;
+}
+
+.og-rb-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--og-text);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.og-rb-icon-btn:hover {
+  background: var(--og-surface);
+  border-color: var(--og-border);
+}
+
+.og-rb-icon-btn.active {
+  background: var(--og-accent-soft);
+  border-color: var(--og-accent);
+  color: var(--og-accent);
+}
+
+.og-rb-select {
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--og-border);
+  border-radius: 3px;
+  background: var(--og-bg);
+  color: var(--og-text);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.og-rb-font {
+  width: 118px;
+}
+
+.og-rb-size {
+  width: 50px;
+}
+
+.og-rb-numfmt {
+  width: 132px;
+}
+
+.og-rb-swatch {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 24px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.og-rb-swatch:hover {
+  background: var(--og-surface);
+  border-color: var(--og-border);
+}
+
+.og-rb-swatch-glyph {
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 13px;
+}
+
+.og-rb-swatch-bar {
+  width: 16px;
+  height: 3.5px;
+  border-radius: 1px;
+  border: 1px solid rgba(0, 0, 0, 0.2);
+}
+
+.og-rb-color-hidden {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+
+/* ============================================================
+   3. FILE BACKSTAGE OVERLAY
+   ============================================================ */
+.og-backstage-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  background: rgba(0, 0, 0, 0.32);
+}
+
+.og-backstage-nav {
+  width: 240px;
+  background: var(--og-excel-green);
+  color: #ffffff;
+  padding: 16px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  box-shadow: 4px 0 20px rgba(0, 0, 0, 0.2);
+}
+
+.og-bs-back {
+  align-self: flex-start;
+  margin-bottom: 14px;
+  padding: 6px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 5px;
+  background: transparent;
+  color: #ffffff;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.og-bs-back:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.og-bs-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: #ffffff;
+  text-align: left;
+  cursor: pointer;
+}
+
+.og-bs-item:hover {
+  background: rgba(255, 255, 255, 0.15);
+}
+
+.og-bs-icon {
+  display: flex;
+  align-items: center;
+  opacity: 0.92;
+}
+
+.og-bs-txt {
+  display: flex;
+  flex-direction: column;
+}
+
+.og-bs-sub {
+  font-size: 10.5px;
+  opacity: 0.78;
+}
+
+.og-backstage-pane {
+  flex: 1;
+  background: var(--og-bg);
+  color: var(--og-text);
+  padding: 36px 40px;
+  max-width: 560px;
+}
+
+.og-backstage-pane h2 {
+  font-size: 24px;
+  color: var(--og-accent);
+  margin-bottom: 8px;
+}
+
+.og-bs-desc {
+  font-size: 13px;
+  color: var(--og-text-muted);
+  line-height: 1.5;
+  margin-bottom: 22px;
+}
+
+.og-bs-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.og-bs-card {
+  padding: 12px 14px;
+  border: 1px solid var(--og-border);
+  border-left: 3px solid var(--og-accent);
+  border-radius: 6px;
+  background: var(--og-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.og-bs-card span {
+  font-size: 12px;
+  color: var(--og-text-muted);
+}
+
+/* ============================================================
+   4. CLASSIC EXCEL FORMULA BAR
+   ============================================================ */
+.og-formula-bar {
+  display: flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 8px;
+  gap: 6px;
+  background: var(--og-bg);
+  border-bottom: 1px solid var(--og-border);
+}
+
+.og-name-box {
+  width: 90px;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--og-border);
+  border-radius: 2px;
+  background: var(--og-bg);
+  color: var(--og-text);
+  font-family: var(--og-font-ui);
+  font-size: 12px;
+  text-align: center;
+}
+
+.og-name-box:focus {
+  outline: 1.5px solid var(--og-accent);
+  border-color: var(--og-accent);
+}
+
+.og-fx-controls {
+  display: flex;
+  align-items: center;
+  border-left: 1px solid var(--og-border);
+  border-right: 1px solid var(--og-border);
+  padding: 0 4px;
+  gap: 2px;
+}
+
+.og-fx-btn {
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--og-text-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.og-fx-btn:hover {
+  background: var(--og-surface);
+  color: var(--og-text);
+}
+
+.og-fx-ok:hover {
+  color: var(--og-accent);
+}
+
+.og-fx-label {
+  font-style: italic;
+  font-family: Georgia, serif;
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.og-formula-input-wrap {
+  position: relative;
+  flex: 1;
+}
+
+.og-formula-input {
+  width: 100%;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  background: var(--og-bg);
+  color: var(--og-text);
+  font-family: var(--og-font-ui);
+  font-size: 12.5px;
+}
+
+.og-formula-input:focus {
+  outline: none;
+  border-color: var(--og-accent);
+}
+
+.og-formula-hint {
+  position: absolute;
+  top: 26px;
+  left: 0;
+  z-index: 95;
+  padding: 4px 10px;
+  border-radius: 4px;
+  background: var(--og-bg);
+  border: 1px solid var(--og-accent);
+  color: var(--og-text);
+  font-family: var(--og-font-mono);
+  font-size: 11.5px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.og-autocomplete {
+  position: absolute;
+  top: 26px;
+  left: 0;
+  min-width: 220px;
+  max-height: 220px;
+  overflow-y: auto;
+  background: var(--og-bg);
+  border: 1px solid var(--og-border);
+  border-radius: 4px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.15);
+  z-index: 60;
+}
+
+.og-ac-item {
+  padding: 5px 10px;
+  cursor: pointer;
+  font-family: var(--og-font-mono);
+  font-size: 12px;
+}
+
+.og-ac-item:hover {
+  background: var(--og-accent-soft);
+  color: var(--og-accent);
+}
+
+/* ============================================================
+   5. FIND BAR, WORKSPACE, GRID & INLINE EDITOR
+   ============================================================ */
+.og-find-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  background: var(--og-surface);
+  border-bottom: 1px solid var(--og-border);
+}
+
+.og-find-bar input {
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--og-border);
+  border-radius: 3px;
+  background: var(--og-bg);
+  color: var(--og-text);
+  font-size: 12px;
+}
+
+.og-find-status {
+  color: var(--og-text-muted);
+  font-size: 11.5px;
+  margin-left: 4px;
+}
+
+.og-workspace {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.og-grid-host {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+  background: var(--og-bg);
+}
+
+.og-grid-canvas {
+  display: block;
+  outline: none;
+  cursor: cell;
+}
+
+.og-inline-editor {
+  position: absolute;
+  z-index: 20;
+  padding: 2px 5px;
+  border: 2px solid var(--og-accent);
+  background: var(--og-bg);
+  color: var(--og-text);
+  font-family: var(--og-font-ui);
+  font-size: 13px;
+  line-height: 1.35;
+  outline: none;
+  resize: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
+}
+
+/* ============================================================
+   6. EXCEL SHEET TABS & STATUS BAR WITH ZOOM SLIDER
+   ============================================================ */
+.og-sheet-bar {
+  display: flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  gap: 4px;
+  background: var(--og-surface);
+  border-top: 1px solid var(--og-border);
+  user-select: none;
+}
+
+.og-tab-strip {
+  display: flex;
+  align-items: stretch;
+  height: 100%;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.og-tab {
+  height: 100%;
+  padding: 0 14px;
+  border: none;
+  border-bottom: 2.5px solid transparent;
+  background: transparent;
+  color: var(--og-text-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.og-tab:hover {
+  background: rgba(0, 0, 0, 0.04);
+  color: var(--og-text);
+}
+
+.og-tab.active {
+  background: var(--og-bg);
+  color: var(--og-accent);
+  font-weight: 600;
+  border-bottom-color: var(--og-accent);
+  border-left: 1px solid var(--og-border);
+  border-right: 1px solid var(--og-border);
+}
+
+.og-add-sheet-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-left: 4px;
+  border: 1px solid var(--og-border);
+  border-radius: 50%;
+  background: var(--og-bg);
+  color: var(--og-text);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.og-add-sheet-btn:hover {
+  border-color: var(--og-accent);
+  color: var(--og-accent);
+}
+
+.og-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 23px;
+  padding: 0 12px;
+  background: var(--og-surface);
+  border-top: 1px solid var(--og-border);
+  color: var(--og-text-muted);
+  font-size: 11px;
+  user-select: none;
+}
+
+.og-status-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.og-status-stats {
+  margin-right: 12px;
+  color: var(--og-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.og-zoom-btn {
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--og-text);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.og-zoom-btn:hover {
+  background: rgba(0, 0, 0, 0.08);
+}
+
+.og-zoom-slider {
+  width: 88px;
+  height: 3px;
+  accent-color: var(--og-accent);
+  cursor: pointer;
+}
+
+.og-zoom-label {
+  min-width: 36px;
+  text-align: right;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ============================================================
+   7. COMMON BUTTONS, INPUTS, SCROLLBARS, MENUS & OVERLAYS
+   ============================================================ */
+.og-btn {
+  height: 25px;
+  padding: 0 9px;
+  border: 1px solid var(--og-border);
+  border-radius: 4px;
+  background: var(--og-bg);
+  color: var(--og-text);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.og-btn:hover:not(:disabled) {
+  background: var(--og-surface);
+  border-color: var(--og-accent);
+}
+
+.og-btn-sm {
+  height: 20px;
+  padding: 0 6px;
+  font-size: 11px;
+}
+
+.og-btn-primary {
+  background: var(--og-excel-green);
+  color: #ffffff;
+  border-color: var(--og-excel-green);
+}
+
+.og-btn-primary:hover:not(:disabled) {
+  background: var(--og-excel-green-dark);
+  color: #ffffff;
+}
+
+.og-select,
+.og-input,
+.og-textarea {
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid var(--og-border);
+  border-radius: 4px;
+  background: var(--og-bg);
+  color: var(--og-text);
+  font-family: inherit;
+  font-size: 12px;
+}
+
+.og-textarea {
+  font-family: var(--og-font-mono);
+  resize: vertical;
+}
+
+.og-field-label {
+  display: block;
+  font-size: 11px;
+  color: var(--og-text-muted);
+  margin-bottom: 3px;
+}
+
+/* Custom Virtual Scrollbars */
+.og-vscroll-track {
+  position: absolute;
+  top: 26px;
+  right: 0;
+  bottom: 12px;
+  width: 12px;
+  background: var(--og-surface);
+  border-left: 1px solid var(--og-border);
+  z-index: 15;
+}
+
+.og-vscroll-thumb {
+  width: 8px;
+  margin: 0 2px;
+  border-radius: 4px;
+  background: var(--og-text-muted);
+  opacity: 0.45;
+  cursor: pointer;
+}
+
+.og-vscroll-thumb:hover {
+  opacity: 0.75;
+}
+
+.og-hscroll-track {
+  position: absolute;
+  left: 54px;
+  right: 12px;
+  bottom: 0;
+  height: 12px;
+  background: var(--og-surface);
+  border-top: 1px solid var(--og-border);
+  z-index: 15;
+}
+
+.og-hscroll-thumb {
+  height: 8px;
+  margin: 2px 0;
+  border-radius: 4px;
+  background: var(--og-text-muted);
+  opacity: 0.45;
+  cursor: pointer;
+}
+
+.og-hscroll-thumb:hover {
+  opacity: 0.75;
+}
+
+/* Context Menu & Popups */
+.og-context-menu {
+  position: fixed;
+  min-width: 210px;
+  padding: 4px;
+  background: var(--og-bg);
+  border: 1px solid var(--og-border);
+  border-radius: 6px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.18);
+  z-index: 100;
+}
+
+.og-cm-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--og-text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.og-cm-item:hover {
+  background: var(--og-accent-soft);
+  color: var(--og-accent);
+}
+
+.og-cm-item.danger:hover {
+  background: rgba(197, 15, 31, 0.12);
+  color: var(--og-error);
+}
+
+.og-cm-shortcut {
+  font-size: 11px;
+  color: var(--og-text-muted);
+}
+
+.og-cm-sep {
+  height: 1px;
+  background: var(--og-border);
+  margin: 4px 2px;
+}
+
+.og-comment-tooltip {
+  position: absolute;
+  max-width: 240px;
+  padding: 6px 8px;
+  background: #fef9c3;
+  color: #422006;
+  border: 1px solid #facc15;
+  border-radius: 4px;
+  font-size: 12px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+  pointer-events: none;
+  z-index: 35;
+}
+
+.og-val-dropdown {
+  position: absolute;
+  background: var(--og-bg);
+  border: 1px solid var(--og-border);
+  border-radius: 4px;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.16);
+  z-index: 35;
+}
+
+.og-filter-popup {
+  position: fixed;
+  width: 220px;
+  max-height: 280px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: var(--og-bg);
+  border: 1px solid var(--og-border);
+  border-radius: 6px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.18);
+  z-index: 95;
+}
+
+.og-fp-title {
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.og-fp-list {
+  flex: 1;
+  overflow-y: auto;
+  border: 1px solid var(--og-border);
+  border-radius: 4px;
+  padding: 4px;
+}
+
+.og-fp-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.og-fp-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* Live Chart & Image Overlays */
+.og-chart-layer,
+.og-image-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 12;
+}
+
+.og-chart-card,
+.og-image-card {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  background: var(--og-bg);
+  border: 1px solid var(--og-border);
+  border-radius: 6px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+  pointer-events: auto;
+  overflow: hidden;
+}
+
+.og-chart-header,
+.og-image-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 8px;
+  background: var(--og-surface);
+  border-bottom: 1px solid var(--og-border);
+  font-weight: 600;
+  font-size: 12px;
+  cursor: grab;
+  user-select: none;
+}
+
+.og-chart-body {
+  flex: 1;
+  padding: 4px;
+}
+
+.og-image-img {
+  width: 100%;
+  height: calc(100% - 24px);
+  object-fit: contain;
+  cursor: move;
+  user-select: none;
+}
+
+.og-chart-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.og-chart-resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 14px;
+  height: 14px;
+  cursor: nwse-resize;
+  background: linear-gradient(135deg, transparent 50%, var(--og-border) 50%);
+}
+
+/* Dockable Side Drawer */
+.og-side-drawer {
+  width: 300px;
+  display: flex;
+  flex-direction: column;
+  background: var(--og-surface);
+  border-left: 1px solid var(--og-border);
+}
+
+.og-drawer-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--og-border);
+  font-weight: 600;
+}
+
+.og-drawer-body {
+  flex: 1;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+}
+
+.og-section-title {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--og-border);
+  font-weight: 700;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--og-text-muted);
+}
+
+.og-section-title:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+
+.og-name-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.og-name-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 6px;
+  background: var(--og-bg);
+  border: 1px solid var(--og-border);
+  border-radius: 4px;
+  font-family: var(--og-font-mono);
+  font-size: 11px;
+}
+
+.og-diff-row {
+  cursor: pointer;
+}
+
+.og-diff-row:hover {
+  background: var(--og-accent-soft);
+}
+
+.og-output-pre {
+  padding: 8px;
+  background: var(--og-bg);
+  border: 1px solid var(--og-border);
+  border-radius: 4px;
+  font-family: var(--og-font-mono);
+  font-size: 11px;
+  white-space: pre-wrap;
+  max-height: 220px;
+  overflow: auto;
+}
+
+.og-recovery-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  background: #fef3c7;
+  color: #78350f;
+  border-bottom: 1px solid #f59e0b;
+  font-size: 12px;
+}
+
+.og-toast {
+  position: fixed;
+  right: 16px;
+  bottom: 58px;
+  max-width: 380px;
+  padding: 8px 12px;
+  background: #201f1e;
+  color: #ffffff;
+  border-radius: 5px;
+  font-size: 12px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+  z-index: 120;
+}
+
+/* ============================================================
+   8. EXCEL LOADING / PROGRESS OVERLAY
+   ============================================================ */
+.og-loading-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 260;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 23, 42, 0.24);
+  backdrop-filter: blur(1.5px);
+}
+
+.og-loading-card {
+  width: 390px;
+  max-width: calc(100vw - 32px);
+  padding: 18px 20px;
+  background: var(--og-bg);
+  border: 1px solid var(--og-border);
+  border-top: 3px solid var(--og-excel-green);
+  border-radius: 8px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.og-loading-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.og-spinner {
+  width: 18px;
+  height: 18px;
+  border: 2.5px solid var(--og-border);
+  border-top-color: var(--og-excel-green);
+  border-radius: 50%;
+  flex-shrink: 0;
+  animation: og-spin 0.75s linear infinite;
+}
+
+@keyframes og-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.og-loading-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--og-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.og-loading-detail {
+  font-size: 11.5px;
+  color: var(--og-text-muted);
+  min-height: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.og-loading-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.og-loading-bar-track {
+  flex: 1;
+  height: 7px;
+  border-radius: 4px;
+  background: var(--og-surface);
+  overflow: hidden;
+}
+
+.og-loading-bar-fill {
+  width: 0%;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--og-excel-green);
+  transition: width 120ms ease-out;
+}
+
+.og-loading-pct {
+  min-width: 34px;
+  text-align: right;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--og-accent);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ============================================================
+   9. EXCEL COLOR PALETTE, BORDERS POPUP, MODALS & ARG HIGHLIGHT
+   ============================================================ */
+.og-arg-active {
+  font-weight: 700;
+  color: var(--og-accent);
+  text-decoration: underline;
+}
+
+.og-excel-popup {
+  position: fixed;
+  z-index: 220;
+  padding: 8px;
+  width: 222px;
+  background: var(--og-bg);
+  border: 1px solid var(--og-border);
+  border-radius: 6px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.og-borders-popup {
+  width: 215px;
+  gap: 2px;
+}
+
+.og-ep-caption {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--og-text-muted);
+  margin-top: 2px;
+}
+
+.og-ep-action {
+  width: 100%;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--og-text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.og-ep-action:hover {
+  background: var(--og-accent-soft);
+  color: var(--og-accent);
+}
+
+.og-color-grid {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  gap: 3px;
+}
+
+.og-color-cell {
+  width: 17px;
+  height: 17px;
+  border: 1px solid rgba(0, 0, 0, 0.16);
+  border-radius: 2px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.og-color-cell:hover {
+  transform: scale(1.18);
+  border-color: var(--og-accent);
+  box-shadow: 0 0 0 1px var(--og-accent);
+}
+
+.og-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 250;
+  background: rgba(15, 23, 42, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.og-modal-card {
+  width: 390px;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 48px);
+  background: var(--og-bg);
+  border: 1px solid var(--og-border);
+  border-top: 3px solid var(--og-excel-green);
+  border-radius: 8px;
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.25);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.og-modal-wide {
+  width: 480px;
+}
+
+.og-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  background: var(--og-surface);
+  border-bottom: 1px solid var(--og-border);
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.og-modal-body {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+}
+
+.og-modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 14px;
+  background: var(--og-surface);
+  border-top: 1px solid var(--og-border);
+}

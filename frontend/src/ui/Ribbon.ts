@@ -1,0 +1,792 @@
+import type { CellStyle, StylePatch, WorkbookMeta } from "../bridge/types";
+import { openBordersPopup, openColorPalettePopup } from "./ColorPickerPopup";
+import { Icons } from "./Icons";
+import type { SidePanelKind } from "./SidePanels";
+
+export type RibbonTabId = "home" | "insert" | "formulas" | "data" | "review" | "view";
+
+export interface RibbonActions {
+  onNew(): void;
+  onOpen(): void;
+  onSave(): void;
+  onSaveAs(): void;
+  onPrint(): void;
+  onUndo(): void;
+  onRedo(): void;
+  onCut(): void;
+  onCopy(): void;
+  onPaste(): void;
+  onPasteValues(): void;
+  onFormatPainter(): void;
+  onStylePatch(patch: StylePatch): void;
+  onBorderMode(mode: string): void;
+  onOpenFormatCells(): void;
+  onOpenMultiSort(): void;
+  onAdjustDecimals(delta: number): void;
+  onClearFormatting(): void;
+  onToggleMerge(): void;
+  onInsertRow(): void;
+  onDeleteRow(): void;
+  onAutoSum(): void;
+  onFillDown(): void;
+  onSort(desc: boolean): void;
+  onToggleFilter(): void;
+  onClearFilter(): void;
+  onToggleFind(): void;
+  onCreateTable(): void;
+  onInsertChart(type: "column" | "line" | "pie" | "scatter"): void;
+  onInsertImage(): void;
+  onInsertSparkline(type: "line" | "column" | "winloss"): void;
+  onInsertHyperlink(): void;
+  onEditComment(): void;
+  onInsertFormulaTemplate(tpl: string): void;
+  onToggleShowFormulas(): boolean;
+  onToggleTrace(): boolean;
+  onRecalcNow(): void;
+  onToggleAutoRecalc(): void;
+  onGroupRows(): void;
+  onGroupCols(): void;
+  onProtectSheet(protect: boolean): void;
+  onUnlockSelection(): void;
+  onFreezeAtActive(): void;
+  onFreezeTopRow(): void;
+  onUnfreeze(): void;
+  onZoomDelta(delta: number): void;
+  onZoomReset(): void;
+  onOpenPanel(kind: SidePanelKind): void;
+  onToggleTheme(): void;
+}
+
+export class ExcelRibbon {
+  readonly element: HTMLDivElement;
+  private readonly actions: RibbonActions;
+  private activeTab: RibbonTabId = "home";
+  private collapsed = false;
+  private activeStyle: CellStyle = {};
+  private meta: WorkbookMeta | null = null;
+
+  private readonly fileTitleEl: HTMLSpanElement;
+  private readonly saveStatusEl: HTMLSpanElement;
+  private readonly undoBtn: HTMLButtonElement;
+  private readonly redoBtn: HTMLButtonElement;
+  private readonly tabButtons = new Map<RibbonTabId, HTMLButtonElement>();
+  private readonly contentEl: HTMLDivElement;
+  private readonly collapseBtn: HTMLButtonElement;
+  private readonly backstageEl: HTMLDivElement;
+
+  // Dynamic style-synced controls on Home tab
+  private fontFamilySel: HTMLSelectElement | null = null;
+  private fontSizeSel: HTMLSelectElement | null = null;
+  private numFmtSel: HTMLSelectElement | null = null;
+  private boldBtn: HTMLButtonElement | null = null;
+  private italicBtn: HTMLButtonElement | null = null;
+  private underBtn: HTMLButtonElement | null = null;
+  private strikeBtn: HTMLButtonElement | null = null;
+  private wrapBtn: HTMLButtonElement | null = null;
+  private alignBtns: Partial<Record<string, HTMLButtonElement>> = {};
+  private showFormulasBtn: HTMLButtonElement | null = null;
+  private traceBtn: HTMLButtonElement | null = null;
+  private autoRecalcBtn: HTMLButtonElement | null = null;
+
+  constructor(host: HTMLElement, actions: RibbonActions) {
+    this.actions = actions;
+    this.element = document.createElement("div");
+    this.element.className = "og-ribbon-root";
+
+    // 1. Excel Green Header Bar (Quick Access + Document Title + Theme)
+    const topBar = document.createElement("div");
+    topBar.className = "og-titlebar";
+
+    const qat = document.createElement("div");
+    qat.className = "og-qat";
+
+    const qatSave = this.iconBtn(Icons.save, "Сохранить (Cmd/Ctrl+S)", () => { this.actions.onSave(); }, "og-qat-btn");
+    this.undoBtn = this.iconBtn(Icons.undo, "Отменить (Cmd/Ctrl+Z)", () => { this.actions.onUndo(); }, "og-qat-btn");
+    this.redoBtn = this.iconBtn(Icons.redo, "Повторить (Cmd/Ctrl+Y)", () => { this.actions.onRedo(); }, "og-qat-btn");
+    const qatPrint = this.iconBtn(Icons.print, "Печать / PDF (Cmd/Ctrl+P)", () => { this.actions.onPrint(); }, "og-qat-btn");
+    qat.append(qatSave, this.undoBtn, this.redoBtn, qatPrint);
+
+    const docCenter = document.createElement("div");
+    docCenter.className = "og-doc-center";
+    this.fileTitleEl = document.createElement("span");
+    this.fileTitleEl.className = "og-doc-title";
+    this.fileTitleEl.textContent = "Книга1.xlsx — OpenGrid";
+    this.saveStatusEl = document.createElement("span");
+    this.saveStatusEl.className = "og-save-pill";
+    this.saveStatusEl.textContent = "Сохранено";
+    docCenter.append(this.fileTitleEl, this.saveStatusEl);
+
+    const rightBox = document.createElement("div");
+    rightBox.className = "og-titlebar-right";
+    const themeBtn = this.iconBtn(Icons.themeToggle, "Светлая / тёмная тема", () => { this.actions.onToggleTheme(); }, "og-qat-btn");
+    rightBox.appendChild(themeBtn);
+
+    topBar.append(qat, docCenter, rightBox);
+
+    // 2. Ribbon Tabs Strip
+    const tabBar = document.createElement("div");
+    tabBar.className = "og-ribbon-tabs";
+
+    const fileBtn = document.createElement("button");
+    fileBtn.type = "button";
+    fileBtn.className = "og-ribbon-file-btn";
+    fileBtn.textContent = "Файл";
+    fileBtn.addEventListener("click", () => { this.toggleBackstage(true); });
+    tabBar.appendChild(fileBtn);
+
+    const tabs: Array<[RibbonTabId, string]> = [
+      ["home", "Главная"],
+      ["insert", "Вставка"],
+      ["formulas", "Формулы"],
+      ["data", "Данные"],
+      ["review", "Рецензирование"],
+      ["view", "Вид"]
+    ];
+    for (const [id, label] of tabs) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "og-ribbon-tab";
+      btn.textContent = label;
+      btn.addEventListener("click", () => {
+        if (this.collapsed) {
+          this.collapsed = false;
+          this.contentEl.style.display = "flex";
+          this.collapseBtn.textContent = "⌃";
+        }
+        this.selectTab(id);
+      });
+      this.tabButtons.set(id, btn);
+      tabBar.appendChild(btn);
+    }
+
+    const spacer = document.createElement("div");
+    spacer.style.flex = "1";
+    this.collapseBtn = document.createElement("button");
+    this.collapseBtn.type = "button";
+    this.collapseBtn.className = "og-ribbon-collapse";
+    this.collapseBtn.title = "Свернуть / развернуть ленту";
+    this.collapseBtn.textContent = "⌃";
+    this.collapseBtn.addEventListener("click", () => {
+      this.collapsed = !this.collapsed;
+      this.contentEl.style.display = this.collapsed ? "none" : "flex";
+      this.collapseBtn.textContent = this.collapsed ? "⌄" : "⌃";
+    });
+    tabBar.append(spacer, this.collapseBtn);
+
+    // 3. Ribbon Command Area
+    this.contentEl = document.createElement("div");
+    this.contentEl.className = "og-ribbon-body";
+
+    this.element.append(topBar, tabBar, this.contentEl);
+
+    // 4. File Backstage Overlay
+    this.backstageEl = this.buildBackstage();
+    host.appendChild(this.backstageEl);
+
+    this.selectTab("home");
+  }
+
+  syncMeta(meta: WorkbookMeta): void {
+    this.meta = meta;
+    this.fileTitleEl.textContent = `${meta.fileName} — OpenGrid`;
+    this.saveStatusEl.textContent = meta.dirty ? "Не сохранено" : "Сохранено";
+    this.saveStatusEl.classList.toggle("dirty", meta.dirty);
+    this.undoBtn.disabled = !meta.canUndo;
+    this.undoBtn.title = meta.canUndo ? `Отменить: ${meta.undoLabel}` : "Нечего отменять";
+    this.redoBtn.disabled = !meta.canRedo;
+    this.redoBtn.title = meta.canRedo ? `Повторить: ${meta.redoLabel}` : "Нечего повторять";
+    if (this.autoRecalcBtn) {
+      this.autoRecalcBtn.classList.toggle("active", meta.autoRecalc);
+    }
+  }
+
+  syncStyle(st: CellStyle): void {
+    this.activeStyle = st;
+    if (this.boldBtn) this.boldBtn.classList.toggle("active", Boolean(st.font?.bold));
+    if (this.italicBtn) this.italicBtn.classList.toggle("active", Boolean(st.font?.italic));
+    if (this.underBtn) this.underBtn.classList.toggle("active", Boolean(st.font?.underline));
+    if (this.strikeBtn) this.strikeBtn.classList.toggle("active", Boolean(st.font?.strikethrough));
+    if (this.wrapBtn) this.wrapBtn.classList.toggle("active", Boolean(st.align?.wrap));
+    if (this.fontFamilySel && st.font?.family) this.fontFamilySel.value = st.font.family;
+    if (this.fontSizeSel && st.font?.size) this.fontSizeSel.value = String(Math.round(st.font.size));
+    if (this.numFmtSel) this.numFmtSel.value = st.numFmt || "General";
+
+    const h = st.align?.h ?? 0;
+    const v = st.align?.v ?? 0;
+    this.alignBtns["h1"]?.classList.toggle("active", h === 1);
+    this.alignBtns["h2"]?.classList.toggle("active", h === 2);
+    this.alignBtns["h3"]?.classList.toggle("active", h === 3);
+    this.alignBtns["v1"]?.classList.toggle("active", v === 1);
+    this.alignBtns["v0"]?.classList.toggle("active", v === 0);
+    this.alignBtns["v2"]?.classList.toggle("active", v === 2);
+  }
+
+  toggleBackstage(show: boolean): void {
+    this.backstageEl.style.display = show ? "flex" : "none";
+  }
+
+  private selectTab(id: RibbonTabId): void {
+    this.activeTab = id;
+    for (const [tid, btn] of this.tabButtons) {
+      btn.classList.toggle("active", tid === id);
+    }
+    this.renderTabContent();
+    this.syncStyle(this.activeStyle);
+    if (this.meta) this.syncMeta(this.meta);
+  }
+
+  private renderTabContent(): void {
+    this.contentEl.innerHTML = "";
+    this.fontFamilySel = null;
+    this.fontSizeSel = null;
+    this.numFmtSel = null;
+    this.boldBtn = null;
+    this.italicBtn = null;
+    this.underBtn = null;
+    this.strikeBtn = null;
+    this.wrapBtn = null;
+    this.alignBtns = {};
+    this.showFormulasBtn = null;
+    this.traceBtn = null;
+    this.autoRecalcBtn = null;
+
+    switch (this.activeTab) {
+      case "home":
+        this.renderHomeTab();
+        break;
+      case "insert":
+        this.renderInsertTab();
+        break;
+      case "formulas":
+        this.renderFormulasTab();
+        break;
+      case "data":
+        this.renderDataTab();
+        break;
+      case "review":
+        this.renderReviewTab();
+        break;
+      case "view":
+        this.renderViewTab();
+        break;
+    }
+  }
+
+  private renderHomeTab(): void {
+    // 1. Буфер обмена
+    const clipContent = this.rowBox();
+    clipContent.appendChild(this.largeBtn(Icons.pasteLg, "Вставить", "Вставить из буфера", () => { this.actions.onPaste(); }));
+    const clipStack = this.colStack();
+    clipStack.append(
+      this.smallLabeledBtn(Icons.cut, "Вырезать", () => { this.actions.onCut(); }),
+      this.smallLabeledBtn(Icons.copy, "Копировать", () => { this.actions.onCopy(); }),
+      this.smallLabeledBtn(Icons.painter, "Формат", () => { this.actions.onFormatPainter(); })
+    );
+    clipContent.appendChild(clipStack);
+    this.contentEl.appendChild(this.group("Буфер обмена", clipContent));
+
+    // 2. Шрифт
+    const fontStack = this.colStack();
+    const fontTop = this.rowBox();
+    this.fontFamilySel = document.createElement("select");
+    this.fontFamilySel.className = "og-rb-select og-rb-font";
+    for (const f of ["Calibri", "Ubuntu", "Arial", "Liberation Sans", "DejaVu Serif", "JetBrains Mono"]) {
+      const o = document.createElement("option");
+      o.value = f;
+      o.textContent = f;
+      this.fontFamilySel.appendChild(o);
+    }
+    this.fontFamilySel.addEventListener("change", () => {
+      if (this.fontFamilySel) this.actions.onStylePatch({ fontFamily: this.fontFamilySel.value });
+    });
+
+    this.fontSizeSel = document.createElement("select");
+    this.fontSizeSel.className = "og-rb-select og-rb-size";
+    for (const sz of [9, 10, 11, 12, 14, 16, 18, 20, 24]) {
+      const o = document.createElement("option");
+      o.value = String(sz);
+      o.textContent = String(sz);
+      if (sz === 11) o.selected = true;
+      this.fontSizeSel.appendChild(o);
+    }
+    this.fontSizeSel.addEventListener("change", () => {
+      if (this.fontSizeSel) this.actions.onStylePatch({ fontSize: Number(this.fontSizeSel.value) });
+    });
+    fontTop.append(this.fontFamilySel, this.fontSizeSel);
+
+    const fontBot = this.rowBox();
+    this.boldBtn = this.miniTextBtn("Ж", "Полужирный", () => {
+      this.actions.onStylePatch({ bold: !this.activeStyle.font?.bold });
+    }, "font-weight:700");
+    this.italicBtn = this.miniTextBtn("К", "Курсив", () => {
+      this.actions.onStylePatch({ italic: !this.activeStyle.font?.italic });
+    }, "font-style:italic");
+    this.underBtn = this.miniTextBtn("Ч", "Подчёркнутый", () => {
+      this.actions.onStylePatch({ underline: !this.activeStyle.font?.underline });
+    }, "text-decoration:underline");
+    this.strikeBtn = this.miniTextBtn("S", "Зачёркнутый", () => {
+      this.actions.onStylePatch({ strikethrough: !this.activeStyle.font?.strikethrough });
+    }, "text-decoration:line-through");
+    const bordersBtn = this.iconBtn(Icons.borders, "Границы ячеек (меню)", () => {
+      openBordersPopup(bordersBtn, (mode) => { this.actions.onBorderMode(mode); });
+    });
+    const fillSwatch = this.colorSwatch("Цвет заливки (палитра Excel)", "#fef08a", "fill", (c) => {
+      this.actions.onStylePatch({ fillColor: c });
+    });
+    const textSwatch = this.colorSwatch("Цвет текста (палитра Excel)", "#c00000", "text", (c) => {
+      this.actions.onStylePatch({ fontColor: c });
+    });
+
+    fontBot.append(this.boldBtn, this.italicBtn, this.underBtn, this.strikeBtn, this.miniSep(), bordersBtn, fillSwatch, textSwatch);
+    fontStack.append(fontTop, fontBot);
+    this.contentEl.appendChild(this.group("Шрифт", fontStack));
+
+    // 3. Выравнивание
+    const alignWrap = this.rowBox();
+    const alignGrid = this.colStack();
+    const vRow = this.rowBox();
+    this.alignBtns["v1"] = this.iconBtn(Icons.alignTop, "По верхнему краю", () => { this.actions.onStylePatch({ vAlign: 1 }); });
+    this.alignBtns["v0"] = this.iconBtn(Icons.alignMiddle, "По середине", () => { this.actions.onStylePatch({ vAlign: 0 }); });
+    this.alignBtns["v2"] = this.iconBtn(Icons.alignBottom, "По нижнему краю", () => { this.actions.onStylePatch({ vAlign: 2 }); });
+    const rotBtn = this.iconBtn(Icons.rotate, "Повернуть текст (0° / 45° / 90° / -45°)", () => {
+      const cycle = [0, 45, 90, -45];
+      const cur = this.activeStyle.align?.rot ?? 0;
+      const next = cycle[(cycle.indexOf(cur) + 1) % cycle.length] ?? 0;
+      this.actions.onStylePatch({ rotation: next });
+    });
+    vRow.append(this.alignBtns["v1"], this.alignBtns["v0"], this.alignBtns["v2"], this.miniSep(), rotBtn);
+
+    const hRow = this.rowBox();
+    this.alignBtns["h1"] = this.iconBtn(Icons.alignLeft, "По левому краю", () => { this.actions.onStylePatch({ hAlign: 1 }); });
+    this.alignBtns["h2"] = this.iconBtn(Icons.alignCenter, "По центру", () => { this.actions.onStylePatch({ hAlign: 2 }); });
+    this.alignBtns["h3"] = this.iconBtn(Icons.alignRight, "По правому краю", () => { this.actions.onStylePatch({ hAlign: 3 }); });
+    const decIndent = this.miniTextBtn("⇤", "Уменьшить отступ", () => {
+      const cur = this.activeStyle.align?.indent ?? 0;
+      this.actions.onStylePatch({ indent: Math.max(0, cur - 1) });
+    });
+    const incIndent = this.miniTextBtn("⇥", "Увеличить отступ", () => {
+      const cur = this.activeStyle.align?.indent ?? 0;
+      this.actions.onStylePatch({ indent: Math.min(10, cur + 1) });
+    });
+    hRow.append(this.alignBtns["h1"], this.alignBtns["h2"], this.alignBtns["h3"], this.miniSep(), decIndent, incIndent);
+    alignGrid.append(vRow, hRow);
+
+    const alignRight = this.colStack();
+    this.wrapBtn = this.smallLabeledBtn(Icons.wrapText, "Перенос текста", () => {
+      this.actions.onStylePatch({ wrapText: !this.activeStyle.align?.wrap });
+    });
+    const mergeBtn = this.smallLabeledBtn(Icons.merge, "Объединить", () => { this.actions.onToggleMerge(); });
+    alignRight.append(this.wrapBtn, mergeBtn);
+
+    alignWrap.append(alignGrid, alignRight);
+    this.contentEl.appendChild(this.group("Выравнивание", alignWrap));
+
+    // 4. Число
+    const numStack = this.colStack();
+    this.numFmtSel = document.createElement("select");
+    this.numFmtSel.className = "og-rb-select og-rb-numfmt";
+    const fmts: Array<[string, string]> = [
+      ["General", "Общий"],
+      ["#,##0.00", "Числовой (1 234,56)"],
+      ["#,##0.00;[Red](#,##0.00);\"-\"", "Бухгалтерский [Красный]"],
+      ["#,##0.00 ₽", "Денежный (₽)"],
+      ["$#,##0.00", "Денежный ($)"],
+      ["0.0%", "Процентный (%)"],
+      ["0.00E+00", "Экспоненциальный (E+)"],
+      ["dd.mm.yyyy", "Краткая дата"],
+      ["[h]:mm:ss", "Длительность ([ч]:мм:сс)"]
+    ];
+    for (const [code, lbl] of fmts) {
+      const o = document.createElement("option");
+      o.value = code;
+      o.textContent = lbl;
+      this.numFmtSel.appendChild(o);
+    }
+    this.numFmtSel.addEventListener("change", () => {
+      if (this.numFmtSel) this.actions.onStylePatch({ numFmt: this.numFmtSel.value });
+    });
+
+    const numRow = this.rowBox();
+    numRow.append(
+      this.miniTextBtn("₽", "Денежный ₽", () => { this.actions.onStylePatch({ numFmt: "#,##0.00 ₽" }); }),
+      this.miniTextBtn("%", "Процентный формат", () => { this.actions.onStylePatch({ numFmt: "0.0%" }); }),
+      this.miniTextBtn("000", "С разделителем разрядов", () => { this.actions.onStylePatch({ numFmt: "#,##0.00" }); }),
+      this.miniSep(),
+      this.miniTextBtn(".00", "Увеличить разрядность", () => { this.actions.onAdjustDecimals(1); }),
+      this.miniTextBtn(".0", "Уменьшить разрядность", () => { this.actions.onAdjustDecimals(-1); })
+    );
+    numStack.append(this.numFmtSel, numRow);
+    this.contentEl.appendChild(this.group("Число", numStack));
+
+    // 5. Стили
+    const styleRow = this.rowBox();
+    styleRow.append(
+      this.largeBtn(Icons.condFmtLg, "Условное\nформат.", "Условное форматирование", () => { this.actions.onOpenPanel("cf"); }),
+      this.largeBtn(Icons.tableLg, "Как\nтаблицу", "Форматировать как умную таблицу", () => { this.actions.onCreateTable(); })
+    );
+    this.contentEl.appendChild(this.group("Стили", styleRow));
+
+    // 6. Ячейки
+    const cellStack = this.colStack();
+    cellStack.append(
+      this.smallLabeledBtn(Icons.insertRow, "Вставить строку", () => { this.actions.onInsertRow(); }),
+      this.smallLabeledBtn(Icons.deleteRow, "Удалить строку", () => { this.actions.onDeleteRow(); }),
+      this.smallLabeledBtn(Icons.toolsLg, "Формат ячеек (⌘1)", () => { this.actions.onOpenFormatCells(); })
+    );
+    this.contentEl.appendChild(this.group("Ячейки", cellStack));
+
+    // 7. Редактирование
+    const editRow = this.rowBox();
+    const editStack = this.colStack();
+    editStack.append(
+      this.smallLabeledBtn(Icons.autoSum, "Автосумма", () => { this.actions.onAutoSum(); }),
+      this.smallLabeledBtn(Icons.sortAsc, "Сорт. А→Я", () => { this.actions.onSort(false); }),
+      this.smallLabeledBtn(Icons.sortDesc, "Сорт. Я→А", () => { this.actions.onSort(true); })
+    );
+    editRow.append(
+      editStack,
+      this.largeBtn(Icons.filterLg, "Фильтр", "Включить / выключить автофильтр", () => { this.actions.onToggleFilter(); }),
+      this.largeBtn(Icons.findLg, "Найти и\nзаменить", "Найти и заменить (Cmd/Ctrl+F)", () => { this.actions.onToggleFind(); })
+    );
+    this.contentEl.appendChild(this.group("Редактирование", editRow));
+  }
+
+  private renderInsertTab(): void {
+    const tblRow = this.rowBox();
+    tblRow.append(
+      this.largeBtn(Icons.pivotLg, "Сводная\nтаблица", "Мастер сводных таблиц v2", () => { this.actions.onOpenPanel("pivot"); }),
+      this.largeBtn(Icons.tableLg, "Таблица", "Создать структурированную таблицу", () => { this.actions.onCreateTable(); })
+    );
+    this.contentEl.appendChild(this.group("Таблицы", tblRow));
+
+    const illRow = this.rowBox();
+    illRow.append(
+      this.largeBtn(Icons.imageLg, "Рисунок", "Вставить изображение PNG / JPG / GIF", () => { this.actions.onInsertImage(); })
+    );
+    this.contentEl.appendChild(this.group("Иллюстрации", illRow));
+
+    const chRow = this.rowBox();
+    chRow.append(
+      this.largeBtn(Icons.chartColLg, "Гисто-\nграмма", "Столбчатая диаграмма", () => { this.actions.onInsertChart("column"); }),
+      this.largeBtn(Icons.chartLineLg, "График", "Линейный график", () => { this.actions.onInsertChart("line"); }),
+      this.largeBtn(Icons.chartPieLg, "Круговая", "Круговая диаграмма", () => { this.actions.onInsertChart("pie"); }),
+      this.largeBtn(Icons.chartScatterLg, "Точечная", "Точечная диаграмма", () => { this.actions.onInsertChart("scatter"); })
+    );
+    this.contentEl.appendChild(this.group("Диаграммы", chRow));
+
+    const spRow = this.rowBox();
+    spRow.append(
+      this.largeBtn(Icons.sparklineLg, "График\n(мини)", "Спарклайн: линия", () => { this.actions.onInsertSparkline("line"); }),
+      this.largeBtn(Icons.chartColLg, "Столбцы\n(мини)", "Спарклайн: столбцы", () => { this.actions.onInsertSparkline("column"); })
+    );
+    this.contentEl.appendChild(this.group("Спарклайны", spRow));
+
+    const linkRow = this.rowBox();
+    linkRow.append(
+      this.largeBtn(Icons.linkLg, "Ссылка", "Вставить гиперссылку (Cmd/Ctrl+K)", () => { this.actions.onInsertHyperlink(); }),
+      this.largeBtn(Icons.commentLg, "Приме-\nчание", "Добавить или изменить примечание", () => { this.actions.onEditComment(); })
+    );
+    this.contentEl.appendChild(this.group("Ссылки и заметки", linkRow));
+  }
+
+  private renderFormulasTab(): void {
+    const libRow = this.rowBox();
+    libRow.append(
+      this.largeBtn(Icons.fxLg, "Авто-\nсумма", "Вставить SUM (Alt+=)", () => { this.actions.onAutoSum(); })
+    );
+    const tplStack = this.colStack();
+    tplStack.append(
+      this.smallLabeledBtn(Icons.autoSum, "ЕСЛИ / IF", () => { this.actions.onInsertFormulaTemplate("=IF("); }),
+      this.smallLabeledBtn(Icons.autoSum, "ВПР / XLOOKUP", () => { this.actions.onInsertFormulaTemplate("=XLOOKUP("); }),
+      this.smallLabeledBtn(Icons.autoSum, "ФИЛЬТР / FILTER", () => { this.actions.onInsertFormulaTemplate("=FILTER("); })
+    );
+    libRow.appendChild(tplStack);
+    this.contentEl.appendChild(this.group("Библиотека функций", libRow));
+
+    const nameRow = this.rowBox();
+    nameRow.append(
+      this.largeBtn(Icons.namesLg, "Диспетчер\nимён", "Именованные диапазоны и константы", () => { this.actions.onOpenPanel("names"); })
+    );
+    this.contentEl.appendChild(this.group("Определённые имена", nameRow));
+
+    const auditRow = this.rowBox();
+    this.traceBtn = this.largeBtn(Icons.traceLg, "Зависи-\nмости", "Показать влияющие и зависимые ячейки", () => {
+      const on = this.actions.onToggleTrace();
+      this.traceBtn?.classList.toggle("active", on);
+    });
+    this.showFormulasBtn = this.largeBtn(Icons.fxLg, "Показать\nформулы", "Показать формулы вместо значений (Ctrl+`)", () => {
+      const on = this.actions.onToggleShowFormulas();
+      this.showFormulasBtn?.classList.toggle("active", on);
+    });
+    auditRow.append(this.traceBtn, this.showFormulasBtn);
+    this.contentEl.appendChild(this.group("Зависимости формул", auditRow));
+
+    const calcRow = this.rowBox();
+    calcRow.append(
+      this.largeBtn(Icons.recalcLg, "Пересчи-\nтать (F9)", "Принудительный пересчёт книги", () => { this.actions.onRecalcNow(); })
+    );
+    this.autoRecalcBtn = this.largeBtn(Icons.toolsLg, "Авто-\nрасчёт", "Автоматический / ручной пересчёт", () => {
+      this.actions.onToggleAutoRecalc();
+    });
+    calcRow.appendChild(this.autoRecalcBtn);
+    this.contentEl.appendChild(this.group("Вычисления", calcRow));
+  }
+
+  private renderDataTab(): void {
+    const etlRow = this.rowBox();
+    etlRow.append(
+      this.largeBtn(Icons.sqlLg, "SQL-\nзапрос", "Выполнить SQL над листами книги", () => { this.actions.onOpenPanel("sql"); }),
+      this.largeBtn(Icons.etlLg, "ETL /\nJoin", "Unpivot, объединение листов, итерации", () => { this.actions.onOpenPanel("etl"); })
+    );
+    this.contentEl.appendChild(this.group("Преобразование (ETL)", etlRow));
+
+    const sfRow = this.rowBox();
+    const sortStack = this.colStack();
+    sortStack.append(
+      this.smallLabeledBtn(Icons.sortAsc, "От А до Я", () => { this.actions.onSort(false); }),
+      this.smallLabeledBtn(Icons.sortDesc, "От Я до А", () => { this.actions.onSort(true); }),
+      this.smallLabeledBtn(Icons.toolsLg, "Настраиваемая сорт...", () => { this.actions.onOpenMultiSort(); })
+    );
+    sfRow.append(
+      sortStack,
+      this.largeBtn(Icons.filterLg, "Фильтр", "Включить / выключить автофильтр", () => { this.actions.onToggleFilter(); }),
+      this.largeBtn(Icons.clearFmt, "Сбросить\nфильтр", "Очистить все фильтры на листе", () => { this.actions.onClearFilter(); })
+    );
+    this.contentEl.appendChild(this.group("Сортировка и фильтр", sfRow));
+
+    const toolsRow = this.rowBox();
+    toolsRow.append(
+      this.largeBtn(Icons.validationLg, "Проверка\nданных", "Выпадающие списки и ограничения ввода", () => { this.actions.onOpenPanel("validation"); }),
+      this.largeBtn(Icons.toolsLg, "Анализ и\nочистка", "Подбор параметра, дубликаты, текст по столбцам", () => { this.actions.onOpenPanel("tools"); })
+    );
+    this.contentEl.appendChild(this.group("Работа с данными", toolsRow));
+
+    const grpRow = this.rowBox();
+    grpRow.append(
+      this.largeBtn(Icons.groupLg, "Групп.\nстроки", "Свернуть/развернуть группу строк (+/-)", () => { this.actions.onGroupRows(); }),
+      this.largeBtn(Icons.groupLg, "Групп.\nстолбцы", "Свернуть/развернуть группу столбцов (+/-)", () => { this.actions.onGroupCols(); })
+    );
+    this.contentEl.appendChild(this.group("Структура", grpRow));
+  }
+
+  private renderReviewTab(): void {
+    const cmRow = this.rowBox();
+    cmRow.append(
+      this.largeBtn(Icons.commentLg, "Создать\nпримеч.", "Добавить или редактировать примечание", () => { this.actions.onEditComment(); })
+    );
+    this.contentEl.appendChild(this.group("Примечания", cmRow));
+
+    const protRow = this.rowBox();
+    protRow.append(
+      this.largeBtn(Icons.shieldLg, "Защитить\nлист", "Заблокировать редактирование формул", () => { this.actions.onProtectSheet(true); }),
+      this.largeBtn(Icons.lock, "Снять\nзащиту", "Разрешить редактирование всех ячеек", () => { this.actions.onProtectSheet(false); }),
+      this.largeBtn(Icons.validationLg, "Разблок.\nячейки", "Пометить выделение как поля ввода", () => { this.actions.onUnlockSelection(); })
+    );
+    this.contentEl.appendChild(this.group("Защита", protRow));
+
+    const diffRow = this.rowBox();
+    diffRow.append(
+      this.largeBtn(Icons.diffLg, "Сравнить\nлисты", "Построчный Diff двух листов", () => { this.actions.onOpenPanel("etl"); })
+    );
+    this.contentEl.appendChild(this.group("Сравнение", diffRow));
+  }
+
+  private renderViewTab(): void {
+    const frRow = this.rowBox();
+    frRow.append(
+      this.largeBtn(Icons.freezeLg, "Закрепить\nобласти", "Закрепить строки и столбцы по активной ячейке", () => { this.actions.onFreezeAtActive(); })
+    );
+    const frStack = this.colStack();
+    frStack.append(
+      this.smallLabeledBtn(Icons.insertRow, "Закрепить 1 строку", () => { this.actions.onFreezeTopRow(); }),
+      this.smallLabeledBtn(Icons.clearFmt, "Снять закрепление", () => { this.actions.onUnfreeze(); })
+    );
+    frRow.appendChild(frStack);
+    this.contentEl.appendChild(this.group("Окно", frRow));
+
+    const zoomRow = this.rowBox();
+    zoomRow.append(
+      this.largeBtn(Icons.findLg, "100%", "Сбросить масштаб к 100%", () => { this.actions.onZoomReset(); })
+    );
+    const zStack = this.colStack();
+    zStack.append(
+      this.smallLabeledBtn(Icons.insertRow, "Увеличить (+10%)", () => { this.actions.onZoomDelta(0.1); }),
+      this.smallLabeledBtn(Icons.deleteRow, "Уменьшить (-10%)", () => { this.actions.onZoomDelta(-0.1); })
+    );
+    zoomRow.appendChild(zStack);
+    this.contentEl.appendChild(this.group("Масштаб", zoomRow));
+
+    const macroRow = this.rowBox();
+    macroRow.append(
+      this.largeBtn(Icons.macroLg, "Макросы", "Консоль автоматизации (отменяемый Undo-батч)", () => { this.actions.onOpenPanel("macro"); })
+    );
+    this.contentEl.appendChild(this.group("Макросы", macroRow));
+  }
+
+  private buildBackstage(): HTMLDivElement {
+    const overlay = document.createElement("div");
+    overlay.className = "og-backstage-overlay";
+    overlay.style.display = "none";
+    overlay.addEventListener("click", (e) => {
+      if (e.target === overlay) this.toggleBackstage(false);
+    });
+
+    const sidebar = document.createElement("div");
+    sidebar.className = "og-backstage-nav";
+
+    const backBtn = document.createElement("button");
+    backBtn.type = "button";
+    backBtn.className = "og-bs-back";
+    backBtn.textContent = "← Назад к таблице";
+    backBtn.addEventListener("click", () => { this.toggleBackstage(false); });
+    sidebar.appendChild(backBtn);
+
+    const addItem = (icon: string, label: string, sub: string, fn: () => void): void => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "og-bs-item";
+      const ic = document.createElement("span");
+      ic.className = "og-bs-icon";
+      ic.innerHTML = icon;
+      const txt = document.createElement("div");
+      txt.className = "og-bs-txt";
+      const main = document.createElement("div");
+      main.textContent = label;
+      const hint = document.createElement("div");
+      hint.className = "og-bs-sub";
+      hint.textContent = sub;
+      txt.append(main, hint);
+      btn.append(ic, txt);
+      btn.addEventListener("click", () => {
+        this.toggleBackstage(false);
+        fn();
+      });
+      sidebar.appendChild(btn);
+    };
+
+    addItem(Icons.fileNew, "Создать", "Новая пустая книга", () => { this.actions.onNew(); });
+    addItem(Icons.fileOpen, "Открыть...", "Открыть .xlsx, .csv или .tsv", () => { this.actions.onOpen(); });
+    addItem(Icons.save, "Сохранить", "Сохранить текущую книгу", () => { this.actions.onSave(); });
+    addItem(Icons.save, "Сохранить как...", "Экспорт в .xlsx или .csv", () => { this.actions.onSaveAs(); });
+    addItem(Icons.lock, "Защитить паролем", "Зашифрованный .xlsx (AES)", () => { this.actions.onOpenPanel("etl"); });
+    addItem(Icons.print, "Печать / PDF", "Настройки печати и экспорт в PDF", () => { this.actions.onPrint(); });
+
+    const pane = document.createElement("div");
+    pane.className = "og-backstage-pane";
+    pane.innerHTML = `
+      <h2>OpenGrid</h2>
+      <p class="og-bs-desc">Быстрый табличный редактор на Go + HTML5 Canvas с полной поддержкой .xlsx, динамических массивов, сводных таблиц, графиков и SQL.</p>
+      <div class="og-bs-cards">
+        <div class="og-bs-card"><strong>Формулы</strong><span>200+ функций Excel + русские алиасы (СУММ, ВПР, ЕСЛИ, ФИЛЬТР, LET, LAMBDA)</span></div>
+        <div class="og-bs-card"><strong>Аналитика</strong><span>Pivot v2 с подытогами, живые диаграммы, условное форматирование, спарклайны</span></div>
+        <div class="og-bs-card"><strong>Данные</strong><span>SQL-консоль, Unpivot, Join двух листов, сравнение листов, шифрованные .xlsx</span></div>
+      </div>
+    `;
+
+    overlay.append(sidebar, pane);
+    return overlay;
+  }
+
+  private group(label: string, content: HTMLElement): HTMLDivElement {
+    const g = document.createElement("div");
+    g.className = "og-rb-group";
+    const body = document.createElement("div");
+    body.className = "og-rb-group-body";
+    body.appendChild(content);
+    const cap = document.createElement("div");
+    cap.className = "og-rb-group-label";
+    cap.textContent = label;
+    g.append(body, cap);
+    return g;
+  }
+
+  private rowBox(): HTMLDivElement {
+    const d = document.createElement("div");
+    d.className = "og-rb-row";
+    return d;
+  }
+
+  private colStack(): HTMLDivElement {
+    const d = document.createElement("div");
+    d.className = "og-rb-col";
+    return d;
+  }
+
+  private miniSep(): HTMLSpanElement {
+    const s = document.createElement("span");
+    s.className = "og-rb-mini-sep";
+    return s;
+  }
+
+  private largeBtn(iconHtml: string, label: string, title: string, onClick: () => void): HTMLButtonElement {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "og-rb-lg-btn";
+    b.title = title;
+    const ic = document.createElement("span");
+    ic.className = "og-rb-lg-icon";
+    ic.innerHTML = iconHtml;
+    const tx = document.createElement("span");
+    tx.className = "og-rb-lg-label";
+    tx.textContent = label;
+    b.append(ic, tx);
+    b.addEventListener("click", onClick);
+    return b;
+  }
+
+  private smallLabeledBtn(iconHtml: string, label: string, onClick: () => void): HTMLButtonElement {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "og-rb-sm-btn";
+    const ic = document.createElement("span");
+    ic.className = "og-rb-sm-icon";
+    ic.innerHTML = iconHtml;
+    const tx = document.createElement("span");
+    tx.textContent = label;
+    b.append(ic, tx);
+    b.addEventListener("click", onClick);
+    return b;
+  }
+
+  private iconBtn(iconHtml: string, title: string, onClick: () => void, extraClass = "og-rb-icon-btn"): HTMLButtonElement {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = extraClass;
+    b.title = title;
+    b.innerHTML = iconHtml;
+    b.addEventListener("click", onClick);
+    return b;
+  }
+
+  private miniTextBtn(text: string, title: string, onClick: () => void, inlineStyle = ""): HTMLButtonElement {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "og-rb-icon-btn";
+    b.title = title;
+    b.textContent = text;
+    if (inlineStyle) b.setAttribute("style", inlineStyle);
+    b.addEventListener("click", onClick);
+    return b;
+  }
+
+  private colorSwatch(title: string, initial: string, mode: "fill" | "text", onChange: (color: string) => void): HTMLButtonElement {
+    const wrap = document.createElement("button");
+    wrap.type = "button";
+    wrap.className = "og-rb-swatch";
+    wrap.title = title;
+    const glyph = document.createElement("span");
+    glyph.className = "og-rb-swatch-glyph";
+    glyph.textContent = mode === "text" ? "A" : "▧";
+    const bar = document.createElement("span");
+    bar.className = "og-rb-swatch-bar";
+    bar.style.background = initial;
+    wrap.append(glyph, bar);
+    wrap.addEventListener("click", () => {
+      openColorPalettePopup(wrap, mode, (hex) => {
+        bar.style.background = hex || (mode === "text" ? "#000000" : "transparent");
+        onChange(hex);
+      });
+    });
+    return wrap;
+  }
+}

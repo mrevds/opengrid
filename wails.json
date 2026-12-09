@@ -1,0 +1,20 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "opengrid",
+  "outputfilename": "opengrid",
+  "frontend:install": "npm install",
+  "frontend:build": "npm run build",
+  "frontend:dev:watcher": "npm run dev",
+  "frontend:dev:serverUrl": "auto",
+  "wailsjsdir": "./frontend/src",
+  "author": {
+    "name": "OpenGrid Contributors"
+  },
+  "info": {
+    "companyName": "OpenGrid",
+    "productName": "OpenGrid",
+    "productVersion": "0.1.0",
+    "copyright": "Copyright (c) 2026 OpenGrid Contributors",
+    "comments": "Fast open-source spreadsheet editor built with Go and HTML5 Canvas"
+  }
+}
