@@ -19,6 +19,21 @@ type worksheetXMLMeta struct {
 	arraySpills map[coord.CellRef]coord.RangeRef
 	// protected is true when <sheetProtection .../> exists in the worksheet XML.
 	protected bool
+	// styledBlanks maps cells that carry a style (s="N") but no value or formula to that style index.
+	// excelize's row iterator drops such cells at the end of a row (borders of a blank form).
+	styledBlanks map[coord.CellRef]int
+	// rows holds height (points, 0 = default) and hidden flags of every <row> element, by 0-based row.
+	rows map[int32]xmlRowProps
+	// scanned is true when the worksheet XML was actually read (rows is authoritative).
+	scanned bool
+	// charts and sparklines are read from raw XML because excelize has no reader for them.
+	charts     []xmlChart
+	sparklines []xmlSparkline
+}
+
+type xmlRowProps struct {
+	height float64
+	hidden bool
 }
 
 // extractWorksheetXMLMeta reads raw worksheet XML entries inside an .xlsx archive
@@ -30,8 +45,9 @@ func extractWorksheetXMLMeta(zipBytes []byte) map[int]worksheetXMLMeta {
 	if err != nil {
 		return out
 	}
+	order := worksheetOrder(zr)
 	for _, f := range zr.File {
-		idx, ok := worksheetIndexFromPath(f.Name)
+		idx, ok := order[f.Name]
 		if !ok {
 			continue
 		}
@@ -45,30 +61,65 @@ func extractWorksheetXMLMeta(zipBytes []byte) map[int]worksheetXMLMeta {
 			continue
 		}
 		meta := worksheetXMLMeta{
-			arraySpills: make(map[coord.CellRef]coord.RangeRef),
+			arraySpills:  make(map[coord.CellRef]coord.RangeRef),
+			styledBlanks: make(map[coord.CellRef]int),
+			rows:         make(map[int32]xmlRowProps),
+			scanned:      true,
 		}
 		if bytes.Contains(data, []byte("<sheetProtection")) {
 			meta.protected = true
 		}
 		dec := xml.NewDecoder(bytes.NewReader(data))
+		var spark sparklineScanner
 		var curCellRef string
+		curStyle, cellHasContent := 0, false
+		lastRowNum := 0
 		for {
 			tok, err := dec.Token()
 			if err != nil {
 				break
 			}
 			switch el := tok.(type) {
+			case xml.CharData:
+				spark.text(el)
 			case xml.StartElement:
+				if spark.start(el) {
+					continue
+				}
 				switch el.Name.Local {
-				case "c":
-					curCellRef = ""
+				case "row":
+					rowNum := lastRowNum + 1
+					var props xmlRowProps
 					for _, a := range el.Attr {
-						if a.Name.Local == "r" {
-							curCellRef = a.Value
-							break
+						switch a.Name.Local {
+						case "r":
+							if n, aErr := strconv.Atoi(a.Value); aErr == nil {
+								rowNum = n
+							}
+						case "hidden":
+							props.hidden = a.Value == "1" || a.Value == "true"
+						case "ht":
+							props.height, _ = strconv.ParseFloat(a.Value, 64)
 						}
 					}
+					lastRowNum = rowNum
+					if (props.hidden || props.height > 0) && rowNum >= 1 && rowNum <= int(coord.MaxRows) {
+						meta.rows[int32(rowNum-1)] = props
+					}
+				case "c":
+					curCellRef, curStyle, cellHasContent = "", 0, false
+					for _, a := range el.Attr {
+						switch a.Name.Local {
+						case "r":
+							curCellRef = a.Value
+						case "s":
+							curStyle, _ = strconv.Atoi(a.Value)
+						}
+					}
+				case "v", "is":
+					cellHasContent = true
 				case "f":
+					cellHasContent = true
 					var fType, fRef string
 					for _, a := range el.Attr {
 						switch a.Name.Local {
@@ -94,12 +145,76 @@ func extractWorksheetXMLMeta(zipBytes []byte) map[int]worksheetXMLMeta {
 					}
 				}
 			case xml.EndElement:
+				spark.end(el)
 				if el.Name.Local == "c" {
+					if curStyle > 0 && !cellHasContent && curCellRef != "" {
+						if cr, cErr := coord.ParseA1(curCellRef); cErr == nil {
+							meta.styledBlanks[cr] = curStyle
+						}
+					}
 					curCellRef = ""
 				}
 			}
 		}
+		meta.sparklines = spark.out
+		meta.charts = readSheetCharts(zr, f.Name)
 		out[idx] = meta
+	}
+	return out
+}
+
+// worksheetOrder maps worksheet part paths (xl/worksheets/sheetN.xml) to their 1-based position in
+// the workbook's sheet list, following xl/workbook.xml and its relationships. Excel keeps sheetN.xml
+// names when sheets are reordered, so N alone is not the sheet's position. Falls back to N.
+func worksheetOrder(zr *zip.Reader) map[string]int {
+	read := func(name string) []byte {
+		for _, f := range zr.File {
+			if f.Name == name {
+				rc, err := f.Open()
+				if err != nil {
+					return nil
+				}
+				defer func() { _ = rc.Close() }()
+				data, _ := io.ReadAll(rc)
+				return data
+			}
+		}
+		return nil
+	}
+	var wbXML struct {
+		Sheets []struct {
+			RID string `xml:"http://schemas.openxmlformats.org/officeDocument/2006/relationships id,attr"`
+		} `xml:"sheets>sheet"`
+	}
+	var rels struct {
+		Rels []struct {
+			ID     string `xml:"Id,attr"`
+			Target string `xml:"Target,attr"`
+		} `xml:"Relationship"`
+	}
+	out := make(map[string]int)
+	if xml.Unmarshal(read("xl/workbook.xml"), &wbXML) == nil && xml.Unmarshal(read("xl/_rels/workbook.xml.rels"), &rels) == nil {
+		targets := make(map[string]string, len(rels.Rels))
+		for _, r := range rels.Rels {
+			t := strings.TrimPrefix(r.Target, "/")
+			if !strings.HasPrefix(t, "xl/") {
+				t = "xl/" + t
+			}
+			targets[r.ID] = t
+		}
+		for i, sh := range wbXML.Sheets {
+			if t, ok := targets[sh.RID]; ok {
+				out[t] = i + 1
+			}
+		}
+	}
+	if len(out) > 0 {
+		return out
+	}
+	for _, f := range zr.File {
+		if n, ok := worksheetIndexFromPath(f.Name); ok {
+			out[f.Name] = n
+		}
 	}
 	return out
 }

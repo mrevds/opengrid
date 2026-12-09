@@ -2,12 +2,14 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"opengrid/internal/app/dto"
 	"opengrid/internal/core/analysis"
+	"opengrid/internal/core/command"
 	"opengrid/internal/core/coord"
 	"opengrid/internal/core/formula/dag"
 	"opengrid/internal/core/io/xlsxio"
@@ -40,12 +42,36 @@ func (a *App) CreateTable(sheetID, name string, r1, c1, r2, c2 int32, hasTotalRo
 		return dto.MutationResponse{}, err
 	}
 	rg := coord.RangeRef{Start: coord.CellRef{Row: r1, Col: c1}, End: coord.CellRef{Row: r2, Col: c2}}.Normalize()
+	if _, err := a.createTableLocked(sh, name, rg, hasTotalRow); err != nil {
+		return dto.MutationResponse{}, err
+	}
+	return a.mutationRespLocked(sheetID, true), nil
+}
+
+// createTableLocked registers a structured table over rg (header in the first row) and returns its name.
+func (a *App) createTableLocked(sh *workbook.Sheet, name string, rg coord.RangeRef, hasTotalRow bool) (string, error) {
 	if rg.End.Row <= rg.Start.Row {
-		return dto.MutationResponse{}, fmt.Errorf("выделите минимум 2 строки (заголовок и данные) для создания таблицы")
+		return "", fmt.Errorf("выделите минимум 2 строки (заголовок и данные) для создания таблицы")
 	}
 	clean := strings.TrimSpace(name)
 	if clean == "" {
-		clean = fmt.Sprintf("Table%d", len(sh.Tables)+1)
+		// Excel table names are unique across the workbook; never reuse a name that another table holds.
+		for i := 1; ; i++ {
+			clean = fmt.Sprintf("Table%d", i)
+			if !a.tableNameTakenLocked(clean) {
+				break
+			}
+		}
+	}
+	for _, other := range a.wb.Sheets {
+		if other == sh {
+			continue
+		}
+		for _, t := range other.Tables {
+			if strings.EqualFold(t.Name, clean) {
+				return "", fmt.Errorf("имя «%s» уже занято таблицей на листе «%s» — имена таблиц должны быть уникальны во всей книге", clean, other.Name)
+			}
+		}
 	}
 	// Replace if same name exists.
 	kept := sh.Tables[:0]
@@ -69,7 +95,18 @@ func (a *App) CreateTable(sheetID, name string, r1, c1, r2, c2 int32, hasTotalRo
 	}
 	sh.Touch()
 	a.engine.RecalcAll(a.wb)
-	return a.mutationRespLocked(sheetID, true), nil
+	return clean, nil
+}
+
+func (a *App) tableNameTakenLocked(name string) bool {
+	for _, other := range a.wb.Sheets {
+		for _, t := range other.Tables {
+			if strings.EqualFold(t.Name, name) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // DeleteTable removes a Structured Table definition by name (keeping cell values intact).
@@ -168,12 +205,11 @@ func (a *App) SetHyperlink(sheetID string, row, col int32, url string) (dto.Muta
 	return a.mutationRespLocked(sheetID, true), nil
 }
 
-// AddImage embeds a PNG/JPG/GIF image overlay onto sheetID (also persisted in .xlsx).
+// AddImage embeds a PNG/JPG/GIF image overlay onto sheetID (also persisted in .xlsx, undoable).
 func (a *App) AddImage(sheetID string, anchorRow, anchorCol int32, dataURL, ext string, x, y, w, h float64) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	sh, err := a.wb.SheetByID(sheetID)
-	if err != nil {
+	if err := a.checkSheetEditableLocked(sheetID); err != nil {
 		return dto.MutationResponse{}, err
 	}
 	if w < 40 {
@@ -182,9 +218,9 @@ func (a *App) AddImage(sheetID string, anchorRow, anchorCol int32, dataURL, ext 
 	if h < 40 {
 		h = 160
 	}
-	id := fmt.Sprintf("img-%d", len(sh.Images)+1)
-	sh.Images = append(sh.Images, workbook.ImageSpec{
-		ID:      id,
+	a.nextID++
+	spec := workbook.ImageSpec{
+		ID:      fmt.Sprintf("img-%d", a.nextID),
 		Anchor:  coord.CellRef{Row: max(0, anchorRow), Col: max(0, anchorCol)},
 		X:       x,
 		Y:       y,
@@ -192,8 +228,17 @@ func (a *App) AddImage(sheetID string, anchorRow, anchorCol int32, dataURL, ext 
 		Height:  h,
 		DataURL: dataURL,
 		Ext:     ext,
-	})
-	sh.Touch()
+	}
+	if _, err := a.history.Execute(a.wb, &command.ObjectsCommand{
+		SheetID: sheetID,
+		Name:    "Insert Picture",
+		Apply: func(sh *workbook.Sheet) error {
+			sh.Images = append(sh.Images, spec)
+			return nil
+		},
+	}); err != nil {
+		return dto.MutationResponse{}, err
+	}
 	return a.mutationRespLocked(sheetID, true), nil
 }
 
@@ -217,22 +262,23 @@ func (a *App) UpdateImageGeometry(sheetID, imageID string, x, y, w, h float64) {
 	}
 }
 
-// DeleteImage removes an embedded image overlay by ID.
+// DeleteImage removes an embedded image overlay by ID (undoable).
 func (a *App) DeleteImage(sheetID, imageID string) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	sh, err := a.wb.SheetByID(sheetID)
-	if err != nil {
+	if err := a.checkSheetEditableLocked(sheetID); err != nil {
 		return dto.MutationResponse{}, err
 	}
-	kept := sh.Images[:0]
-	for _, img := range sh.Images {
-		if img.ID != imageID {
-			kept = append(kept, img)
-		}
+	if _, err := a.history.Execute(a.wb, &command.ObjectsCommand{
+		SheetID: sheetID,
+		Name:    "Delete Picture",
+		Apply: func(sh *workbook.Sheet) error {
+			sh.Images = slices.DeleteFunc(sh.Images, func(img workbook.ImageSpec) bool { return img.ID == imageID })
+			return nil
+		},
+	}); err != nil {
+		return dto.MutationResponse{}, err
 	}
-	sh.Images = kept
-	sh.Touch()
 	return a.mutationRespLocked(sheetID, true), nil
 }
 

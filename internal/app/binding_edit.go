@@ -31,6 +31,10 @@ func (a *App) SetCellInput(sheetID string, row, col int32, raw string) (dto.Muta
 		if err := analysis.ValidateInput(a.wb, sheetID, sh.Validations, ref, raw); err != nil {
 			return dto.MutationResponse{}, err
 		}
+		// Text format "@": keep input as typed ("007", ИНН, "=A1"), like Excel.
+		if raw != "" && !strings.HasPrefix(raw, "'") && a.wb.Styles.Get(sh.Grid.GetRecord(ref).StyleID).NumFmt == "@" {
+			raw = "'" + raw
+		}
 	}
 
 	cs, err := a.history.Execute(a.wb, &command.SetCellInputCommand{
@@ -500,7 +504,15 @@ func (a *App) FindInSheet(sheetID, queryText string, matchCase, wholeCell bool) 
 func (a *App) CreatePivot(req dto.PivotRequest) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	sh, _, err := a.createPivotLocked(req)
+	if err != nil {
+		return dto.MutationResponse{}, err
+	}
+	return a.mutationRespLocked(sh.ID, true), nil
+}
 
+// createPivotLocked builds the pivot onto a new active sheet and returns it with the computed layout.
+func (a *App) createPivotLocked(req dto.PivotRequest) (*workbook.Sheet, analysis.PivotResult, error) {
 	res, err := analysis.BuildPivot(a.wb, analysis.PivotSpec{
 		SourceSheetID:  req.SourceSheetID,
 		SourceRange:    coord.RangeRef{Start: coord.CellRef{Row: req.R1, Col: req.C1}, End: coord.CellRef{Row: req.R2, Col: req.C2}},
@@ -516,14 +528,14 @@ func (a *App) CreatePivot(req dto.PivotRequest) (dto.MutationResponse, error) {
 		DateGroup:      req.DateGroup,
 	})
 	if err != nil {
-		return dto.MutationResponse{}, err
+		return nil, analysis.PivotResult{}, err
 	}
 	pivotName := fmt.Sprintf("Pivot_%d", len(a.wb.Sheets)+1)
 	sh, err := a.wb.AddSheet(pivotName)
 	if err != nil {
 		sh, err = a.wb.AddSheet("")
 		if err != nil {
-			return dto.MutationResponse{}, err
+			return nil, analysis.PivotResult{}, err
 		}
 	}
 	analysis.WritePivotToSheet(sh, coord.CellRef{Row: 0, Col: 0}, res)
@@ -544,7 +556,7 @@ func (a *App) CreatePivot(req dto.PivotRequest) (dto.MutationResponse, error) {
 		DateGroup:      req.DateGroup,
 	}
 	a.wb.ActiveSheetID = sh.ID
-	return a.mutationRespLocked(sh.ID, true), nil
+	return sh, res, nil
 }
 
 // AddSheet adds a new tab and activates it.

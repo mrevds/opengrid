@@ -1,4 +1,5 @@
 import type { CellDTO, CellStyle, SparklineDTO, TraceResult } from "../bridge/types";
+import { resolveCanvasFontStack } from "../ui/fonts";
 import { type CellPos, type CellRange, colToName, MAX_COLS, MAX_ROWS, normalizeRange } from "./coords";
 import {
   COL_HEADER_HEIGHT,
@@ -520,7 +521,7 @@ export class CanvasRenderer {
     const fontSize = st?.font?.size ? Math.round(st.font.size * 1.2) : 13;
     const weight = st?.font?.bold || isTableHeader || isTableTotal ? "700" : "400";
     const italic = st?.font?.italic ? "italic " : "";
-    const family = st?.font?.family || theme.fontFamily;
+    const family = resolveCanvasFontStack(st?.font?.family, theme.fontFamily);
     ctx.font = `${italic}${weight} ${String(fontSize)}px ${family}`;
 
     if (cell.k === 4) {

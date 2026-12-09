@@ -206,6 +206,16 @@ func (c *DuplicateSheetCommand) Do(wb *workbook.Workbook) (ChangeSet, error) {
 	}
 	dst.CFRules = append([]workbook.CFRule(nil), src.CFRules...)
 	dst.Validations = append([]workbook.ValidationRule(nil), src.Validations...)
+	dst.Images = append([]workbook.ImageSpec(nil), src.Images...)
+	dst.Shapes = append([]workbook.ShapeSpec(nil), src.Shapes...)
+	dst.PageHF = src.PageHF
+	for ref, sp := range src.Sparklines {
+		dst.Sparklines[ref] = sp
+	}
+	for _, ch := range src.Charts {
+		ch.SheetID = dst.ID
+		dst.Charts = append(dst.Charts, ch)
+	}
 	dst.Touch()
 
 	c.created = dst

@@ -1,4 +1,5 @@
 import type { CellStyle, SortKeyDTO, StylePatch } from "../bridge/types";
+import { DEFAULT_OFFICE_FONTS, ensureSelectHasOption } from "./fonts";
 
 export type UnsavedChoice = "save" | "discard" | "cancel";
 
@@ -238,7 +239,8 @@ export function openInputModal(opts: {
 
 export function openFormatCellsModal(
   current: CellStyle,
-  onApply: (patch: StylePatch, borderMode: string | null) => void
+  onApply: (patch: StylePatch, borderMode: string | null) => void,
+  fontFamilies: readonly string[] = DEFAULT_OFFICE_FONTS
 ): void {
   const backdrop = document.createElement("div");
   backdrop.className = "og-modal-backdrop";
@@ -328,13 +330,15 @@ export function openFormatCellsModal(
   // Font & Colors & Borders
   const famSel = document.createElement("select");
   famSel.className = "og-select";
-  for (const f of ["Calibri", "Ubuntu", "Arial", "Liberation Sans", "DejaVu Serif", "JetBrains Mono"]) {
+  const activeFam = current.font?.family || "Calibri";
+  for (const f of fontFamilies) {
     const o = document.createElement("option");
     o.value = f;
     o.textContent = f;
-    if (f === (current.font?.family || "Calibri")) o.selected = true;
     famSel.appendChild(o);
   }
+  ensureSelectHasOption(famSel, activeFam);
+  famSel.value = activeFam;
   const sizeIn = document.createElement("input");
   sizeIn.type = "number";
   sizeIn.min = "8";

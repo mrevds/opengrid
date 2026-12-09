@@ -187,6 +187,7 @@ func fromExcelize(f *excelize.File, xmlMeta map[int]worksheetXMLMeta, onProgress
 	}
 	styleCache := make(map[int]uint32)
 	totalSheets := len(sheetNames)
+	objSeq := 0
 
 	for idx, sName := range sheetNames {
 		basePct := 15 + (idx*65)/totalSheets
@@ -202,11 +203,17 @@ func fromExcelize(f *excelize.File, xmlMeta map[int]worksheetXMLMeta, onProgress
 		}
 
 		sheetMeta := xmlMeta[idx+1]
-		if err := readSheetCells(f, wb, sh, sheetMeta, styleCache, onProgress, basePct, nextPct); err != nil {
+		rowsSeen, err := readSheetCells(f, wb, sh, sheetMeta, styleCache, onProgress, basePct, nextPct)
+		if err != nil {
 			return nil, fmt.Errorf("xlsxio: sheet %q: %w", sName, err)
 		}
-		readSheetGeometry(f, sh, sheetMeta)
+		readSheetGeometry(f, sh, sheetMeta, rowsSeen)
+		importXMLObjects(sh, sheetMeta, &objSeq)
+		importShapes(f, sh, &objSeq)
+		importSlicers(f, sh, &objSeq)
+		importHeaderFooter(f, sh)
 	}
+	importTimelines(f, wb)
 
 	activeIdx := f.GetActiveSheetIndex()
 	if activeIdx >= 0 && activeIdx < len(wb.Sheets) {
@@ -233,7 +240,7 @@ func readSheetCells(
 	styleCache map[int]uint32,
 	onProgress ProgressFunc,
 	basePct, nextPct int,
-) error {
+) (int32, error) {
 	// Pre-populate dynamic array spill ranges from worksheet XML so secondary cached
 	// spill values are marked Spilled=true and do not cause #SPILL! on RecalcAll.
 	for anchor, rg := range sheetMeta.arraySpills {
@@ -249,7 +256,7 @@ func readSheetCells(
 	}
 	rows, err := f.Rows(sh.Name)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer func() { _ = rows.Close() }()
 
@@ -273,7 +280,7 @@ func readSheetCells(
 		}
 		cols, err := rows.Columns(excelize.Options{RawCellValue: true})
 		if err != nil {
-			return err
+			return r, err
 		}
 		for c, rawVal := range cols {
 			if int32(c) >= coord.MaxCols {
@@ -318,8 +325,25 @@ func readSheetCells(
 			break
 		}
 	}
-	return rows.Error()
+	if err := rows.Error(); err != nil {
+		return r, err
+	}
+	// Cells with only a style (blank form borders, fills) that the row iterator skipped.
+	for ref, excelStyleID := range sheetMeta.styledBlanks {
+		if !ref.Valid() || sh.Grid.GetRecord(ref).StyleID != style.DefaultStyleID {
+			continue
+		}
+		if sid := importStyle(f, wb, excelStyleID, styleCache); sid != style.DefaultStyleID {
+			rec := sh.Grid.GetRecord(ref)
+			rec.StyleID = sid
+			sh.Grid.SetRecord(ref, rec)
+		}
+	}
+	return r, nil
 }
+
+// maxGeometryRows caps per-row height/visibility lookups when the worksheet XML could not be scanned.
+const maxGeometryRows = 4000
 
 func parseExcelCellValue(raw string, ct excelize.CellType) value.Value {
 	switch ct {
@@ -417,7 +441,10 @@ func importStyle(f *excelize.File, wb *workbook.Workbook, excelID int, cache map
 	return sid
 }
 
-func readSheetGeometry(f *excelize.File, sh *workbook.Sheet, sheetMeta worksheetXMLMeta) {
+// readSheetGeometry imports column widths, row heights and hidden rows/columns. rowsSeen is the
+// number of <row> elements the cell reader walked, so hidden or resized rows below the last
+// value (an empty, hidden block at the end of a report) are not lost.
+func readSheetGeometry(f *excelize.File, sh *workbook.Sheet, sheetMeta worksheetXMLMeta, rowsSeen int32) {
 	if sheetMeta.protected {
 		sh.Protected = true
 	} else if prot, err := f.GetSheetProtection(sh.Name); err == nil && prot != (excelize.SheetProtectionOptions{}) {
@@ -465,7 +492,26 @@ func readSheetGeometry(f *excelize.File, sh *workbook.Sheet, sheetMeta worksheet
 				sh.ColMeta[c] = props
 			}
 		}
-		maxRow := min(bounds.End.Row, 4000)
+	}
+	if sheetMeta.scanned {
+		// Fast path: row heights and hidden flags were collected from the worksheet XML, including
+		// rows below the last value (an empty hidden block at the end of a report).
+		for r, p := range sheetMeta.rows {
+			if p.height > 0 && math.Abs(p.height-15.0) > 1.0 {
+				sh.SetRowHeight(r, math.Max(16, math.Round(p.height/0.75)))
+			}
+			if p.hidden {
+				props := sh.RowMeta[r]
+				props.Hidden = true
+				sh.RowMeta[r] = props
+			}
+		}
+	} else {
+		lastRow := rowsSeen - 1
+		if bounds, ok := sh.Grid.UsedBounds(); ok {
+			lastRow = max(lastRow, bounds.End.Row)
+		}
+		maxRow := min(lastRow, maxGeometryRows-1)
 		for r := int32(0); r <= maxRow; r++ {
 			if h, err := f.GetRowHeight(sh.Name, int(r+1)); err == nil && h > 0 && math.Abs(h-15.0) > 1.0 {
 				sh.SetRowHeight(r, math.Max(16, math.Round(h/0.75)))
@@ -625,7 +671,8 @@ func toExcelize(wb *workbook.Workbook) (*excelize.File, map[int]map[string]value
 
 		// Fast StreamWriter export path for giant data sheets (>50,000 cells) without complex overlays.
 		if sh.Grid.Count() > 50_000 && len(sh.Merges) == 0 && len(sh.Charts) == 0 &&
-			len(sh.Comments) == 0 && len(sh.Tables) == 0 && len(sh.Images) == 0 && len(sh.Spills) == 0 {
+			len(sh.Comments) == 0 && len(sh.Tables) == 0 && len(sh.Images) == 0 && len(sh.Spills) == 0 &&
+			len(sh.Shapes) == 0 && len(sh.Slicers) == 0 && len(sh.Sparklines) == 0 {
 			if err := writeSheetStreaming(f, wb, sh, styleExportCache); err != nil {
 				return nil, nil, fmt.Errorf("xlsxio: stream write %q: %w", sh.Name, err)
 			}
@@ -765,35 +812,6 @@ func toExcelize(wb *workbook.Workbook) (*excelize.File, map[int]map[string]value
 			}
 		}
 
-		// Export embedded Charts via excelize.AddChart.
-		for _, ch := range sh.Charts {
-			rg := ch.DataRange.Normalize()
-			if rg.End.Row <= rg.Start.Row || rg.End.Col <= rg.Start.Col {
-				continue
-			}
-			catRange := fmt.Sprintf("%s!%s:%s", coord.QuoteSheetName(sh.Name),
-				coord.CellRef{Row: rg.Start.Row + 1, Col: rg.Start.Col}.String(),
-				coord.CellRef{Row: rg.End.Row, Col: rg.Start.Col}.String())
-			var series []excelize.ChartSeries
-			for c := rg.Start.Col + 1; c <= rg.End.Col; c++ {
-				nameCell := fmt.Sprintf("%s!%s", coord.QuoteSheetName(sh.Name), coord.CellRef{Row: rg.Start.Row, Col: c}.String())
-				valRange := fmt.Sprintf("%s!%s:%s", coord.QuoteSheetName(sh.Name),
-					coord.CellRef{Row: rg.Start.Row + 1, Col: c}.String(),
-					coord.CellRef{Row: rg.End.Row, Col: c}.String())
-				series = append(series, excelize.ChartSeries{
-					Name:       nameCell,
-					Categories: catRange,
-					Values:     valRange,
-				})
-			}
-			anchor := coord.CellRef{Row: rg.Start.Row, Col: min(coord.MaxCols-1, rg.End.Col+2)}.String()
-			_ = f.AddChart(sh.Name, anchor, &excelize.Chart{
-				Type:   mapExcelChartType(ch.Type),
-				Series: series,
-				Title:  excelize.ChartTitle{Paragraph: []excelize.RichTextRun{{Text: ch.Title}}},
-			})
-		}
-
 		// Export Structured Tables.
 		for _, tbl := range sh.Tables {
 			n := tbl.Range.Normalize()
@@ -824,6 +842,9 @@ func toExcelize(wb *workbook.Workbook) (*excelize.File, map[int]map[string]value
 				Format:    &excelize.GraphicOptions{AltText: img.ID},
 			})
 		}
+
+		// Export charts, shapes, slicers, sparklines and header/footer (after tables: slicers bind to them).
+		exportSheetObjects(f, sh)
 
 		// Export custom column widths and row heights.
 		for c, props := range sh.ColMeta {
@@ -879,6 +900,8 @@ func toExcelize(wb *workbook.Workbook) (*excelize.File, map[int]map[string]value
 			}
 		}
 	}
+
+	exportTimelines(f, wb)
 
 	// Export workbook-level defined names (Named Ranges).
 	for name, refersTo := range wb.Names {
@@ -1039,21 +1062,6 @@ func nonEmpty(v, def string) string {
 		return def
 	}
 	return v
-}
-
-func mapExcelChartType(t workbook.ChartType) excelize.ChartType {
-	switch t {
-	case workbook.ChartLine:
-		return excelize.Line
-	case workbook.ChartBar:
-		return excelize.Bar
-	case workbook.ChartPie:
-		return excelize.Pie
-	case workbook.ChartScatter:
-		return excelize.Scatter
-	default:
-		return excelize.Col
-	}
 }
 
 func builtinNumFmt(id int) string {

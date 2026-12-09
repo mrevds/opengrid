@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -16,6 +17,7 @@ import (
 	"opengrid/internal/core/query"
 	"opengrid/internal/core/storage"
 	"opengrid/internal/core/style"
+	"opengrid/internal/core/value"
 	"opengrid/internal/core/workbook"
 )
 
@@ -156,7 +158,9 @@ func (a *App) CopyFormatRange(sheetID string, srcR, srcC, r1, c1, r2, c2 int32) 
 	return a.mutationRespLocked(cs.SheetID, true), nil
 }
 
-// PasteSpecial pastes TSV data using mode: "values" (strip leading '=') or "transpose" (swap rows/cols).
+// PasteSpecial pastes TSV data. mode is a "+"-joined list of: "values" (formulas pasted as text),
+// "transpose" (swap rows/cols), "skipblanks" (empty source cells keep the target), and one of
+// "add" / "subtract" / "multiply" / "divide" (combine numbers with the existing target values).
 func (a *App) PasteSpecial(sheetID string, startRow, startCol int32, tsv, mode string) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -165,7 +169,25 @@ func (a *App) PasteSpecial(sheetID string, startRow, startCol int32, tsv, mode s
 	if len(matrix) == 0 {
 		return a.mutationRespLocked(sheetID, false), nil
 	}
-	if mode == "transpose" {
+	// mode is a "+"-joined list: values, transpose, skipblanks, add, subtract, multiply, divide.
+	var transpose, valuesOnly, skipBlanks bool
+	op := ""
+	for _, part := range strings.Split(mode, "+") {
+		switch part {
+		case "transpose":
+			transpose = true
+		case "values":
+			valuesOnly = true
+		case "skipblanks":
+			skipBlanks = true
+		case "add", "subtract", "multiply", "divide":
+			op = part
+		case "", "all":
+		default:
+			return dto.MutationResponse{}, fmt.Errorf("неизвестный режим специальной вставки %q", part)
+		}
+	}
+	if transpose {
 		rows := len(matrix)
 		cols := 0
 		for _, r := range matrix {
@@ -199,9 +221,15 @@ func (a *App) PasteSpecial(sheetID string, startRow, startCol int32, tsv, mode s
 			if sh.Protected && !sh.UnlockedCells[ref] {
 				return dto.MutationResponse{}, fmt.Errorf("лист «%s» защищён: ячейка %s заблокирована", sh.Name, ref)
 			}
+			if skipBlanks && strings.TrimSpace(raw) == "" {
+				continue
+			}
 			val := raw
-			if mode == "values" && strings.HasPrefix(val, "=") {
+			if valuesOnly && strings.HasPrefix(val, "=") {
 				val = "'" + val
+			}
+			if op != "" {
+				val = pasteOperation(sh, ref, raw, op)
 			}
 			if vErr := analysis.ValidateInput(a.wb, sheetID, sh.Validations, ref, val); vErr != nil {
 				return dto.MutationResponse{}, vErr
@@ -332,7 +360,16 @@ func (a *App) ApplyColumnValuesFilter(sheetID string, col int32, allowedValues [
 		allowed[v] = struct{}{}
 	}
 	sh.ColumnFilters[col] = allowed
+	a.reapplyColumnFiltersLocked(sh)
+	return a.mutationRespLocked(sheetID, true), nil
+}
 
+// reapplyColumnFiltersLocked recomputes FilterHidden for every data row of the AutoFilter range
+// from sh.ColumnFilters (AND across columns).
+func (a *App) reapplyColumnFiltersLocked(sh *workbook.Sheet) {
+	if sh.AutoFilterRange == nil {
+		return
+	}
 	rg := sh.AutoFilterRange.Normalize()
 	for r := rg.Start.Row + 1; r <= rg.End.Row; r++ {
 		keep := true
@@ -353,7 +390,6 @@ func (a *App) ApplyColumnValuesFilter(sheetID string, col int32, allowedValues [
 	}
 	sh.Touch()
 	a.engine.RecalcAll(a.wb)
-	return a.mutationRespLocked(sheetID, true), nil
 }
 
 // --- Conditional Formatting ---
@@ -424,13 +460,22 @@ func (a *App) GetDropdownOptions(sheetID string, row, col int32) []string {
 
 // --- Charts ---
 
-// AddChart creates an embedded live chart bound to spec.DataRange (persisted on workbook.Sheet).
+// AddChart creates an embedded live chart bound to spec.DataRange (persisted on workbook.Sheet, undoable).
 func (a *App) AddChart(spec analysis.ChartSpec) (analysis.ChartData, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	sh, err := a.wb.SheetByID(spec.SheetID)
-	if err != nil {
+	return a.addChartLocked(spec)
+}
+
+func (a *App) addChartLocked(spec analysis.ChartSpec) (analysis.ChartData, error) {
+	if err := a.checkSheetEditableLocked(spec.SheetID); err != nil {
 		return analysis.ChartData{}, err
+	}
+	if spec.Type == "" {
+		spec.Type = analysis.ChartColumn
+	}
+	if !workbook.ValidChartType(spec.Type) {
+		return analysis.ChartData{}, fmt.Errorf("неизвестный тип диаграммы %q", spec.Type)
 	}
 	if spec.ID == "" {
 		a.nextID++
@@ -446,7 +491,16 @@ func (a *App) AddChart(spec analysis.ChartSpec) (analysis.ChartData, error) {
 	if err != nil {
 		return analysis.ChartData{}, err
 	}
-	sh.Charts = append(sh.Charts, spec)
+	if _, err := a.history.Execute(a.wb, &command.ObjectsCommand{
+		SheetID: spec.SheetID,
+		Name:    "Insert Chart",
+		Apply: func(sh *workbook.Sheet) error {
+			sh.Charts = append(sh.Charts, spec)
+			return nil
+		},
+	}); err != nil {
+		return analysis.ChartData{}, err
+	}
 	return data, nil
 }
 
@@ -467,21 +521,21 @@ func (a *App) GetCharts(sheetID string) []analysis.ChartData {
 	return out
 }
 
-// DeleteChart removes a chart by ID from sheetID.
+// DeleteChart removes a chart by ID from sheetID (undoable).
 func (a *App) DeleteChart(sheetID, chartID string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	sh, err := a.wb.SheetByID(sheetID)
-	if err != nil {
+	if a.checkSheetEditableLocked(sheetID) != nil {
 		return
 	}
-	kept := sh.Charts[:0]
-	for _, sp := range sh.Charts {
-		if sp.ID != chartID {
-			kept = append(kept, sp)
-		}
-	}
-	sh.Charts = kept
+	_, _ = a.history.Execute(a.wb, &command.ObjectsCommand{
+		SheetID: sheetID,
+		Name:    "Delete Chart",
+		Apply: func(sh *workbook.Sheet) error {
+			sh.Charts = slices.DeleteFunc(sh.Charts, func(c workbook.ChartSpec) bool { return c.ID == chartID })
+			return nil
+		},
+	})
 }
 
 // --- Name Manager ---
@@ -632,4 +686,43 @@ func replaceCaseInsensitive(s, old, replacement string) string {
 		pos += idx + len(old)
 	}
 	return b.String()
+}
+
+// pasteOperation combines a pasted number with the target cell, like Excel's
+// "Paste Special → Operation". Formulas in the target are wrapped, e.g. =(A1*2)+5;
+// an empty target counts as 0; a non-numeric source is pasted unchanged.
+func pasteOperation(sh *workbook.Sheet, ref coord.CellRef, raw, op string) string {
+	parsed := value.ParseUserInput(strings.TrimSpace(raw))
+	if parsed.IsFormula || parsed.Value.Kind != value.KindNumber {
+		return raw
+	}
+	src := parsed.Value.Num
+	sym := map[string]string{"add": "+", "subtract": "-", "multiply": "*", "divide": "/"}[op]
+	if old := sh.RawInputAt(ref); strings.HasPrefix(old, "=") {
+		return "=(" + old[1:] + ")" + sym + strconv.FormatFloat(src, 'g', -1, 64)
+	}
+	cur := sh.ValueAt(ref)
+	var base float64
+	switch cur.Kind {
+	case value.KindNumber:
+		base = cur.Num
+	case value.KindEmpty:
+	default:
+		return sh.RawInputAt(ref) // text target: Excel leaves it alone
+	}
+	var res float64
+	switch op {
+	case "add":
+		res = base + src
+	case "subtract":
+		res = base - src
+	case "multiply":
+		res = base * src
+	case "divide":
+		if src == 0 {
+			return "=#DIV/0!"
+		}
+		res = base / src
+	}
+	return value.Number(res).DisplayString()
 }

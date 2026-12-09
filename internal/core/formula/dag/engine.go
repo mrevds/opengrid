@@ -253,6 +253,16 @@ func (e *Engine) OnSheetRenamed(wb *workbook.Workbook, oldName, newName string) 
 // OnStructuralEdit rewrites formula references across ALL sheets when rows or columns are inserted/deleted.
 // Returns backups of modified formulas so Undo restores them verbatim.
 func (e *Engine) OnStructuralEdit(wb *workbook.Workbook, targetSheetName string, isCol bool, atIndex, delta int32) []workbook.FormulaBackup {
+	return e.rewriteOnShift(wb, targetSheetName, isCol, atIndex, delta, ast.FullBand)
+}
+
+// OnBandShift rewrites formula references and Named Ranges for "Insert/Delete cells" with shift:
+// only references inside the band [bandLo, bandHi] on the perpendicular axis move.
+func (e *Engine) OnBandShift(wb *workbook.Workbook, targetSheetName string, isCol bool, atIndex, delta, bandLo, bandHi int32) []workbook.FormulaBackup {
+	return e.rewriteOnShift(wb, targetSheetName, isCol, atIndex, delta, ast.ShiftBand{Lo: bandLo, Hi: bandHi})
+}
+
+func (e *Engine) rewriteOnShift(wb *workbook.Workbook, targetSheetName string, isCol bool, atIndex, delta int32, band ast.ShiftBand) []workbook.FormulaBackup {
 	axis := ast.AxisRow
 	if isCol {
 		axis = ast.AxisCol
@@ -274,7 +284,7 @@ func (e *Engine) OnStructuralEdit(wb *workbook.Workbook, targetSheetName string,
 			if err != nil {
 				return true
 			}
-			rewritten, changed := ast.RewriteForStructuralEdit(parsed, sh.Name, targetSheetName, axis, atIndex, delta)
+			rewritten, changed := ast.RewriteForBandShift(parsed, sh.Name, targetSheetName, axis, atIndex, delta, band)
 			if changed {
 				updates = append(updates, update{
 					ref:    ref,
@@ -308,7 +318,7 @@ func (e *Engine) OnStructuralEdit(wb *workbook.Workbook, targetSheetName string,
 		if err != nil {
 			continue
 		}
-		rewritten, changed := ast.RewriteForStructuralEdit(parsed, targetSheetName, targetSheetName, axis, atIndex, delta)
+		rewritten, changed := ast.RewriteForBandShift(parsed, targetSheetName, targetSheetName, axis, atIndex, delta, band)
 		if changed {
 			wb.Names[name] = rewritten.Format()
 		}

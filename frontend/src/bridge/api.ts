@@ -4,6 +4,11 @@ import type {
   CFRule,
   ChartData,
   ChartSpec,
+  ChartSuggestion,
+  PageHeaderFooter,
+  PivotSuggestion,
+  SheetObjects,
+  ShapeSpec,
   ClipboardPayload,
   DefinedNameDTO,
   FindMatchDTO,
@@ -28,6 +33,7 @@ import type {
 interface WailsAppBinding {
   GetPlatformInfo(): Promise<PlatformInfo>;
   GetFunctionNames(): Promise<string[]>;
+  GetFontFamilies(): Promise<string[]>;
   GetWorkbookMeta(): Promise<WorkbookMeta>;
   GetViewport(req: ViewportRequest): Promise<ViewportResponse>;
   GetCellRaw(sheetId: string, row: number, col: number): Promise<string>;
@@ -103,6 +109,18 @@ interface WailsAppBinding {
   SetColHidden(sheetId: string, col: number, hidden: boolean): Promise<MutationResponse>;
   SetComment(sheetId: string, row: number, col: number, text: string): Promise<MutationResponse>;
   ToggleMerge(sheetId: string, r1: number, c1: number, r2: number, c2: number): Promise<MutationResponse>;
+  // Home tab ("Главная")
+  ShiftCells(sheetId: string, r1: number, c1: number, r2: number, c2: number, direction: "down" | "right" | "up" | "left"): Promise<MutationResponse>;
+  MergeCells(sheetId: string, r1: number, c1: number, r2: number, c2: number, mode: "center" | "merge" | "across" | "unmerge"): Promise<MutationResponse>;
+  ClearRangeMode(sheetId: string, r1: number, c1: number, r2: number, c2: number, mode: "all" | "formats" | "contents" | "comments" | "links"): Promise<MutationResponse>;
+  SelectSpecial(sheetId: string, r1: number, c1: number, r2: number, c2: number, kind: string): Promise<MergeDTO[] | null>;
+  ApplyCellStyle(sheetId: string, r1: number, c1: number, r2: number, c2: number, name: string): Promise<MutationResponse>;
+  FillUp(sheetId: string, r1: number, c1: number, r2: number, c2: number): Promise<MutationResponse>;
+  FillLeft(sheetId: string, r1: number, c1: number, r2: number, c2: number): Promise<MutationResponse>;
+  SetRowsHidden(sheetId: string, r1: number, r2: number, hidden: boolean): Promise<MutationResponse>;
+  SetColsHidden(sheetId: string, c1: number, c2: number, hidden: boolean): Promise<MutationResponse>;
+  AutoSumFunc(sheetId: string, row: number, col: number, fn: string): Promise<MutationResponse>;
+  PasteFromRange(srcSheetId: string, r1: number, c1: number, r2: number, c2: number, dstSheetId: string, dstRow: number, dstCol: number, mode: "formats" | "colwidths"): Promise<MutationResponse>;
   SetFreezePanes(sheetId: string, rows: number, cols: number): Promise<MutationResponse>;
   SortRange(sheetId: string, r1: number, c1: number, r2: number, c2: number, sortCol: number, desc: boolean, hasHeader: boolean): Promise<MutationResponse>;
   ToggleAutoFilter(sheetId: string, r1: number, c1: number, r2: number, c2: number): Promise<MutationResponse>;
@@ -135,6 +153,23 @@ interface WailsAppBinding {
   OpenFileDialog(): Promise<MutationResponse>;
   SaveFileDialog(): Promise<MutationResponse>;
   SaveFile(path: string): Promise<MutationResponse>;
+
+  // Insert tab
+  RecommendCharts(sheetId: string, r1: number, c1: number, r2: number, c2: number): Promise<ChartSuggestion[]>;
+  RecommendPivots(sheetId: string, r1: number, c1: number, r2: number, c2: number): Promise<PivotSuggestion[]>;
+  CreatePivotChart(req: PivotRequest, chartType: string): Promise<MutationResponse>;
+  AddShape(sheetId: string, spec: ShapeSpec): Promise<MutationResponse>;
+  UpdateShape(sheetId: string, spec: ShapeSpec): Promise<MutationResponse>;
+  UpdateShapeGeometry(sheetId: string, shapeId: string, x: number, y: number, w: number, h: number): Promise<void>;
+  DeleteShape(sheetId: string, shapeId: string): Promise<MutationResponse>;
+  AddSlicer(sheetId: string, row: number, col: number, r1: number, c1: number, r2: number, c2: number, kind: string): Promise<MutationResponse>;
+  SetSlicerSelection(sheetId: string, slicerId: string, values: string[]): Promise<MutationResponse>;
+  SetTimelinePeriod(sheetId: string, slicerId: string, from: string, to: string, level: string): Promise<MutationResponse>;
+  UpdateSlicerGeometry(sheetId: string, slicerId: string, x: number, y: number, w: number, h: number): Promise<void>;
+  DeleteSlicer(sheetId: string, slicerId: string): Promise<MutationResponse>;
+  GetSheetObjects(sheetId: string): Promise<SheetObjects>;
+  SetPageHeaderFooter(sheetId: string, header: string, footer: string): Promise<MutationResponse>;
+  GetPageHeaderFooter(sheetId: string): Promise<PageHeaderFooter>;
 }
 
 declare global {

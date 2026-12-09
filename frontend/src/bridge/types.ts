@@ -277,11 +277,22 @@ export interface ValidationRule {
   errorMessage?: string;
 }
 
+export type ChartType =
+  | "column"
+  | "columnStacked"
+  | "bar"
+  | "barStacked"
+  | "line"
+  | "area"
+  | "pie"
+  | "doughnut"
+  | "scatter";
+
 export interface ChartSpec {
   id?: string;
   sheetId: string;
   title: string;
-  type: "line" | "bar" | "column" | "pie" | "scatter";
+  type: ChartType;
   dataRange: RangeRefJSON;
   x: number;
   y: number;
@@ -330,4 +341,78 @@ export interface PrintOptions {
   fitToPageWidth: boolean;
   showGridlines: boolean;
   repeatHeaderRow: boolean;
+}
+
+export interface ChartSuggestion {
+  type: ChartType;
+  title: string;
+  reason: string;
+}
+
+export interface PivotSuggestion {
+  title: string;
+  reason: string;
+  rowFieldCol: number;
+  colFieldCol: number;
+  valueFieldCol: number;
+  agg: string;
+  dateGroup: string;
+}
+
+export type ShapeKind = "textbox" | "rect" | "roundRect" | "ellipse" | "rightArrow" | "line";
+
+export interface ShapeSpec {
+  id: string;
+  kind: ShapeKind;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  text?: string;
+  fill?: string;
+  line?: string;
+  color?: string;
+  fontSize?: number;
+  bold?: boolean;
+  italic?: boolean;
+  align?: string;
+}
+
+export interface SlicerSpec {
+  id: string;
+  kind: "slicer" | "timeline";
+  tableName: string;
+  field: string;
+  caption: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  from?: string;
+  to?: string;
+  level?: "month" | "quarter" | "year";
+}
+
+export interface SlicerItem {
+  value: string;
+  selected: boolean;
+  hasData: boolean;
+}
+
+export interface SlicerView {
+  spec: SlicerSpec;
+  items: SlicerItem[];
+  periods: string[];
+  filtered: boolean;
+  error?: string;
+}
+
+export interface SheetObjects {
+  shapes: ShapeSpec[];
+  slicers: SlicerView[];
+}
+
+export interface PageHeaderFooter {
+  header?: string;
+  footer?: string;
 }

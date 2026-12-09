@@ -80,6 +80,9 @@ type Sheet struct {
 	Validations     []ValidationRule
 	Charts          []ChartSpec
 	Images          []ImageSpec
+	Shapes          []ShapeSpec
+	Slicers         []SlicerSpec
+	PageHF          PageHeaderFooter
 	Pivot           *PivotMeta
 	Tables          []TableSpec
 	RowGroups       []OutlineGroup

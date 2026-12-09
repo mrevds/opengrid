@@ -208,3 +208,25 @@ type MacroResponse struct {
 	Logs            []string     `json:"logs"`
 	Meta            WorkbookMeta `json:"meta"`
 }
+
+// SlicerItem is one button of a slicer.
+type SlicerItem struct {
+	Value    string `json:"value"`
+	Selected bool   `json:"selected"`
+	HasData  bool   `json:"hasData"` // false when other filters leave no rows with this value
+}
+
+// SlicerView is a slicer or timeline with the state needed to draw it.
+type SlicerView struct {
+	Spec     workbook.SlicerSpec `json:"spec"`
+	Items    []SlicerItem        `json:"items"`
+	Periods  []string            `json:"periods"` // timeline: months "YYYY-MM" that have data
+	Filtered bool                `json:"filtered"`
+	Error    string              `json:"error,omitempty"`
+}
+
+// SheetObjects carries the floating shapes and slicers of one sheet.
+type SheetObjects struct {
+	Shapes  []workbook.ShapeSpec `json:"shapes"`
+	Slicers []SlicerView         `json:"slicers"`
+}

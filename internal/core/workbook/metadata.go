@@ -68,7 +68,25 @@ const (
 	ChartColumn  ChartType = "column"
 	ChartPie     ChartType = "pie"
 	ChartScatter ChartType = "scatter"
+	// ChartColumnStacked stacks series on top of each other in vertical columns.
+	ChartColumnStacked ChartType = "columnStacked"
+	// ChartBarStacked stacks series in horizontal bars.
+	ChartBarStacked ChartType = "barStacked"
+	// ChartArea fills the area below each line series.
+	ChartArea ChartType = "area"
+	// ChartDoughnut is a pie with a hole in the middle.
+	ChartDoughnut ChartType = "doughnut"
 )
+
+// ValidChartType reports whether t is one of the supported chart types.
+func ValidChartType(t ChartType) bool {
+	switch t {
+	case ChartLine, ChartBar, ChartColumn, ChartPie, ChartScatter,
+		ChartColumnStacked, ChartBarStacked, ChartArea, ChartDoughnut:
+		return true
+	}
+	return false
+}
 
 // ChartSpec persists a live chart bound to a cell range on SheetID.
 type ChartSpec struct {
@@ -143,4 +161,75 @@ type SparklineSpec struct {
 	DataRange coord.RangeRef `json:"dataRange"`
 	Type      SparklineType  `json:"type"`
 	Color     string         `json:"color,omitempty"`
+}
+
+// ShapeKind identifies a drawing object kind on the sheet's floating layer.
+type ShapeKind string
+
+const (
+	ShapeTextBox   ShapeKind = "textbox"
+	ShapeRect      ShapeKind = "rect"
+	ShapeRoundRect ShapeKind = "roundRect"
+	ShapeEllipse   ShapeKind = "ellipse"
+	ShapeArrow     ShapeKind = "rightArrow"
+	ShapeLine      ShapeKind = "line"
+)
+
+// ValidShapeKind reports whether k is a supported drawing object kind.
+func ValidShapeKind(k ShapeKind) bool {
+	switch k {
+	case ShapeTextBox, ShapeRect, ShapeRoundRect, ShapeEllipse, ShapeArrow, ShapeLine:
+		return true
+	}
+	return false
+}
+
+// ShapeSpec is a floating drawing object (text box, rectangle, arrow, …) persisted in .xlsx drawings.
+type ShapeSpec struct {
+	ID       string    `json:"id"`
+	Kind     ShapeKind `json:"kind"`
+	X        float64   `json:"x"`
+	Y        float64   `json:"y"`
+	Width    float64   `json:"width"`
+	Height   float64   `json:"height"`
+	Text     string    `json:"text,omitempty"`
+	Fill     string    `json:"fill,omitempty"`  // "#RRGGBB" or "" for none
+	Line     string    `json:"line,omitempty"`  // outline colour, "" for none
+	Color    string    `json:"color,omitempty"` // text colour
+	FontSize float64   `json:"fontSize,omitempty"`
+	Bold     bool      `json:"bold,omitempty"`
+	Italic   bool      `json:"italic,omitempty"`
+	Align    string    `json:"align,omitempty"` // left, center, right
+}
+
+// SlicerKind distinguishes value slicers from date timelines.
+type SlicerKind string
+
+const (
+	SlicerValues   SlicerKind = "slicer"
+	SlicerTimeline SlicerKind = "timeline"
+)
+
+// SlicerSpec is a button panel that filters a structured table by one of its columns.
+// It references the table and field by name so it survives row/column inserts.
+type SlicerSpec struct {
+	ID        string     `json:"id"`
+	Kind      SlicerKind `json:"kind"`
+	TableName string     `json:"tableName"`
+	Field     string     `json:"field"`
+	Caption   string     `json:"caption"`
+	X         float64    `json:"x"`
+	Y         float64    `json:"y"`
+	Width     float64    `json:"width"`
+	Height    float64    `json:"height"`
+	// Timeline state: selected inclusive period as "YYYY-MM" (empty = all), and zoom level.
+	From  string `json:"from,omitempty"`
+	To    string `json:"to,omitempty"`
+	Level string `json:"level,omitempty"` // "month", "quarter", "year"
+}
+
+// PageHeaderFooter keeps print header/footer codes in Excel syntax (&L, &C, &R, &P, &N, &D, &T, &A, &F).
+type PageHeaderFooter struct {
+	Header string `json:"header,omitempty"`
+	Footer string `json:"footer,omitempty"`
 }

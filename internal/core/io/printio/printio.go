@@ -4,7 +4,10 @@ package printio
 import (
 	"fmt"
 	"html"
+	"path/filepath"
 	"strings"
+	"time"
+	"unicode"
 
 	"opengrid/internal/core/coord"
 	"opengrid/internal/core/numfmt"
@@ -59,8 +62,37 @@ table { border-collapse: collapse; width: %s; table-layout: auto; }
 th, td { border: %s; padding: 3px 6px; vertical-align: middle; }
 thead { display: table-header-group; }
 tr { page-break-inside: avoid; }
-</style></head><body><h2>%s</h2><table>`,
-		html.EscapeString(sh.Name), orient, tableWidth, borderCSS, html.EscapeString(sh.Name))
+.og-hf { display: flex; justify-content: space-between; gap: 12px; font-size: 10px; color: #333; }
+.og-hf span { flex: 1; white-space: pre-wrap; }
+.og-hf span:nth-child(2) { text-align: center; }
+.og-hf span:nth-child(3) { text-align: right; }
+.og-hf-top { margin-bottom: 8px; }
+.og-hf-bottom { margin-top: 8px; }
+@media print {
+  .og-hf-top { position: fixed; top: 0; left: 0; right: 0; }
+  .og-hf-bottom { position: fixed; bottom: 0; left: 0; right: 0; }
+  body.og-has-header { padding-top: 22px; }
+  body.og-has-footer { padding-bottom: 22px; }
+}
+</style></head>`,
+		html.EscapeString(sh.Name), orient, tableWidth, borderCSS)
+	now := time.Now()
+	header := RenderHeaderFooter(sh.PageHF.Header, sh.Name, wb.FilePath, now)
+	footer := RenderHeaderFooter(sh.PageHF.Footer, sh.Name, wb.FilePath, now)
+	var bodyClass []string
+	if header != nil {
+		bodyClass = append(bodyClass, "og-has-header")
+	}
+	if footer != nil {
+		bodyClass = append(bodyClass, "og-has-footer")
+	}
+	fmt.Fprintf(&b, `<body class="%s">`, strings.Join(bodyClass, " "))
+	if header != nil {
+		writeHF(&b, "og-hf og-hf-top", header)
+	} else {
+		fmt.Fprintf(&b, `<h2>%s</h2>`, html.EscapeString(sh.Name))
+	}
+	b.WriteString("<table>")
 
 	bounds, ok := sh.Grid.UsedBounds()
 	if ok {
@@ -129,6 +161,76 @@ tr { page-break-inside: avoid; }
 		}
 		b.WriteString("</tbody>")
 	}
-	b.WriteString("</table></body></html>")
+	b.WriteString("</table>")
+	if footer != nil {
+		writeHF(&b, "og-hf og-hf-bottom", footer)
+	}
+	b.WriteString("</body></html>")
 	return b.String()
+}
+
+func writeHF(b *strings.Builder, class string, sec *[3]string) {
+	fmt.Fprintf(b, `<div class="%s"><span>%s</span><span>%s</span><span>%s</span></div>`, class,
+		html.EscapeString(sec[0]), html.EscapeString(sec[1]), html.EscapeString(sec[2]))
+}
+
+// RenderHeaderFooter expands an Excel header/footer code (&L/&C/&R sections, &D date, &T time,
+// &A sheet, &F file, &Z folder, && ampersand) into left/center/right text. Font codes are dropped.
+// Page numbers (&P, &N, &P+1) need the page layout, which the browser owns, so they render empty.
+// It returns nil when the code is empty.
+func RenderHeaderFooter(code, sheetName, filePath string, now time.Time) *[3]string {
+	if strings.TrimSpace(code) == "" {
+		return nil
+	}
+	var out [3]string
+	sec := 1 // text before any &L/&C/&R goes to the centre, as in Excel
+	rs := []rune(code)
+	for i := 0; i < len(rs); i++ {
+		if rs[i] != '&' || i+1 >= len(rs) {
+			out[sec] += string(rs[i])
+			continue
+		}
+		i++
+		switch c := rs[i]; c {
+		case '&':
+			out[sec] += "&"
+		case 'L', 'l':
+			sec = 0
+		case 'C', 'c':
+			sec = 1
+		case 'R', 'r':
+			sec = 2
+		case 'D', 'd':
+			out[sec] += now.Format("02.01.2006")
+		case 'T', 't':
+			out[sec] += now.Format("15:04")
+		case 'A', 'a':
+			out[sec] += sheetName
+		case 'F', 'f':
+			if filePath != "" {
+				out[sec] += filepath.Base(filePath)
+			}
+		case 'Z', 'z':
+			if filePath != "" {
+				out[sec] += filepath.Dir(filePath) + string(filepath.Separator)
+			}
+		case 'P', 'p', 'N', 'n':
+			for i+1 < len(rs) && (rs[i+1] == '+' || rs[i+1] == '-' || unicode.IsDigit(rs[i+1])) {
+				i++
+			}
+		case '"': // &"Font,Style"
+			for i+1 < len(rs) && rs[i+1] != '"' {
+				i++
+			}
+			i++
+		case 'K', 'k': // &KRRGGBB colour
+			i = min(len(rs)-1, i+6)
+		default:
+			// &B &I &U &S &X &Y &E &G and &NN font sizes carry no text.
+			for unicode.IsDigit(c) && i+1 < len(rs) && unicode.IsDigit(rs[i+1]) {
+				i++
+			}
+		}
+	}
+	return &out
 }

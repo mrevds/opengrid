@@ -281,6 +281,21 @@ func (a *App) GetPlatformInfo() (platform.Info, error) {
 	return a.env.Info()
 }
 
+var (
+	cachedFontsOnce sync.Once
+	cachedFonts     []string
+)
+
+// GetFontFamilies returns Office compatibility fonts plus all installed OS system fonts.
+func (a *App) GetFontFamilies() []string {
+	cachedFontsOnce.Do(func() {
+		cachedFonts = platform.ListSystemFonts()
+	})
+	out := make([]string, len(cachedFonts))
+	copy(out, cachedFonts)
+	return out
+}
+
 // GetFunctionNames returns all registered built-in Excel function names sorted alphabetically.
 func (a *App) GetFunctionNames() []string {
 	names := a.engine.Registry().Names()

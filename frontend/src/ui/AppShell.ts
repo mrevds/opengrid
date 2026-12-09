@@ -1,9 +1,14 @@
 import type { BackendAPI } from "../bridge/api";
 import type {
   CellStyle,
+  ChartType,
   FindMatchDTO,
   MutationResponse,
+  PivotRequest,
+  PivotSuggestion,
   PlatformInfo,
+  ShapeKind,
+  ShapeSpec,
   SelectionStats,
   StylePatch,
   WorkbookMeta
@@ -13,8 +18,11 @@ import { GridController } from "../grid/GridController";
 import { ChartOverlay } from "./ChartOverlay";
 import { ContextMenu } from "./ContextMenu";
 import { FilterPopup } from "./FilterPopup";
+import { DEFAULT_OFFICE_FONTS } from "./fonts";
 import { getActiveFormulaHintParts } from "./FormulaSignatures";
 import { ImageOverlay } from "./ImageOverlay";
+import { openHeaderFooterModal, openSymbolModal } from "./InsertDialogs";
+import { ObjectsOverlay } from "./ObjectsOverlay";
 import {
   openFormatCellsModal,
   openInputModal,
@@ -22,7 +30,8 @@ import {
   openSparklineModal,
   openUnsavedChangesModal
 } from "./Modal";
-import { ExcelRibbon } from "./Ribbon";
+import { ExcelRibbon, type HomeCommand, type InsertCommand } from "./Ribbon";
+import { openColorPalettePopup } from "./ColorPickerPopup";
 import { SidePanels } from "./SidePanels";
 
 export class AppShell {
@@ -33,11 +42,14 @@ export class AppShell {
   private grid!: GridController;
   private charts!: ChartOverlay;
   private images!: ImageOverlay;
+  private objects!: ObjectsOverlay;
+  private readonly insertMenu = new ContextMenu();
   private filterPopup!: FilterPopup;
   private sidePanels!: SidePanels;
   private meta!: WorkbookMeta;
   private platform!: PlatformInfo;
   private functionNames: string[] = [];
+  private fontFamilies: string[] = [...DEFAULT_OFFICE_FONTS];
   private activeStyle: CellStyle = {};
   private traceActive = false;
 
@@ -71,15 +83,19 @@ export class AppShell {
   }
 
   async mount(): Promise<void> {
-    const [platform, meta, funcs, snapshots] = await Promise.all([
+    const [platform, meta, funcs, fonts, snapshots] = await Promise.all([
       this.api.GetPlatformInfo(),
       this.api.GetWorkbookMeta(),
       this.api.GetFunctionNames(),
+      this.api.GetFontFamilies().catch(() => [...DEFAULT_OFFICE_FONTS]),
       this.api.ListRecoverySnapshots().catch(() => [] as string[])
     ]);
     this.platform = platform;
     this.meta = meta;
     this.functionNames = Array.isArray(funcs) ? funcs : [];
+    if (Array.isArray(fonts) && fonts.length > 0) {
+      this.fontFamilies = fonts;
+    }
     const safeSnapshots = Array.isArray(snapshots) ? snapshots : [];
 
     // Restore saved accent palette & theme preference (default: Copper / Amber).
@@ -93,6 +109,7 @@ export class AppShell {
     }
 
     this.renderLayout();
+    this.ribbon.setFontFamilies(this.fontFamilies);
     this.syncMeta(meta);
     this.grid.setSheet(meta.activeSheetId);
     void this.refreshCharts();
@@ -200,6 +217,7 @@ export class AppShell {
           this.afterMutation(r);
         });
       },
+      onHomeCommand: (cmd) => { void this.runHomeCommand(cmd); },
       onToggleMerge: () => {
         const s = this.grid.getActiveSelection();
         void this.api.ToggleMerge(this.meta.activeSheetId, s.r1, s.c1, s.r2, s.c2).then((r) => {
@@ -243,6 +261,7 @@ export class AppShell {
       onToggleFind: () => { this.toggleFindBar(); },
       onCreateTable: () => { void this.promptCreateTable(); },
       onInsertChart: (t) => { void this.insertChart(t); },
+      onInsertCommand: (cmd) => { void this.runInsertCommand(cmd); },
       onInsertImage: () => { this.imgInput.click(); },
       onInsertSparkline: (t) => { this.promptSparkline(t); },
       onInsertHyperlink: () => { this.grid.promptHyperlink(); },
@@ -617,6 +636,23 @@ export class AppShell {
       }
     });
 
+    const objErr = (p: Promise<unknown>): void => {
+      p.then((r) => {
+        if (r && typeof r === "object" && "meta" in r) this.afterMutation(r as MutationResponse);
+      }).catch((err: unknown) => { this.showToast(String(err)); });
+    };
+    this.objects = new ObjectsOverlay(gridHost, {
+      onShapeGeometry: (id, x, y, w, h) => { void this.api.UpdateShapeGeometry(this.meta.activeSheetId, id, x, y, w, h); },
+      onShapeEdit: (spec) => { objErr(this.api.UpdateShape(this.meta.activeSheetId, spec)); },
+      onShapeDelete: (id) => { objErr(this.api.DeleteShape(this.meta.activeSheetId, id)); },
+      onSlicerGeometry: (id, x, y, w, h) => { void this.api.UpdateSlicerGeometry(this.meta.activeSheetId, id, x, y, w, h); },
+      onSlicerSelect: (id, values) => { objErr(this.api.SetSlicerSelection(this.meta.activeSheetId, id, values)); },
+      onTimelinePeriod: (id, from, to, level) => {
+        objErr(this.api.SetTimelinePeriod(this.meta.activeSheetId, id, from, to, level));
+      },
+      onSlicerDelete: (id) => { objErr(this.api.DeleteSlicer(this.meta.activeSheetId, id)); }
+    });
+
     this.filterPopup = new FilterPopup(this.api, (r) => {
       this.afterMutation(r);
     });
@@ -652,6 +688,7 @@ export class AppShell {
         onSaveRequested: () => { void this.saveFile(false); },
         onOpenRequested: () => { void this.openFile(); },
         onFindRequested: () => { this.toggleFindBar(); },
+        onGoToRequested: () => { this.promptGoTo(); },
         onPrintRequested: () => { void this.printSheet(); },
         onFormatCellsRequested: () => { this.openFormatCells(); },
         onFilterHeaderClicked: (col, sx, sy) => {
@@ -693,10 +730,14 @@ export class AppShell {
   }
 
   private openFormatCells(): void {
-    openFormatCellsModal(this.activeStyle, (patch, borderMode) => {
-      this.patchStyle(patch);
-      if (borderMode) this.applyBorderMode(borderMode);
-    });
+    openFormatCellsModal(
+      this.activeStyle,
+      (patch, borderMode) => {
+        this.patchStyle(patch);
+        if (borderMode) this.applyBorderMode(borderMode);
+      },
+      this.fontFamilies
+    );
   }
 
   private async openMultiSort(): Promise<void> {
@@ -763,6 +804,185 @@ export class AppShell {
           .CreateTable(this.meta.activeSheetId, tblName.trim(), s.r1, s.c1, s.r2, s.c2, hasTotals)
           .then((r) => { this.afterMutation(r); })
           .catch((err: unknown) => { this.showToast(String(err)); });
+      }
+    });
+  }
+
+  /** Executes a command from a dropdown menu of the Home tab. Errors (protection, merges) become toasts. */
+  private async runHomeCommand(cmd: HomeCommand): Promise<void> {
+    const sid = this.meta.activeSheetId;
+    const s = this.grid.getActiveSelection();
+    const act = this.grid.state.active;
+    try {
+      switch (cmd.kind) {
+        case "paste":
+          if (cmd.mode === "formats" || cmd.mode === "colwidths") await this.grid.pasteFromCopiedRange(cmd.mode);
+          else if (cmd.mode === "formulas") await this.grid.pasteFormulas();
+          else await this.grid.pasteSpecial(cmd.mode);
+          return;
+        case "merge":
+          this.afterMutation(await this.api.MergeCells(sid, s.r1, s.c1, s.r2, s.c2, cmd.mode));
+          return;
+        case "cellStyle":
+          this.afterMutation(await this.api.ApplyCellStyle(sid, s.r1, s.c1, s.r2, s.c2, cmd.name));
+          return;
+        case "insert":
+          switch (cmd.what) {
+            case "cellsDown": this.afterMutation(await this.api.ShiftCells(sid, s.r1, s.c1, s.r2, s.c2, "down")); return;
+            case "cellsRight": this.afterMutation(await this.api.ShiftCells(sid, s.r1, s.c1, s.r2, s.c2, "right")); return;
+            case "rows": this.afterMutation(await this.api.InsertRows(sid, s.r1, s.r2 - s.r1 + 1)); return;
+            case "cols": this.afterMutation(await this.api.InsertCols(sid, s.c1, s.c2 - s.c1 + 1)); return;
+            case "sheet": this.afterMutation(await this.api.AddSheet("")); return;
+          }
+          return;
+        case "delete":
+          switch (cmd.what) {
+            case "cellsUp": this.afterMutation(await this.api.ShiftCells(sid, s.r1, s.c1, s.r2, s.c2, "up")); return;
+            case "cellsLeft": this.afterMutation(await this.api.ShiftCells(sid, s.r1, s.c1, s.r2, s.c2, "left")); return;
+            case "rows": this.afterMutation(await this.api.DeleteRows(sid, s.r1, s.r2 - s.r1 + 1)); return;
+            case "cols": this.afterMutation(await this.api.DeleteCols(sid, s.c1, s.c2 - s.c1 + 1)); return;
+            case "sheet": this.afterMutation(await this.api.DeleteSheet(sid)); return;
+          }
+          return;
+        case "format":
+          await this.runFormatAction(cmd.action, sid, s);
+          return;
+        case "autoSum":
+          this.afterMutation(await this.api.AutoSumFunc(sid, act.r, act.c, cmd.fn));
+          return;
+        case "fill": {
+          const api = this.api;
+          const fill = {
+            down: () => api.FillDown(sid, s.r1, s.c1, s.r2, s.c2),
+            right: () => api.FillRight(sid, s.r1, s.c1, s.r2, s.c2),
+            up: () => api.FillUp(sid, s.r1, s.c1, s.r2, s.c2),
+            left: () => api.FillLeft(sid, s.r1, s.c1, s.r2, s.c2)
+          }[cmd.dir];
+          this.afterMutation(await fill());
+          return;
+        }
+        case "clear":
+          this.afterMutation(await this.api.ClearRangeMode(sid, s.r1, s.c1, s.r2, s.c2, cmd.mode));
+          return;
+        case "goTo":
+          this.promptGoTo();
+          return;
+        case "selectSpecial": {
+          const hits = (await this.api.SelectSpecial(sid, s.r1, s.c1, s.r2, s.c2, cmd.what)) ?? [];
+          if (hits.length === 0) {
+            this.showToast("Ячейки не найдены");
+            return;
+          }
+          this.grid.selectRanges(hits);
+          this.showToast(`Выделено областей: ${String(hits.length)}`);
+          return;
+        }
+      }
+    } catch (err) {
+      this.showToast(String(err));
+    }
+  }
+
+  /** "Ячейки → Формат" menu actions. Per-row/column dialogs are capped so a full-sheet selection stays fast. */
+  private async runFormatAction(
+    action: Extract<HomeCommand, { kind: "format" }>["action"],
+    sid: string,
+    s: { r1: number; c1: number; r2: number; c2: number }
+  ): Promise<void> {
+    const maxLoop = 500;
+    switch (action) {
+      case "autofitRow":
+        for (let r = s.r1; r <= Math.min(s.r2, s.r1 + maxLoop - 1); r++) this.afterMutation(await this.api.AutoFitRow(sid, r));
+        return;
+      case "autofitCol":
+        for (let c = s.c1; c <= Math.min(s.c2, s.c1 + maxLoop - 1); c++) this.afterMutation(await this.api.AutoFitCol(sid, c));
+        return;
+      case "rowHeight":
+      case "colWidth": {
+        const isRow = action === "rowHeight";
+        openInputModal({
+          title: isRow ? "Высота строки" : "Ширина столбца",
+          label: isRow ? "Высота в пикселях (по умолчанию 22):" : "Ширина в пикселях (по умолчанию 104):",
+          initialValue: isRow ? "22" : "104",
+          onConfirm: (raw) => {
+            const v = Number(raw.replace(",", "."));
+            if (!Number.isFinite(v) || v < 0 || v > 2000) {
+              this.showToast("Введите число от 0 до 2000");
+              return;
+            }
+            void (async () => {
+              if (isRow) {
+                for (let r = s.r1; r <= Math.min(s.r2, s.r1 + maxLoop - 1); r++) this.afterMutation(await this.api.ResizeRow(sid, r, v));
+              } else {
+                for (let c = s.c1; c <= Math.min(s.c2, s.c1 + maxLoop - 1); c++) this.afterMutation(await this.api.ResizeCol(sid, c, v));
+              }
+            })().catch((err: unknown) => { this.showToast(String(err)); });
+          }
+        });
+        return;
+      }
+      case "hideRows": this.afterMutation(await this.api.SetRowsHidden(sid, s.r1, s.r2, true)); return;
+      case "showRows": this.afterMutation(await this.api.SetRowsHidden(sid, s.r1, s.r2, false)); return;
+      case "hideCols": this.afterMutation(await this.api.SetColsHidden(sid, s.c1, s.c2, true)); return;
+      case "showCols": this.afterMutation(await this.api.SetColsHidden(sid, s.c1, s.c2, false)); return;
+      case "renameSheet": {
+        const tab = this.meta.sheets.find((t) => t.id === sid);
+        openInputModal({
+          title: "Переименовать лист",
+          label: "Новое имя листа (формулы обновятся автоматически):",
+          initialValue: tab?.name ?? "",
+          onConfirm: (next) => {
+            if (next.trim() === "" || next.trim() === tab?.name) return;
+            void this.api.RenameSheet(sid, next.trim())
+              .then((r) => { this.afterMutation(r); })
+              .catch((err: unknown) => { this.showToast(String(err)); });
+          }
+        });
+        return;
+      }
+      case "tabColor": {
+        const anchor = this.tabStrip.querySelector<HTMLElement>(".og-tab.active") ?? this.tabStrip;
+        openColorPalettePopup(anchor, "fill", (hex) => {
+          void this.api.SetSheetTabColor(sid, hex).then((r) => { this.afterMutation(r); });
+        });
+        return;
+      }
+      case "protect":
+      case "unprotect":
+        this.afterMutation(await this.api.SetSheetProtected(sid, action === "protect"));
+        this.showToast(action === "protect" ? "Лист защищён" : "Защита листа снята");
+        return;
+      case "lockCells":
+      case "unlockCells":
+        this.afterMutation(await this.api.SetRangeUnlocked(sid, s.r1, s.c1, s.r2, s.c2, action === "unlockCells"));
+        this.showToast(action === "unlockCells"
+          ? "Ячейки будут доступны для ввода на защищённом листе"
+          : "Ячейки заблокированы (действует, когда лист защищён)");
+        return;
+    }
+  }
+
+  /** "Перейти" (Ctrl+G / F5): jump to an address, a range or a defined name on the active sheet. */
+  private promptGoTo(): void {
+    openInputModal({
+      title: "Перейти",
+      label: "Адрес (B7, A1:D20) или имя диапазона:",
+      onConfirm: (raw) => {
+        void (async () => {
+          let target = raw.trim();
+          const named = (await this.api.ListNames()).find((n) => n.name.toLowerCase() === target.toLowerCase());
+          if (named) target = named.refersTo;
+          target = target.replace(/^=/, "").replace(/^.*!/, "").replace(/\$/g, "");
+          const [a, b] = target.split(":");
+          const p1 = parseA1(a ?? "");
+          const p2 = b ? parseA1(b) : p1;
+          if (!p1 || !p2) {
+            this.showToast(`Не понимаю адрес «${raw}»`);
+            return;
+          }
+          this.grid.jumpTo(p1);
+          if (b) this.grid.selectRanges([{ r1: p1.r, c1: p1.c, r2: p2.r, c2: p2.c }]);
+        })();
       }
     });
   }
@@ -889,24 +1109,166 @@ export class AppShell {
 
   private async refreshCharts(): Promise<void> {
     if (!this.meta.activeSheetId) return;
-    const list = await this.api.GetCharts(this.meta.activeSheetId);
+    const sid = this.meta.activeSheetId;
+    const [list, objs] = await Promise.all([this.api.GetCharts(sid), this.api.GetSheetObjects(sid)]);
+    if (sid !== this.meta.activeSheetId) return; // the user switched sheets meanwhile
     this.charts.renderCharts(Array.isArray(list) ? list : []);
+    this.objects.render({
+      shapes: Array.isArray(objs.shapes) ? objs.shapes : [],
+      slicers: Array.isArray(objs.slicers) ? objs.slicers : []
+    });
   }
 
-  private async insertChart(type: "column" | "line" | "pie" | "scatter"): Promise<void> {
+  /** Overlay position for a new object: just right of the selection, or a fixed spot if it is off-screen. */
+  private objectSpot(dx = 24, dy = 0): { x: number; y: number } {
+    const s = this.grid.getActiveSelection();
+    const pos = this.grid.cellScreenPos(s.r1, Math.min(s.c2 + 1, 16383)) ?? this.grid.cellScreenPos(s.r1, s.c1);
+    return pos ? { x: pos.x + dx, y: pos.y + dy } : { x: 180, y: 80 };
+  }
+
+  private async insertChart(type: ChartType): Promise<void> {
     const s = await this.resolveDataSelection();
     try {
+      const header = await this.api.GetCellRaw(this.meta.activeSheetId, s.r1, Math.min(s.c1 + 1, s.c2));
+      const spot = this.objectSpot();
       await this.api.AddChart({
         sheetId: this.meta.activeSheetId,
-        title: `${type.toUpperCase()} Chart`,
+        title: s.c2 - s.c1 === 1 && header && !header.startsWith("=") ? header : "Диаграмма",
         type,
         dataRange: { start: { r: s.r1, c: s.c1 }, end: { r: s.r2, c: s.c2 } },
-        x: 180,
-        y: 70,
-        width: 420,
-        height: 270
+        x: spot.x,
+        y: spot.y,
+        width: 440,
+        height: 280
       });
       await this.refreshCharts();
+    } catch (err) {
+      this.showToast(String(err));
+    }
+  }
+
+  private pivotRequest(s: { r1: number; c1: number; r2: number; c2: number }, p: PivotSuggestion): PivotRequest {
+    return {
+      sourceSheetId: this.meta.activeSheetId,
+      r1: s.r1,
+      c1: s.c1,
+      r2: s.r2,
+      c2: s.c2,
+      rowFieldCol: p.rowFieldCol,
+      subRowFieldCol: -1,
+      colFieldCol: p.colFieldCol,
+      valueFieldCol: p.valueFieldCol,
+      filterFieldCol: -1,
+      filterValue: "",
+      agg: p.agg,
+      showAs: "",
+      dateGroup: p.dateGroup
+    };
+  }
+
+  private showMenuAt(anchor: HTMLElement, items: { label: string; shortcut?: string; onClick: () => void }[]): void {
+    const r = anchor.getBoundingClientRect();
+    setTimeout(() => { this.insertMenu.show(r.left, r.bottom + 2, items); }, 0);
+  }
+
+  /** Runs an Insert-tab command. Backend errors (no data, protected sheet) become toasts. */
+  private async runInsertCommand(cmd: InsertCommand): Promise<void> {
+    const sid = this.meta.activeSheetId;
+    try {
+      switch (cmd.kind) {
+        case "chart":
+          await this.insertChart(cmd.type);
+          return;
+        case "recommendedCharts": {
+          const s = await this.resolveDataSelection();
+          const list = await this.api.RecommendCharts(sid, s.r1, s.c1, s.r2, s.c2);
+          this.showMenuAt(cmd.anchor, list.map((c) => ({
+            label: c.title,
+            shortcut: CHART_NAMES[c.type],
+            onClick: () => { void this.insertChart(c.type); }
+          })));
+          return;
+        }
+        case "recommendedPivots":
+        case "pivotChart": {
+          const s = await this.resolveDataSelection();
+          const list = await this.api.RecommendPivots(sid, s.r1, s.c1, s.r2, s.c2);
+          const withChart = cmd.kind === "pivotChart";
+          const items = list.map((p) => ({
+            label: p.title,
+            shortcut: p.agg === "COUNT" ? "кол-во" : "сумма",
+            onClick: () => {
+              const req = this.pivotRequest(s, p);
+              const run = withChart
+                ? this.api.CreatePivotChart(req, p.dateGroup ? "line" : p.colFieldCol >= 0 ? "columnStacked" : "column")
+                : this.api.CreatePivot(req);
+              void run.then((r) => { this.afterMutation(r); }).catch((err: unknown) => { this.showToast(String(err)); });
+            }
+          }));
+          items.push({ label: "Своя сводная таблица…", shortcut: "", onClick: () => { this.sidePanels.open("pivot"); } });
+          this.showMenuAt(cmd.anchor, items);
+          return;
+        }
+        case "shape":
+          await this.addShape(cmd.shape);
+          return;
+        case "wordart":
+          await this.addShape("textbox", WORDART[cmd.preset]);
+          return;
+        case "slicer":
+        case "timeline": {
+          const act = this.grid.state.active;
+          const s = await this.resolveDataSelection();
+          this.afterMutation(await this.api.AddSlicer(sid, act.r, act.c, s.r1, s.c1, s.r2, s.c2, cmd.kind));
+          return;
+        }
+        case "headerFooter": {
+          const hf = await this.api.GetPageHeaderFooter(sid);
+          openHeaderFooterModal(hf.header ?? "", hf.footer ?? "", (header, footer) => {
+            void this.api
+              .SetPageHeaderFooter(sid, header, footer)
+              .then((r) => {
+                this.afterMutation(r);
+                this.showToast(header || footer ? "Колонтитулы сохранены — видны при печати (Cmd/Ctrl+P)" : "Колонтитулы убраны");
+              })
+              .catch((err: unknown) => { this.showToast(String(err)); });
+          });
+          return;
+        }
+        case "symbol":
+          openSymbolModal((sym) => { void this.insertSymbol(sym); });
+          return;
+      }
+    } catch (err) {
+      this.showToast(String(err));
+    }
+  }
+
+  private async addShape(kind: ShapeKind, preset: Partial<ShapeSpec> = {}): Promise<void> {
+    const spot = this.objectSpot();
+    const base: ShapeSpec = {
+      id: "",
+      kind,
+      x: spot.x,
+      y: spot.y,
+      width: kind === "line" ? 160 : kind === "textbox" ? 220 : 160,
+      height: kind === "line" ? 60 : kind === "textbox" ? 70 : 90,
+      text: kind === "textbox" ? "Текст" : "",
+      fill: kind === "textbox" ? "#ffffff" : kind === "line" ? "" : "#dbeafe",
+      line: kind === "textbox" ? "#94a3b8" : kind === "line" ? "#334155" : "#2563eb",
+      color: "#111827",
+      fontSize: 11
+    };
+    this.afterMutation(await this.api.AddShape(this.meta.activeSheetId, { ...base, ...preset }));
+  }
+
+  /** Appends a symbol to the active cell's content (one undo step per symbol). */
+  private async insertSymbol(sym: string): Promise<void> {
+    const sid = this.meta.activeSheetId;
+    const act = this.grid.state.active;
+    try {
+      const raw = await this.api.GetCellRaw(sid, act.r, act.c);
+      this.afterMutation(await this.api.SetCellInput(sid, act.r, act.c, raw + sym));
     } catch (err) {
       this.showToast(String(err));
     }
@@ -1164,3 +1526,21 @@ export class AppShell {
     return b;
   }
 }
+
+const CHART_NAMES: Record<ChartType, string> = {
+  column: "гистограмма",
+  columnStacked: "с накоплением",
+  bar: "линейчатая",
+  barStacked: "линейч. с накопл.",
+  line: "график",
+  area: "с областями",
+  pie: "круговая",
+  doughnut: "кольцевая",
+  scatter: "точечная"
+};
+
+const WORDART: Record<"title" | "accent" | "stamp", Partial<ShapeSpec>> = {
+  title: { text: "Заголовок отчёта", fontSize: 28, bold: true, color: "#1e3a8a", fill: "", line: "", width: 420, height: 64 },
+  accent: { text: "Итоги месяца", fontSize: 22, bold: true, color: "#ffffff", fill: "#2563eb", line: "", width: 320, height: 56 },
+  stamp: { text: "ПРОВЕРЕНО", fontSize: 20, bold: true, color: "#b91c1c", fill: "", line: "#b91c1c", width: 220, height: 54, align: "center" }
+};

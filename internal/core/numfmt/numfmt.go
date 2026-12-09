@@ -55,6 +55,10 @@ func FormatWithColor(v value.Value, fmtCode string) (string, string) {
 	if v.Kind != value.KindNumber {
 		return v.DisplayString(), ""
 	}
+	// A lone text section ("@") does not format numbers: Excel shows them as General.
+	if len(sections) == 1 && strings.Contains(stripBrackets(sections[0]), "@") {
+		return v.DisplayString(), ""
+	}
 
 	section := sections[0]
 	n := v.Num
@@ -240,6 +244,15 @@ func formatScientific(n float64, section string) string {
 		}
 	}
 	return strings.ToUpper(strconv.FormatFloat(n, 'e', decimals, 64))
+}
+
+// IsDateFormat reports whether fmtCode displays numbers as a date or time.
+func IsDateFormat(fmtCode string) bool {
+	c := strings.TrimSpace(fmtCode)
+	if c == "" || strings.EqualFold(c, "general") || c == "@" {
+		return false
+	}
+	return isDateTimeFormat(splitSections(c)[0])
 }
 
 func isDateTimeFormat(s string) bool {

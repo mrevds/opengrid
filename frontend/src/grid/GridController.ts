@@ -34,6 +34,7 @@ export interface GridCallbacks {
   onSaveRequested(): void;
   onOpenRequested(): void;
   onFindRequested(): void;
+  onGoToRequested(): void;
   onPrintRequested(): void;
   onFormatCellsRequested(): void;
   onFilterHeaderClicked(col: number, screenX: number, screenY: number): void;
@@ -94,6 +95,7 @@ export class GridController {
   private lastCopyOrigin: CellPos | null = null;
   private lastCopiedTSV = "";
   private lastCopiedRawTSV = "";
+  private lastCopySheetId = "";
   private pendingCutRange: { sheetId: string; r1: number; c1: number; r2: number; c2: number } | null = null;
   private formatPainterSource: CellPos | null = null;
 
@@ -204,6 +206,14 @@ export class GridController {
     this.ensureCellVisible(p);
     this.scheduleRender();
     void this.notifySelection();
+  }
+
+  /** Top-left pixel of a cell inside the grid host, or null when it is scrolled out of view. */
+  cellScreenPos(r: number, c: number): { x: number; y: number } | null {
+    const layout = computeVisibleLayout(this.cache, this.state);
+    const row = layout.rows.find((s) => s.index === r);
+    const col = layout.cols.find((s) => s.index === c);
+    return row && col ? { x: col.pos, y: row.pos } : null;
   }
 
   getActiveSelection(): CellRange {
@@ -971,6 +981,10 @@ export class GridController {
             e.preventDefault();
             this.cb.onPrintRequested();
             return;
+          case "KeyG":
+            e.preventDefault();
+            this.cb.onGoToRequested();
+            return;
           case "Backquote":
             e.preventDefault();
             this.toggleShowFormulas();
@@ -1047,6 +1061,10 @@ export class GridController {
         case "F2":
           e.preventDefault();
           void this.beginEdit(this.state.active, null);
+          return;
+        case "F5":
+          e.preventDefault();
+          this.cb.onGoToRequested();
           return;
         case "F9":
           e.preventDefault();
@@ -1314,6 +1332,7 @@ export class GridController {
     const payload = await this.api.CopyRange(this.cache.sheetId, sel.r1, sel.c1, sel.r2, sel.c2);
     this.state.copyRange = sel;
     this.pendingCutRange = null;
+    this.lastCopySheetId = this.cache.sheetId;
     this.lastCopyOrigin = { r: sel.r1, c: sel.c1 };
     this.lastCopiedTSV = payload.tsv;
     this.lastCopiedRawTSV = payload.rawTsv ?? payload.tsv;
@@ -1389,6 +1408,52 @@ export class GridController {
       mode
     );
     this.handleMutation(resp);
+  }
+
+  /** Paste only formats or column widths of the range last copied inside OpenGrid. */
+  async pasteFromCopiedRange(mode: "formats" | "colwidths"): Promise<void> {
+    const src = this.state.copyRange;
+    if (!src || !this.lastCopySheetId) {
+      this.cb.onError("Сначала скопируйте ячейки в OpenGrid (Ctrl+C)");
+      return;
+    }
+    const n = normalizeRange(src);
+    const resp = await this.api.PasteFromRange(
+      this.lastCopySheetId, n.r1, n.c1, n.r2, n.c2,
+      this.cache.sheetId, this.state.active.r, this.state.active.c, mode
+    );
+    this.handleMutation(resp);
+  }
+
+  /** Paste formulas (not formats) of the range last copied inside OpenGrid, adjusting references. */
+  async pasteFormulas(): Promise<void> {
+    if (this.lastCopyOrigin === null) {
+      await this.pasteClipboard();
+      return;
+    }
+    const resp = await this.api.PasteTSV(
+      this.cache.sheetId,
+      this.state.active.r,
+      this.state.active.c,
+      this.lastCopiedRawTSV,
+      this.lastCopyOrigin.r,
+      this.lastCopyOrigin.c,
+      true
+    );
+    this.handleMutation(resp);
+  }
+
+  /** Select several ranges at once (Go To Special). The last range becomes the active one. */
+  selectRanges(ranges: CellRange[]): void {
+    const norm = ranges.map((r) => normalizeRange(r));
+    const last = norm.at(-1);
+    if (!last) return;
+    this.state.extraSelections = norm.slice(0, -1);
+    this.state.selection = last;
+    this.state.active = { r: last.r1, c: last.c1 };
+    this.ensureCellVisible(this.state.active);
+    this.scheduleRender();
+    void this.notifySelection();
   }
 
   private async readClipboardText(): Promise<string> {

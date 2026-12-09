@@ -271,7 +271,13 @@ type CellSnapshot struct {
 // ShiftRows inserts (delta > 0) or deletes (delta < 0) rows starting at atRow.
 // It returns any records overwritten/removed by a deletion (or pushed past MaxRows) for Undo support.
 func (g *SparseGrid) ShiftRows(atRow, delta int32) []CellSnapshot {
-	if delta == 0 || atRow < 0 || atRow >= coord.MaxRows {
+	return g.ShiftRowsBand(atRow, delta, 0, coord.MaxCols-1)
+}
+
+// ShiftRowsBand is ShiftRows restricted to columns [colLo, colHi]: cells outside the band stay put.
+// It implements Excel's "Insert cells → shift down" / "Delete cells → shift up".
+func (g *SparseGrid) ShiftRowsBand(atRow, delta, colLo, colHi int32) []CellSnapshot {
+	if delta == 0 || atRow < 0 || atRow >= coord.MaxRows || colLo > colHi {
 		return nil
 	}
 
@@ -279,7 +285,7 @@ func (g *SparseGrid) ShiftRows(atRow, delta int32) []CellSnapshot {
 	var removed []CellSnapshot
 
 	g.ForEach(func(ref coord.CellRef, rec CellRecord) bool {
-		if ref.Row < atRow {
+		if ref.Row < atRow || ref.Col < colLo || ref.Col > colHi {
 			return true
 		}
 		if delta < 0 && ref.Row < atRow-delta {
@@ -312,7 +318,13 @@ func (g *SparseGrid) ShiftRows(atRow, delta int32) []CellSnapshot {
 // ShiftCols inserts (delta > 0) or deletes (delta < 0) columns starting at atCol.
 // It returns any records removed or pushed past MaxCols for Undo support.
 func (g *SparseGrid) ShiftCols(atCol, delta int32) []CellSnapshot {
-	if delta == 0 || atCol < 0 || atCol >= coord.MaxCols {
+	return g.ShiftColsBand(atCol, delta, 0, coord.MaxRows-1)
+}
+
+// ShiftColsBand is ShiftCols restricted to rows [rowLo, rowHi]: cells outside the band stay put.
+// It implements Excel's "Insert cells → shift right" / "Delete cells → shift left".
+func (g *SparseGrid) ShiftColsBand(atCol, delta, rowLo, rowHi int32) []CellSnapshot {
+	if delta == 0 || atCol < 0 || atCol >= coord.MaxCols || rowLo > rowHi {
 		return nil
 	}
 
@@ -320,7 +332,7 @@ func (g *SparseGrid) ShiftCols(atCol, delta int32) []CellSnapshot {
 	var removed []CellSnapshot
 
 	g.ForEach(func(ref coord.CellRef, rec CellRecord) bool {
-		if ref.Col < atCol {
+		if ref.Col < atCol || ref.Row < rowLo || ref.Row > rowHi {
 			return true
 		}
 		if delta < 0 && ref.Col < atCol-delta {

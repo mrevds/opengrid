@@ -1,6 +1,7 @@
 package ast
 
 import (
+	"math"
 	"strings"
 
 	"opengrid/internal/core/coord"
@@ -35,10 +36,38 @@ const (
 	AxisCol
 )
 
+// ShiftBand limits a structural shift to cells whose coordinate on the perpendicular axis
+// lies in [Lo, Hi] (columns for a row shift, rows for a column shift). FullBand covers the whole sheet.
+type ShiftBand struct {
+	Lo, Hi int32
+}
+
+// FullBand is the band used by whole-row / whole-column inserts and deletes.
+var FullBand = ShiftBand{Lo: 0, Hi: math.MaxInt32}
+
+func (b ShiftBand) containsCell(ref coord.CellRef, axis StructuralAxis) bool {
+	p := ref.Col
+	if axis == AxisCol {
+		p = ref.Row
+	}
+	return p >= b.Lo && p <= b.Hi
+}
+
+func (b ShiftBand) containsSpan(start, end coord.CellRef, axis StructuralAxis) bool {
+	return b.containsCell(start, axis) && b.containsCell(end, axis)
+}
+
 // RewriteForStructuralEdit rewrites references targeting targetSheetName when count rows/cols
 // are inserted (delta > 0) or deleted (delta < 0) at index atIndex.
 // References inside deleted rows/cols become #REF!.
 func RewriteForStructuralEdit(expr Expr, formulaSheetName, targetSheetName string, axis StructuralAxis, atIndex, delta int32) (Expr, bool) {
+	return RewriteForBandShift(expr, formulaSheetName, targetSheetName, axis, atIndex, delta, FullBand)
+}
+
+// RewriteForBandShift is RewriteForStructuralEdit limited to band ("Insert/Delete cells" with shift):
+// a cell reference moves only when it lies inside the band; a range moves only when it lies
+// entirely inside the band on the perpendicular axis.
+func RewriteForBandShift(expr Expr, formulaSheetName, targetSheetName string, axis StructuralAxis, atIndex, delta int32, band ShiftBand) (Expr, bool) {
 	if expr == nil || delta == 0 {
 		return expr, false
 	}
@@ -51,7 +80,7 @@ func RewriteForStructuralEdit(expr Expr, formulaSheetName, targetSheetName strin
 
 	switch e := expr.(type) {
 	case *CellRefExpr:
-		if !matchesSheet(e.Ref.Sheet) {
+		if !matchesSheet(e.Ref.Sheet) || !band.containsCell(e.Ref.Ref, axis) {
 			return e, false
 		}
 		nextRef, deleted, changed := adjustCellRef(e.Ref, axis, atIndex, delta)
@@ -64,7 +93,7 @@ func RewriteForStructuralEdit(expr Expr, formulaSheetName, targetSheetName strin
 		return &CellRefExpr{Ref: nextRef}, true
 
 	case *SpillRefExpr:
-		if !matchesSheet(e.Ref.Sheet) {
+		if !matchesSheet(e.Ref.Sheet) || !band.containsCell(e.Ref.Ref, axis) {
 			return e, false
 		}
 		nextRef, deleted, changed := adjustCellRef(e.Ref, axis, atIndex, delta)
@@ -77,7 +106,7 @@ func RewriteForStructuralEdit(expr Expr, formulaSheetName, targetSheetName strin
 		return &SpillRefExpr{Ref: nextRef}, true
 
 	case *RangeExpr:
-		if !matchesSheet(e.Sheet) {
+		if !matchesSheet(e.Sheet) || !band.containsSpan(e.Start.Ref, e.End.Ref, axis) {
 			return e, false
 		}
 		ns, ne, deleted, changed := adjustRange(e.Start, e.End, axis, atIndex, delta)
@@ -90,22 +119,22 @@ func RewriteForStructuralEdit(expr Expr, formulaSheetName, targetSheetName strin
 		return &RangeExpr{Sheet: e.Sheet, Start: ns, End: ne}, true
 
 	case *UnaryExpr:
-		op, ch := RewriteForStructuralEdit(e.Operand, formulaSheetName, targetSheetName, axis, atIndex, delta)
+		op, ch := RewriteForBandShift(e.Operand, formulaSheetName, targetSheetName, axis, atIndex, delta, band)
 		if !ch {
 			return e, false
 		}
 		return &UnaryExpr{Op: e.Op, Postfix: e.Postfix, Operand: op}, true
 
 	case *BinaryExpr:
-		l, chL := RewriteForStructuralEdit(e.Left, formulaSheetName, targetSheetName, axis, atIndex, delta)
-		r, chR := RewriteForStructuralEdit(e.Right, formulaSheetName, targetSheetName, axis, atIndex, delta)
+		l, chL := RewriteForBandShift(e.Left, formulaSheetName, targetSheetName, axis, atIndex, delta, band)
+		r, chR := RewriteForBandShift(e.Right, formulaSheetName, targetSheetName, axis, atIndex, delta, band)
 		if !chL && !chR {
 			return e, false
 		}
 		return &BinaryExpr{Op: e.Op, Left: l, Right: r}, true
 
 	case *ParenExpr:
-		in, ch := RewriteForStructuralEdit(e.Inner, formulaSheetName, targetSheetName, axis, atIndex, delta)
+		in, ch := RewriteForBandShift(e.Inner, formulaSheetName, targetSheetName, axis, atIndex, delta, band)
 		if !ch {
 			return e, false
 		}
@@ -115,7 +144,7 @@ func RewriteForStructuralEdit(expr Expr, formulaSheetName, targetSheetName strin
 		anyChanged := false
 		nextArgs := make([]Expr, len(e.Args))
 		for i, a := range e.Args {
-			na, ch := RewriteForStructuralEdit(a, formulaSheetName, targetSheetName, axis, atIndex, delta)
+			na, ch := RewriteForBandShift(a, formulaSheetName, targetSheetName, axis, atIndex, delta, band)
 			nextArgs[i] = na
 			if ch {
 				anyChanged = true
@@ -127,11 +156,11 @@ func RewriteForStructuralEdit(expr Expr, formulaSheetName, targetSheetName strin
 		return &CallExpr{Name: e.Name, Args: nextArgs}, true
 
 	case *InvokeExpr:
-		callee, chC := RewriteForStructuralEdit(e.Callee, formulaSheetName, targetSheetName, axis, atIndex, delta)
+		callee, chC := RewriteForBandShift(e.Callee, formulaSheetName, targetSheetName, axis, atIndex, delta, band)
 		anyChanged := chC
 		nextArgs := make([]Expr, len(e.Args))
 		for i, a := range e.Args {
-			na, ch := RewriteForStructuralEdit(a, formulaSheetName, targetSheetName, axis, atIndex, delta)
+			na, ch := RewriteForBandShift(a, formulaSheetName, targetSheetName, axis, atIndex, delta, band)
 			nextArgs[i] = na
 			if ch {
 				anyChanged = true
@@ -146,7 +175,7 @@ func RewriteForStructuralEdit(expr Expr, formulaSheetName, targetSheetName strin
 		anyChanged := false
 		nextParts := make([]Expr, len(e.Parts))
 		for i, p := range e.Parts {
-			np, ch := RewriteForStructuralEdit(p, formulaSheetName, targetSheetName, axis, atIndex, delta)
+			np, ch := RewriteForBandShift(p, formulaSheetName, targetSheetName, axis, atIndex, delta, band)
 			nextParts[i] = np
 			if ch {
 				anyChanged = true

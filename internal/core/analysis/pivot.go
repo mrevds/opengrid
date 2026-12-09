@@ -102,6 +102,26 @@ func (a *accumulator) result(fn AggFunc) value.Value {
 	}
 }
 
+// DateOf interprets v as a calendar date: an Excel serial number (1900 system) or
+// text in ISO / Russian / US layouts. It reports false for anything else.
+func DateOf(v value.Value) (time.Time, bool) {
+	switch v.Kind {
+	case value.KindNumber:
+		if v.Num >= 1 && v.Num < 2958466 {
+			epoch := time.Date(1899, 12, 30, 0, 0, 0, 0, time.UTC)
+			return epoch.AddDate(0, 0, int(math.Floor(v.Num))), true
+		}
+	case value.KindString:
+		s := strings.TrimSpace(v.Str)
+		for _, layout := range []string{"2006-01-02", "02.01.2006", "2006/01/02", "01/02/2006"} {
+			if parsed, err := time.Parse(layout, s); err == nil {
+				return parsed, true
+			}
+		}
+	}
+	return time.Time{}, false
+}
+
 func formatDateGroupKey(v value.Value, mode string) string {
 	if mode == "" {
 		s := v.DisplayString()
@@ -110,25 +130,7 @@ func formatDateGroupKey(v value.Value, mode string) string {
 		}
 		return s
 	}
-	var dt time.Time
-	var ok bool
-	switch v.Kind {
-	case value.KindNumber:
-		if v.Num >= 1 && v.Num < 2958466 {
-			epoch := time.Date(1899, 12, 30, 0, 0, 0, 0, time.UTC)
-			dt = epoch.AddDate(0, 0, int(math.Floor(v.Num)))
-			ok = true
-		}
-	case value.KindString:
-		s := strings.TrimSpace(v.Str)
-		for _, layout := range []string{"2006-01-02", "02.01.2006", "2006/01/02", "01/02/2006"} {
-			if parsed, err := time.Parse(layout, s); err == nil {
-				dt = parsed
-				ok = true
-				break
-			}
-		}
-	}
+	dt, ok := DateOf(v)
 	if !ok {
 		s := v.DisplayString()
 		if s == "" {
