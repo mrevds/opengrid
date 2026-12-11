@@ -412,7 +412,7 @@ func (a *App) SaveEncryptedDialog(password string) (dto.MutationResponse, error)
 		Title:            "Save Encrypted Workbook",
 		DefaultFilename:  "protected.xlsx",
 		Filters: []wailsruntime.FileFilter{
-			{DisplayName: "Excel Workbook (*.xlsx)", Pattern: "*.xlsx"},
+			{DisplayName: "Книга Excel (*.xlsx)", Pattern: "*.xlsx"},
 		},
 	})
 	if err != nil || path == "" {
@@ -442,7 +442,7 @@ func (a *App) OpenEncryptedDialog(password string) (dto.MutationResponse, error)
 		DefaultDirectory: a.dialogDir(),
 		Title:            "Open Encrypted Workbook",
 		Filters: []wailsruntime.FileFilter{
-			{DisplayName: "Excel Workbook (*.xlsx)", Pattern: "*.xlsx"},
+			{DisplayName: "Книга Excel (*.xlsx)", Pattern: "*.xlsx"},
 		},
 	})
 	if err != nil || path == "" {
