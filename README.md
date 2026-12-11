@@ -54,6 +54,37 @@ frontend/src/           Zero-framework TypeScript + HTML5 Canvas grid & Excel Ri
 packaging/              Linux (.desktop, MIME, nfpm .deb) & macOS (.app Info.plist + build script)
 ```
 
+## Install
+
+Ready-made builds: Go, Node.js and other build tools are **not** needed.
+
+**macOS, Linux**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/mrevds/opengrid/main/scripts/install.sh | bash
+```
+
+Options go after `bash -s --`, for example `... | bash -s -- --system --deps`:
+`--version 0.2.0` (a specific release), `--system` (Linux: for all users, into `/opt`), `--deps` (Linux: install GTK 3 and WebKitGTK 4.1).
+
+- Update: `opengrid-update` (`--check` only tells whether there is a new version). The app also checks it: File → «Проверить обновления».
+- Uninstall: `opengrid-uninstall` (settings and version history are kept; `--purge` removes them too).
+- Linux needs the system libraries `libgtk-3-0` and `libwebkit2gtk-4.1-0`; `.deb` and `.rpm` packages are on the releases page as well.
+
+**Windows 10/11** (PowerShell)
+
+```powershell
+irm https://raw.githubusercontent.com/mrevds/opengrid/main/scripts/install.ps1 | iex
+```
+
+Run it again to update. Uninstall: Settings → Apps → OpenGrid.
+
+Every download is checked against `SHA256SUMS` from the release. The macOS build is ad-hoc signed (not notarized), so the installer clears the quarantine flag of `OpenGrid.app` only.
+
+### Making a release
+
+Push a tag: `git tag v0.2.0 && git push origin v0.2.0`. The `Release` workflow builds a universal macOS app (`.zip`, `.dmg`), Linux `amd64`/`arm64` (`.tar.gz`, `.deb`, `.rpm`) and Windows (`.zip`), writes `SHA256SUMS` and publishes the GitHub release. Locally: `make release VERSION=0.2.0` builds the archives for the current OS into `dist/`.
+
 ## Building & Running
 
 ### Prerequisites

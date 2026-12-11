@@ -1,19 +1,25 @@
+# Built by packaging/build_release.sh with NFPM_VERSION and NFPM_ARCH set.
 name: opengrid
-arch: amd64
+arch: ${NFPM_ARCH}
 platform: linux
-version: 0.1.0
+version: ${NFPM_VERSION}
 section: editors
 priority: optional
-maintainer: OpenGrid Contributors <maintainers@opengrid.dev>
+maintainer: mrevds <mrevds@users.noreply.github.com>
 description: |
-  OpenGrid - Fast open-source desktop spreadsheet editor
-  Built with a pure Go formula/storage engine and a 60 FPS HTML5 Canvas UI.
-homepage: https://github.com/opengrid/opengrid
+  OpenGrid - fast open-source desktop spreadsheet editor.
+  Opens and saves .xlsx, .xls, .ods and CSV; Russian and English formulas.
+homepage: https://github.com/mrevds/opengrid
 license: MIT
 
 depends:
-  - libgtk-3-0
-  - libwebkit2gtk-4.1-0
+  - libgtk-3-0 | gtk3
+  - libwebkit2gtk-4.1-0 | webkit2gtk4.1
+overrides:
+  rpm:
+    depends:
+      - gtk3
+      - webkit2gtk4.1
 
 contents:
   - src: ./build/bin/opengrid
@@ -29,3 +35,4 @@ contents:
 
 scripts:
   postinstall: ./packaging/linux/postinstall.sh
+  postremove: ./packaging/linux/postinstall.sh

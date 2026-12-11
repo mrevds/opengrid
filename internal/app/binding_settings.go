@@ -10,16 +10,20 @@ import (
 
 	"opengrid/internal/app/dto"
 	"opengrid/internal/app/settings"
+	"opengrid/internal/core/numfmt"
 	"opengrid/internal/core/style"
 )
 
 // About information shown in File → About.
 const (
 	appName      = "OpenGrid"
-	appVersion   = "0.1.0"
 	appDeveloper = "mrevds"
 	appRepoURL   = "https://github.com/mrevds/opengrid"
 )
+
+// appVersion is set by release builds:
+// -ldflags "-X opengrid/internal/app.appVersion=1.2.3".
+var appVersion = "0.1.0"
 
 // GetSettings returns the current user preferences.
 func (a *App) GetSettings() settings.Settings {
@@ -58,6 +62,7 @@ func (a *App) OpenRepoPage() error {
 // applyCalcSettingsLocked sets calculation mode and iteration on the current engine;
 // switching back to automatic recalculates the workbook like Excel does.
 func (a *App) applyCalcSettingsLocked() {
+	numfmt.SetRussianDisplay(a.settings.NumberLocale == settings.LocaleRU)
 	wasManual := !a.engine.AutoRecalc
 	a.engine.AutoRecalc = !a.settings.ManualCalc
 	iterChanged := a.engine.Iterative != a.settings.Iterative ||
@@ -105,25 +110,12 @@ func (a *App) dialogDir() string {
 }
 
 // ListRecentFiles returns the File page's recent list, newest first.
-func (a *App) ListRecentFiles() []dto.RecentFileDTO {
-	out := []dto.RecentFileDTO{}
-	for _, e := range a.recent.List() {
-		_, err := os.Stat(e.Path)
-		out = append(out, dto.RecentFileDTO{
-			Path:     e.Path,
-			Name:     filepath.Base(e.Path),
-			Folder:   filepath.Dir(e.Path),
-			OpenedAt: e.OpenedAt.Format(time.RFC3339),
-			Missing:  err != nil,
-		})
-	}
-	return out
-}
+func (a *App) ListRecentFiles() []dto.RecentFileDTO { return a.recentDTOs() }
 
 // RemoveRecentFile drops one entry from the recent list.
 func (a *App) RemoveRecentFile(path string) error { return a.recent.Remove(path) }
 
-// ClearRecentFiles empties the recent list.
+// ClearRecentFiles removes all unpinned files from the recent list.
 func (a *App) ClearRecentFiles() error { return a.recent.Trim(0) }
 
 // GetWorkbookInfo describes the open workbook for the File page.

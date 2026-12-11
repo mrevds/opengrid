@@ -1,9 +1,9 @@
 import type { BackendAPI } from "../bridge/api";
 import type {
+  DataImportResult,
   UserSettings,
   CellStyle,
   ChartType,
-  FindMatchDTO,
   MutationResponse,
   PageSetup,
   PivotRequest,
@@ -15,8 +15,17 @@ import type {
   StylePatch,
   WorkbookMeta
 } from "../bridge/types";
-import { cellToA1, colToName, parseA1 } from "../grid/coords";
-import { GridController } from "../grid/GridController";
+import { FindBar } from "./FindBar";
+import { openOptionsModal } from "./OptionsModal";
+import { openUpdateDialog } from "./UpdateDialog";
+import { openColumnProfileModal, openRegexSplitModal, openRegressionModal } from "./AnalyticsDialogs";
+import { startTour, TOUR_STEPS } from "./OnboardingTour";
+import { renderVersionsPane } from "./VersionsPane";
+import { renderStatItems, statItems } from "./StatusStats";
+import { openCommandPalette, type PaletteCommand } from "./CommandPalette";
+import { openShortcutSheet } from "./ShortcutSheet";
+import { cellToA1, colToName, parseA1, type CellRange } from "../grid/coords";
+import { GridController, type ShortcutAction } from "../grid/GridController";
 import { ChartOverlay } from "./ChartOverlay";
 import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
 import { FilterPopup } from "./FilterPopup";
@@ -24,17 +33,22 @@ import { DEFAULT_OFFICE_FONTS } from "./fonts";
 import { renderSettingsPane } from "./SettingsPane";
 import { renderBackstageHome } from "./BackstageHome";
 import {
+  openAccountingTemplatesModal,
   openAdvancedFilterModal,
   openCSVImportModal,
   openConsolidateModal,
   openDataTableModal,
+  openFillSeriesModal,
   openForecastSheetModal,
+  openReconcileModal,
   openScenarioManagerModal,
-  openSolverModal
+  openSolverModal,
+  openSpellcheckModal,
+  openWorkbookStatsModal
 } from "./DataDialogs";
 import { getActiveFormulaHintParts } from "./FormulaSignatures";
 import { ImageOverlay } from "./ImageOverlay";
-import { openHeaderFooterModal, openSymbolModal } from "./InsertDialogs";
+import { openHeaderFooterModal, openPivotSlicerModal, openSymbolModal } from "./InsertDialogs";
 import { WORDART, openRecommendedChartsDialog, openRecommendedPivotsDialog } from "./InsertGallery";
 import { ObjectsOverlay } from "./ObjectsOverlay";
 import { shapeDefaultSize } from "./ShapeGeometry";
@@ -42,6 +56,7 @@ import {
   openCreateNamesModal,
   openEvaluateFormulaModal,
   openFormatCellsModal,
+  openConfirmModal,
   openInputModal,
   openInsertFunctionModal,
   openMultiSortModal,
@@ -85,6 +100,7 @@ export class AppShell {
   private fontFamilies: string[] = [...DEFAULT_OFFICE_FONTS];
   private activeStyle: CellStyle = {};
   private traceActive = false;
+  private sheetBackground = "";
 
   private nameBox!: HTMLInputElement;
   private formulaInput!: HTMLInputElement;
@@ -95,10 +111,7 @@ export class AppShell {
   private statusStats!: HTMLSpanElement;
   private zoomSlider!: HTMLInputElement;
   private zoomLabel!: HTMLSpanElement;
-  private findBar!: HTMLDivElement;
-  private findInput!: HTMLInputElement;
-  private replaceInput!: HTMLInputElement;
-  private findStatus!: HTMLSpanElement;
+  private findBar!: FindBar;
   private toastEl!: HTMLDivElement;
   private loadingOverlay!: HTMLDivElement;
   private loadingTitle!: HTMLDivElement;
@@ -107,8 +120,6 @@ export class AppShell {
   private loadingPct!: HTMLSpanElement;
   private recoveryBanner!: HTMLDivElement;
   private imgInput!: HTMLInputElement;
-  private findHits: FindMatchDTO[] = [];
-  private findHitIdx = 0;
 
   constructor(root: HTMLElement, api: BackendAPI) {
     this.root = root;
@@ -133,10 +144,25 @@ export class AppShell {
 
     this.renderLayout();
     this.ribbon.setFontFamilies(this.fontFamilies);
+    // Global shortcuts that work wherever focus is (capture phase, before the grid sees them).
+    window.addEventListener("keydown", (e) => {
+      const mod = this.platform.primaryModifier === "Meta" ? e.metaKey : e.ctrlKey;
+      if ((mod && e.shiftKey && e.code === "KeyP") || (e.altKey && !mod && e.code === "KeyQ")) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.openCommandPalette();
+      } else if (e.key === "F1" && !mod) {
+        e.preventDefault();
+        openShortcutSheet(this.platform.primaryModifier);
+      }
+    }, true);
     this.systemDark.addEventListener("change", () => {
       if (this.settings?.theme === "system") this.applyTheme();
     });
     await this.loadSettings();
+    if (this.settings && !this.settings.tourDone) {
+      window.setTimeout(() => { this.showTour(); }, 400);
+    }
     void this.api.GetAbout().then((info) => { this.ribbon.setAbout(info); }, () => undefined);
     this.syncMeta(meta);
     this.grid.setSheet(meta.activeSheetId);
@@ -228,6 +254,7 @@ export class AppShell {
       onSaveAs: () => { void this.saveFile(true); },
       onPrint: () => { this.printSheet(); },
       onSettings: (host) => { void this.openSettings(host); },
+      onCheckUpdates: () => { void this.checkUpdates(); },
       onOpenRepo: () => { this.api.OpenRepoPage().catch((err: unknown) => { this.showToast(String(err)); }); },
       onUndo: () => { void this.api.Undo().then((r) => { this.afterMutation(r); }); },
       onRedo: () => { void this.api.Redo().then((r) => { this.afterMutation(r); }); },
@@ -242,7 +269,7 @@ export class AppShell {
       onOpenMultiSort: () => { void this.openMultiSort(); },
       onAdjustDecimals: (delta) => { this.adjustDecimals(delta); },
       onClearFormatting: () => {
-        const s = this.grid.getActiveSelection();
+        const s = this.grid.getFullSelection();
         void this.api.ClearFormatting(this.meta.activeSheetId, s.r1, s.c1, s.r2, s.c2).then((r) => {
           this.afterMutation(r);
         });
@@ -302,6 +329,65 @@ export class AppShell {
       onForecastSheet: () => { void this.openForecastSheet(); },
       onSolver: () => { this.openSolver(); },
       onImportCSV: () => { void this.openImportCSV(); },
+      onImport1CBank: () => {
+        void this.api
+          .Import1CBankDialog()
+          .then((res) => {
+            if (!res.sheetId) return;
+            this.afterMutation(res.mutation);
+            this.showToast(`Выписка 1С: импортировано ${String(res.transactionCount)} операций`);
+          })
+          .catch((err: unknown) => { this.showToast(String(err)); });
+      },
+      on1CReport: () => { void this.open1CReport(); },
+      onImportData: () => {
+        this.api.ImportDataDialog().then((r) => { this.afterDataImport(r); }, (e: unknown) => { this.showToast(String(e)); });
+      },
+      onImportURL: () => { this.openImportURL(); },
+      onProfileColumn: () => { void this.openProfile(); },
+      onFixTypes: () => { void this.fixTypes(); },
+      onRegexSplit: () => { this.openRegexSplit(); },
+      onDescriptiveStats: () => { void this.openDescriptiveStats(); },
+      onRegression: () => { this.openRegression(); },
+      onImportEDOXML: () => {
+        void this.api
+          .ImportEDOXMLDialog()
+          .then((res) => {
+            if (!res.sheetId) return;
+            this.afterMutation(res.mutation);
+            this.showToast(`${res.docKind}: импортировано ${String(res.itemCount)} поз.`);
+          })
+          .catch((err: unknown) => { this.showToast(String(err)); });
+      },
+      onReconcileSheets: () => {
+        openReconcileModal(this.meta.sheets, this.meta.activeSheetId, (req) => {
+          void this.api
+            .ReconcileSheets(req)
+            .then((res) => {
+              this.afterMutation(res.mutation);
+              this.showToast(
+                `Акт сверки: совпало ${String(res.matchedCount)}, расхождений ${String(res.diffCount)}, слева ${String(res.leftOnlyCount)}, справа ${String(res.rightOnlyCount)}`
+              );
+            })
+            .catch((err: unknown) => { this.showToast(String(err)); });
+        });
+      },
+      onOpenTemplates: () => {
+        void this.api
+          .ListAccountingTemplates()
+          .then((list) => {
+            openAccountingTemplatesModal(list, (id) => {
+              void this.api
+                .InsertAccountingTemplate(id)
+                .then((r) => {
+                  this.afterMutation(r);
+                  this.showToast("Шаблон добавлен новым листом");
+                })
+                .catch((err: unknown) => { this.showToast(String(err)); });
+            });
+          })
+          .catch((err: unknown) => { this.showToast(String(err)); });
+      },
       onInsertImage: () => { this.imgInput.click(); },
       onInsertSparkline: (t) => { this.promptSparkline(t); },
       onInsertHyperlink: () => { this.grid.promptHyperlink(); },
@@ -318,6 +404,26 @@ export class AppShell {
       onToggleShowFormulas: () => this.grid.toggleShowFormulas(),
       onToggleGridlines: () => this.grid.toggleGridlines(),
       onToggleHeaders: () => this.grid.toggleHeaders(),
+      onToggleFormulaBar: () => {
+        const next = this.formulaBarEl.style.display === "none";
+        this.formulaBarEl.style.display = next ? "" : "none";
+        if (this.settings) void this.updateSettings({ showFormulaBar: next });
+        return next;
+      },
+      onToggleStatusBar: () => {
+        const next = this.statusBarEl.style.display === "none";
+        this.statusBarEl.style.display = next ? "" : "none";
+        if (this.settings) void this.updateSettings({ showStatusBar: next });
+        return next;
+      },
+      onSetPageBreakMode: (on) => {
+        this.grid.setPageBreakMode(on);
+        if (on) {
+          void this.api.GetPageSetup(this.meta.activeSheetId).then((ps) => {
+            this.grid.setPageSetup(ps);
+          });
+        }
+      },
       onToggleTrace: () => {
         this.traceActive = !this.traceActive;
         if (!this.traceActive) this.grid.setTrace(null);
@@ -358,18 +464,48 @@ export class AppShell {
           this.showToast("Выделенные ячейки разблокированы для ввода");
         });
       },
+      onToggleProtectWorkbook: () => {
+        const next = !this.meta.workbookProtected;
+        void this.api
+          .SetWorkbookProtected(next)
+          .then((r) => {
+            this.afterMutation(r);
+            this.showToast(next ? "Структура книги защищена" : "Защита структуры книги снята");
+          })
+          .catch((err: unknown) => { this.showToast(String(err)); });
+      },
+      onSpellcheck: () => { this.openSpellcheck(); },
+      onWorkbookStats: () => { void this.openWorkbookStats(); },
+      onNavigateComment: (delta) => { void this.navigateComment(delta); },
+      onToggleShowAllComments: () => this.grid.toggleShowAllComments(),
+      onDeleteAllComments: () => {
+        void this.api
+          .DeleteAllComments(this.meta.activeSheetId)
+          .then((r) => {
+            this.afterMutation(r);
+            this.showToast("Все примечания на листе удалены");
+          })
+          .catch((err: unknown) => { this.showToast(String(err)); });
+      },
       onFreezeAtActive: () => { this.freezeAtActive(); },
       onFreezeTopRow: () => {
         void this.api.SetFreezePanes(this.meta.activeSheetId, 1, 0).then((r) => { this.afterMutation(r); });
       },
+      onFreezeFirstCol: () => {
+        void this.api.SetFreezePanes(this.meta.activeSheetId, 0, 1).then((r) => { this.afterMutation(r); });
+      },
       onUnfreeze: () => {
         void this.api.SetFreezePanes(this.meta.activeSheetId, 0, 0).then((r) => { this.afterMutation(r); });
       },
+      onToggleSplitWindow: () => this.grid.toggleSplitWindow(),
       onZoomDelta: (d) => { this.grid.setZoom(this.grid.state.zoom + d); },
       onZoomReset: () => { this.grid.setZoom(1); },
+      onZoomToSelection: () => { this.grid.zoomToSelection(); },
       onOpenPanel: (k) => { this.sidePanels.open(k); },
       onSelectPalette: (pal) => { void this.updateSettings({ palette: pal }); },
       onBackstageShow: (host) => { void this.renderBackstage(host); },
+      onVersions: (host) => { void this.renderVersions(host); },
+      onNewWindow: () => { this.api.OpenInNewWindow("").catch((e: unknown) => { this.showToast(String(e)); }); },
       onToggleTheme: () => { this.toggleTheme(); }
     });
     shell.appendChild(this.ribbon.element);
@@ -449,8 +585,9 @@ export class AppShell {
         e.preventDefault();
         this.acList.style.display = "none";
         this.formulaHint.style.display = "none";
+        const fillAll = e.ctrlKey || e.metaKey;
         const [dr, dc] = this.grid.enterStep(e.shiftKey);
-        void this.grid.commitExternalFormulaBar(this.formulaInput.value, dr, dc).then(() => {
+        void this.grid.commitExternalFormulaBar(this.formulaInput.value, dr, dc, fillAll).then(() => {
           void this.refreshCharts();
         });
       } else if (e.key === "Escape") {
@@ -475,51 +612,22 @@ export class AppShell {
     shell.appendChild(formulaRow);
 
     // 3. Find & Replace Bar
-    this.findBar = document.createElement("div");
-    this.findBar.className = "og-find-bar";
-    this.findBar.style.display = "none";
-
-    this.findInput = document.createElement("input");
-    this.findInput.placeholder = "Найти...";
-    this.replaceInput = document.createElement("input");
-    this.replaceInput.placeholder = "Заменить на...";
-    this.findStatus = document.createElement("span");
-    this.findStatus.className = "og-find-status";
-
-    const runFind = (): void => {
-      void this.api.FindInSheet(this.meta.activeSheetId, this.findInput.value, false, false).then((hits) => {
-        const list = Array.isArray(hits) ? hits : [];
-        this.findHits = list;
-        this.findHitIdx = 0;
-        this.findStatus.textContent = `Найдено: ${String(list.length)}`;
-        if (list[0]) this.grid.jumpTo(list[0].ref);
-      });
-    };
-    this.findInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") runFind();
-      else if (e.key === "Escape") this.findBar.style.display = "none";
-    });
-
-    const nextBtn = this.btn("Далее", "Следующее совпадение", () => {
-      if (this.findHits.length === 0) {
-        runFind();
-        return;
-      }
-      this.findHitIdx = (this.findHitIdx + 1) % this.findHits.length;
-      const hit = this.findHits[this.findHitIdx];
-      if (hit) this.grid.jumpTo(hit.ref);
-    });
-    const replaceAllBtn = this.btn("Заменить все", "Заменить все совпадения", () => {
-      void this.api
-        .ReplaceInSheet(this.meta.activeSheetId, this.findInput.value, this.replaceInput.value, false, false)
-        .then((r) => {
-          this.afterMutation(r);
-          runFind();
+    this.findBar = new FindBar(this.api, {
+      getSheetId: () => this.meta.activeSheetId,
+      jump: (hit) => {
+        if (hit.sheetId === this.meta.activeSheetId) {
+          this.grid.jumpTo(hit.ref);
+          return;
+        }
+        void this.api.SwitchSheet(hit.sheetId).then((resp) => {
+          this.afterMutation(resp);
+          this.grid.jumpTo(hit.ref);
         });
+      },
+      afterMutation: (r) => { this.afterMutation(r); },
+      focusGrid: () => { this.grid.focus(); }
     });
-    const closeFind = this.btn("✕", "Закрыть", () => { this.findBar.style.display = "none"; });
-    this.findBar.append(this.findInput, this.replaceInput, nextBtn, replaceAllBtn, this.findStatus, closeFind);
-    shell.appendChild(this.findBar);
+    shell.appendChild(this.findBar.el);
 
     // 4. Main Workspace (Grid + Dockable Side Drawer)
     const workspace = document.createElement("div");
@@ -596,9 +704,9 @@ export class AppShell {
     this.zoomSlider = document.createElement("input");
     this.zoomSlider.type = "range";
     this.zoomSlider.className = "og-zoom-slider";
-    this.zoomSlider.min = "50";
-    this.zoomSlider.max = "200";
-    this.zoomSlider.step = "10";
+    this.zoomSlider.min = "25";
+    this.zoomSlider.max = "400";
+    this.zoomSlider.step = "5";
     this.zoomSlider.value = "100";
     this.zoomSlider.addEventListener("input", () => {
       this.grid.setZoom(Number(this.zoomSlider.value) / 100);
@@ -670,6 +778,12 @@ export class AppShell {
       },
       onGeometryChange: (chartId, x, y, w, h) => {
         void this.api.UpdateChartGeometry(this.meta.activeSheetId, chartId, x, y, w, h);
+      },
+      onUpdateOptions: (chartId, title, chartType, showDataLabels, showTrendline, secondaryAxis) => {
+        void this.api
+          .UpdateChartOptions(this.meta.activeSheetId, chartId, title, chartType, showDataLabels, showTrendline, secondaryAxis)
+          .then((r) => { this.afterMutation(r); })
+          .catch((err: unknown) => { this.showToast(String(err)); });
       }
     });
 
@@ -691,8 +805,16 @@ export class AppShell {
     };
     this.objects = new ObjectsOverlay(gridHost, {
       onShapeGeometry: (id, x, y, w, h) => { void this.api.UpdateShapeGeometry(this.meta.activeSheetId, id, x, y, w, h); },
+      onShapesMove: (moves) => { void this.api.MoveShapes(this.meta.activeSheetId, moves); },
       onShapeEdit: (spec) => { objErr(this.api.UpdateShape(this.meta.activeSheetId, spec)); },
       onShapeDelete: (id) => { objErr(this.api.DeleteShape(this.meta.activeSheetId, id)); },
+      onShapesDelete: (ids) => { objErr(this.api.DeleteShapes(this.meta.activeSheetId, ids)); },
+      onShapeArrange: (ids, action) => { objErr(this.api.ArrangeShapes(this.meta.activeSheetId, ids, action)); },
+      onShapeGroup: (ids, ungroup) => {
+        objErr(ungroup
+          ? this.api.UngroupShapes(this.meta.activeSheetId, ids)
+          : this.api.GroupShapes(this.meta.activeSheetId, ids));
+      },
       onSlicerGeometry: (id, x, y, w, h) => { void this.api.UpdateSlicerGeometry(this.meta.activeSheetId, id, x, y, w, h); },
       onSlicerSelect: (id, values) => { objErr(this.api.SetSlicerSelection(this.meta.activeSheetId, id, values)); },
       onTimelinePeriod: (id, from, to, level) => {
@@ -737,9 +859,14 @@ export class AppShell {
         onOpenRequested: () => { void this.openFile(); },
         onFindRequested: () => { this.toggleFindBar(); },
         onGoToRequested: () => { this.promptGoTo(); },
+        onSpellcheckRequested: () => { this.openSpellcheck(); },
         onPrintRequested: () => { this.printSheet(); },
         onFormatCellsRequested: () => { this.openFormatCells(); },
         onFlashFillRequested: () => { void this.runFlashFill(); },
+        onShortcut: (a) => { this.runShortcut(a); },
+        onModeText: (t) => {
+          this.statusMode.textContent = t || (this.meta.autoRecalc ? "Готово" : "Ручной пересчёт (F9)");
+        },
         onFilterHeaderClicked: (col, sx, sy) => {
           void this.filterPopup.open(this.meta.activeSheetId, col, sx, sy);
         },
@@ -749,10 +876,242 @@ export class AppShell {
           this.images.setViewport(vp);
           this.objects.setViewport(vp);
         },
+        onPageSetupChange: (ps) => {
+          this.ribbon.syncPageSetup(ps);
+          this.showToast("Разрыв страницы обновлён");
+        },
+        onSplitChange: (active) => {
+          this.ribbon.syncViewFlags({ splitWindow: active });
+        },
         onError: (msg) => { this.showToast(msg); }
       },
       this.platform.primaryModifier
     );
+  }
+
+  /** Keyboard shortcuts forwarded by the grid. */
+  private runShortcut(a: ShortcutAction): void {
+    const f = this.activeStyle.font;
+    if (typeof a === "object") {
+      this.patchStyle({ numFmt: a.numFmt });
+      return;
+    }
+    switch (a) {
+      case "bold": this.patchStyle({ bold: !f?.bold }); return;
+      case "italic": this.patchStyle({ italic: !f?.italic }); return;
+      case "strike": this.patchStyle({ strikethrough: !f?.strikethrough }); return;
+      case "underline": {
+        const hasU = Boolean(f?.underline || f?.underlineStyle);
+        this.patchStyle({ underline: !hasU, underlineStyle: hasU ? "" : "single" });
+        return;
+      }
+      case "nextSheet":
+      case "prevSheet": {
+        const tabs = this.meta.sheets.filter((t) => !t.hidden);
+        const i = tabs.findIndex((t) => t.id === this.meta.activeSheetId);
+        const next = tabs[(i + (a === "nextSheet" ? 1 : -1) + tabs.length) % tabs.length];
+        if (next && next.id !== this.meta.activeSheetId) {
+          void this.api.SwitchSheet(next.id).then((r) => { this.afterMutation(r); });
+        }
+        return;
+      }
+      case "newSheet":
+        void this.api.AddSheet("").then((r) => { this.afterMutation(r); });
+        return;
+      case "newWorkbook":
+        void this.newWorkbook();
+        return;
+      case "findReplace":
+        this.findBar.show(true);
+        return;
+      case "commandPalette":
+        this.openCommandPalette();
+        return;
+      case "comment": {
+        const act = this.grid.getActiveCell();
+        const sid = this.meta.activeSheetId;
+        openInputModal({
+          title: "Примечание к ячейке",
+          label: "Текст примечания (пусто — удалить):",
+          initialValue: this.grid.getCommentAt(act.r, act.c),
+          onConfirm: (next) => {
+            void this.api.SetComment(sid, act.r, act.c, next).then((r) => { this.afterMutation(r); });
+          }
+        });
+        return;
+      }
+    }
+  }
+
+  private async checkUpdates(): Promise<void> {
+    try {
+      const info = await this.api.CheckForUpdates();
+      openUpdateDialog(info, {
+        onCopy: (text) => {
+          navigator.clipboard.writeText(text).then(() => { this.showToast("Команда скопирована"); }, () => { this.showToast("Не удалось скопировать"); });
+        },
+        onOpenRelease: (url) => { this.api.OpenReleasesPage(url).catch((e: unknown) => { this.showToast(String(e)); }); }
+      });
+    } catch (err) {
+      this.showToast(String(err));
+    }
+  }
+
+  private afterDataImport(r: DataImportResult): void {
+    if (!r.sheetName) return;
+    this.afterMutation(r.mutation);
+    const where = r.path ? ` (из «${r.path}»)` : "";
+    this.showToast(`«${r.sheetName}»: ${String(r.rows)} строк × ${String(r.cols)} столбцов${where}`);
+  }
+
+  private openImportURL(): void {
+    openInputModal({
+      title: "Данные из интернета",
+      label: "Ссылка на JSON, XML или CSV. Для Google Таблиц — обычная ссылка, доступ «Все, у кого есть ссылка».",
+      placeholder: "https://…",
+      confirmLabel: "Загрузить",
+      onConfirm: (link) => {
+        if (!link.trim()) return;
+        this.showToast("Загрузка…");
+        this.api.ImportFromURL(link).then((r) => { this.afterDataImport(r); }, (e: unknown) => { this.showToast(String(e)); });
+      }
+    });
+  }
+
+  private async openProfile(): Promise<void> {
+    const s = this.grid.getActiveSelection();
+    try {
+      const p = await this.api.ProfileColumn(this.meta.activeSheetId, s.r1, s.c1, s.r2, s.c1);
+      openColumnProfileModal(p, {
+        locale: this.settings?.numberLocale === "ru" ? "ru" : "en",
+        onFixTypes: () => {
+          void this.fixTypes({ r1: p.firstRow - 1, c1: s.c1, r2: p.lastRow - 1, c2: s.c1 });
+        }
+      }, () => { this.grid.focus(); });
+    } catch (err) {
+      this.showToast(String(err));
+    }
+  }
+
+  private async fixTypes(range?: CellRange): Promise<void> {
+    const s = range ?? this.grid.getActiveSelection();
+    try {
+      const r = await this.api.FixTypes(this.meta.activeSheetId, s.r1, s.c1, s.r2, s.c2);
+      this.afterMutation(r.mutation);
+      const parts: string[] = [];
+      if (r.numbers) parts.push(`чисел: ${String(r.numbers)}`);
+      if (r.dates) parts.push(`дат: ${String(r.dates)}`);
+      if (r.trimmed) parts.push(`убраны пробелы: ${String(r.trimmed)}`);
+      this.showToast(parts.length ? `Исправлено — ${parts.join(", ")}` : "Нечего исправлять: текстовых чисел и дат нет");
+    } catch (err) {
+      this.showToast(String(err));
+    }
+  }
+
+  private openRegexSplit(): void {
+    const s = this.grid.getActiveSelection();
+    const sample = this.grid.getCellDisplay(s.r1, s.c1);
+    openRegexSplitModal(colToName(s.c1), sample, async (v) => {
+      const m = await this.api.RegexSplitColumn({ sheetId: this.meta.activeSheetId, col: s.c1, r1: s.r1, r2: s.r2, pattern: v.pattern, mode: v.mode });
+      this.afterMutation(m);
+    }, () => { this.grid.focus(); });
+  }
+
+  private async openDescriptiveStats(): Promise<void> {
+    const s = this.grid.getActiveSelection();
+    const choice = await openOptionsModal({
+      title: "Описательная статистика",
+      intro: `Диапазон ${cellToA1(s.r1, s.c1)}:${cellToA1(s.r2, s.c2)}. Для каждого столбца — среднее, медиана, мода, отклонение, дисперсия, эксцесс, асимметричность, минимум, максимум, сумма и счёт. Результат — формулы на новом листе, они пересчитываются при изменении данных.`,
+      okLabel: "Рассчитать",
+      checks: [{ key: "hasHeader", label: "Первая строка — подписи", checked: true }]
+    });
+    if (!choice) return;
+    try {
+      const m = await this.api.DescriptiveStats({ sheetId: this.meta.activeSheetId, range: `${cellToA1(s.r1, s.c1)}:${cellToA1(s.r2, s.c2)}`, hasHeader: choice.hasHeader ?? true });
+      this.afterMutation(m);
+    } catch (err) {
+      this.showToast(String(err));
+    }
+  }
+
+  private openRegression(): void {
+    const s = this.grid.getActiveSelection();
+    // Default: the last selected column is Y, the others are X.
+    const yCol = s.c2;
+    const xEnd = s.c2 > s.c1 ? s.c2 - 1 : s.c1;
+    const defaults = {
+      yRange: `${cellToA1(s.r1, yCol)}:${cellToA1(s.r2, yCol)}`,
+      xRange: s.c2 > s.c1 ? `${cellToA1(s.r1, s.c1)}:${cellToA1(s.r2, xEnd)}` : "",
+      hasHeader: true
+    };
+    openRegressionModal(defaults, async (v) => {
+      const m = await this.api.Regression({ sheetId: this.meta.activeSheetId, ...v });
+      this.afterMutation(m);
+    }, () => { this.grid.focus(); });
+  }
+
+  private async open1CReport(): Promise<void> {
+    const choice = await openOptionsModal({
+      title: "Отчёт 1С → таблица",
+      intro: "Откройте отчёт, сохранённый из 1С в Excel. Шапка, строки данных и итоги найдутся сами; результат — на новом листе, исходный лист не меняется.",
+      okLabel: "Создать таблицу",
+      checks: [
+        { key: "dropTotals", label: "Убрать строки «Итого» и «Всего»", checked: true, hint: "Итоги легко получить заново сводной или фильтром." },
+        { key: "dropEmptyCols", label: "Убрать пустые столбцы", checked: true, hint: "В печатных формах 1С много служебных узких столбцов." },
+        { key: "convertText", label: "Числа и даты из текста", checked: true, hint: "«1 234,56» и «01.03.2026» станут числами и датами. ИНН, счета и коды остаются текстом." }
+      ]
+    });
+    if (!choice) return;
+    try {
+      const res = await this.api.Normalize1CReport({
+        sheetId: this.meta.activeSheetId,
+        dropTotals: choice.dropTotals ?? true,
+        dropEmptyCols: choice.dropEmptyCols ?? true,
+        convertText: choice.convertText ?? true
+      });
+      this.afterMutation(res.mutation);
+      const extra = res.totalsDropped > 0 ? `, итогов убрано: ${String(res.totalsDropped)}` : "";
+      this.showToast(`«${res.sheetName}»: ${String(res.rows)} строк × ${String(res.cols)} столбцов, шапка в строке ${String(res.headerRow)}${extra}`);
+    } catch (err) {
+      this.showToast(String(err));
+    }
+  }
+
+  private showTour(): void {
+    startTour(TOUR_STEPS, () => {
+      if (this.settings && !this.settings.tourDone) void this.updateSettings({ tourDone: true });
+      this.grid.focus();
+    });
+  }
+
+  private paletteOpen = false;
+
+  /** Command palette (Ctrl/Cmd+Shift+P or Alt+Q): every ribbon button plus file actions. */
+  private openCommandPalette(): void {
+    if (this.paletteOpen) return;
+    const mod = this.platform.primaryModifier === "Meta" ? "⌘" : "Ctrl+";
+    const file: PaletteCommand[] = [
+      { label: "Создать книгу", where: "Файл", shortcut: `${mod}N`, run: () => { void this.newWorkbook(); } },
+      { label: "Открыть файл", where: "Файл", shortcut: `${mod}O`, run: () => { void this.openFile(); } },
+      { label: "Сохранить", where: "Файл", shortcut: `${mod}S`, run: () => { void this.saveFile(false); } },
+      { label: "Сохранить как", where: "Файл", run: () => { void this.saveFile(true); } },
+      { label: "Печать", where: "Файл", shortcut: `${mod}P`, run: () => { this.printSheet(); } },
+      { label: "Параметры", where: "Файл", run: () => { this.ribbon.toggleBackstage(true); this.ribbon.showBackstagePage("settings"); } },
+      { label: "Найти и заменить", where: "Правка", shortcut: `${mod}H`, run: () => { this.findBar.show(true); } },
+      { label: "Перейти к ячейке", where: "Правка", shortcut: "F5", run: () => { this.promptGoTo(); } },
+      { label: "Формат ячеек", where: "Правка", shortcut: `${mod}1`, run: () => { this.openFormatCells(); } },
+      { label: "Сочетания клавиш", where: "Справка", shortcut: "F1", run: () => { openShortcutSheet(this.platform.primaryModifier); } },
+      { label: "Обучающий тур", where: "Справка", run: () => { this.showTour(); } },
+      { label: "Проверить обновления", where: "Справка", run: () => { void this.checkUpdates(); } },
+      { label: "История версий", where: "Файл", run: () => { this.ribbon.toggleBackstage(true); this.ribbon.showBackstagePage("versions"); } },
+      { label: "Новое окно", where: "Файл", run: () => { this.api.OpenInNewWindow("").catch((e: unknown) => { this.showToast(String(e)); }); } }
+    ];
+    const cmds = [...file, ...this.ribbon.listCommands()];
+    this.paletteOpen = true;
+    openCommandPalette(cmds, () => {
+      this.paletteOpen = false;
+      this.grid.focus();
+    });
   }
 
   private toggleTheme(): void {
@@ -811,6 +1170,11 @@ export class AppShell {
     this.formulaBarEl.style.display = s.showFormulaBar ? "" : "none";
     this.statusBarEl.style.display = s.showStatusBar ? "" : "none";
     if (atStart || prev?.showGridlines !== s.showGridlines) this.grid.setGridlines(s.showGridlines);
+    this.ribbon.syncViewFlags({
+      showGridlines: this.grid.state.showGridlines,
+      showFormulaBar: s.showFormulaBar,
+      showStatusBar: s.showStatusBar
+    });
     if (atStart) this.grid.setZoom(s.defaultZoom / 100);
     if (!s.formulaAutocomplete) this.acList.style.display = "none";
     this.grid.setEnterMove(s.enterMove);
@@ -829,7 +1193,40 @@ export class AppShell {
         void this.openPath(path);
       },
       onRemoveRecent: (path) => { this.api.RemoveRecentFile(path).then(refresh, (e: unknown) => { this.showToast(String(e)); }); },
-      onClearRecent: () => { this.api.ClearRecentFiles().then(refresh, (e: unknown) => { this.showToast(String(e)); }); }
+      onClearRecent: () => { this.api.ClearRecentFiles().then(refresh, (e: unknown) => { this.showToast(String(e)); }); },
+      onPinRecent: (path, pinned) => { this.api.SetRecentPinned(path, pinned).then(refresh, (e: unknown) => { this.showToast(String(e)); }); },
+      onOpenInNewWindow: (path) => { this.api.OpenInNewWindow(path).catch((e: unknown) => { this.showToast(String(e)); }); }
+    });
+  }
+
+  private async renderVersions(host: HTMLElement): Promise<void> {
+    const [info, list] = await Promise.all([
+      this.api.GetWorkbookInfo(),
+      this.api.ListVersions().catch(() => [])
+    ]);
+    renderVersionsPane(host, list, {
+      hasFile: Boolean(info.path),
+      compare: (id) => this.api.CompareWithVersion(id),
+      onError: (m) => { this.showToast(m); },
+      onRestore: (id) => {
+        void (async () => {
+          if (info.dirty) {
+            const ok = await openConfirmModal({
+              title: "Открыть старую версию",
+              message: "Несохранённые изменения пропадут. Продолжить?",
+              confirmLabel: "Открыть версию"
+            });
+            if (!ok) return;
+          }
+          try {
+            this.afterMutation(await this.api.RestoreVersion(id));
+            this.ribbon.toggleBackstage(false);
+            this.showToast("Версия открыта. Сохраните книгу, чтобы оставить её.");
+          } catch (e) {
+            this.showToast(String(e));
+          }
+        })();
+      }
     });
   }
 
@@ -948,9 +1345,11 @@ export class AppShell {
         case "merge":
           this.afterMutation(await this.api.MergeCells(sid, s.r1, s.c1, s.r2, s.c2, cmd.mode));
           return;
-        case "cellStyle":
-          this.afterMutation(await this.api.ApplyCellStyle(sid, s.r1, s.c1, s.r2, s.c2, cmd.name));
+        case "cellStyle": {
+          const f = this.grid.getFullSelection();
+          this.afterMutation(await this.api.ApplyCellStyle(sid, f.r1, f.c1, f.r2, f.c2, cmd.name));
           return;
+        }
         case "insert":
           switch (cmd.what) {
             case "cellsDown": this.afterMutation(await this.api.ShiftCells(sid, s.r1, s.c1, s.r2, s.c2, "down")); return;
@@ -986,9 +1385,21 @@ export class AppShell {
           this.afterMutation(await fill());
           return;
         }
-        case "clear":
-          this.afterMutation(await this.api.ClearRangeMode(sid, s.r1, s.c1, s.r2, s.c2, cmd.mode));
+        case "fillSeries": {
+          const defaultDir: "cols" | "rows" = s.r2 - s.r1 >= s.c2 - s.c1 ? "cols" : "rows";
+          openFillSeriesModal(defaultDir, (input) => {
+            void this.api
+              .FillSeries(sid, { r1: s.r1, c1: s.c1, r2: s.r2, c2: s.c2, ...input })
+              .then((r) => { this.afterMutation(r); })
+              .catch((err: unknown) => { this.showToast(String(err)); });
+          });
           return;
+        }
+        case "clear": {
+          const f = this.grid.getFullSelection();
+          this.afterMutation(await this.api.ClearRangeMode(sid, f.r1, f.c1, f.r2, f.c2, cmd.mode));
+          return;
+        }
         case "goTo":
           this.promptGoTo();
           return;
@@ -1397,6 +1808,61 @@ export class AppShell {
     );
   }
 
+  private async openWorkbookStats(): Promise<void> {
+    try {
+      const stats = await this.api.GetWorkbookStats(this.meta.activeSheetId);
+      openWorkbookStatsModal(stats);
+    } catch (err) {
+      this.showToast(String(err));
+    }
+  }
+
+  private openSpellcheck(): void {
+    const sid = this.meta.activeSheetId;
+    openSpellcheckModal({
+      check: () => this.api.CheckSheetSpelling(sid),
+      replace: async (sheetId, row, col, wrongWord, replacement) => {
+        this.afterMutation(await this.api.ReplaceSpellWord(sheetId, row, col, wrongWord, replacement));
+      },
+      addToDictionary: (word) => this.api.AddUserDictionaryWord(word),
+      jumpTo: (row, col) => { this.grid.jumpTo({ r: row, c: col }); },
+      onError: (m) => { this.showToast(m); }
+    });
+  }
+
+  private async navigateComment(delta: -1 | 1): Promise<void> {
+    try {
+      const comments = await this.api.ListComments(this.meta.activeSheetId);
+      if (comments.length === 0) {
+        this.showToast("На листе нет примечаний");
+        return;
+      }
+      const act = this.grid.state.active;
+      let targetIdx = 0;
+      if (delta > 0) {
+        const nextIdx = comments.findIndex((c) => c.row > act.r || (c.row === act.r && c.col > act.c));
+        targetIdx = nextIdx >= 0 ? nextIdx : 0;
+      } else {
+        let prevIdx = -1;
+        for (let i = comments.length - 1; i >= 0; i--) {
+          const c = comments[i];
+          if (c && (c.row < act.r || (c.row === act.r && c.col < act.c))) {
+            prevIdx = i;
+            break;
+          }
+        }
+        targetIdx = prevIdx >= 0 ? prevIdx : comments.length - 1;
+      }
+      const target = comments[targetIdx];
+      if (target) {
+        this.grid.jumpTo({ r: target.row, c: target.col });
+        this.showToast(`${target.addr}: ${target.text}`);
+      }
+    } catch (err) {
+      this.showToast(String(err));
+    }
+  }
+
   private openDataTable(): void {
     const sid = this.meta.activeSheetId;
     const s = this.grid.getActiveSelection();
@@ -1531,6 +1997,44 @@ export class AppShell {
       }
       let items: ContextMenuItem[] = [];
       switch (cmd.menu) {
+        case "themes": {
+          const themes = await this.api.ListWorkbookThemes();
+          const curId = this.meta.theme?.id ?? "office";
+          items = themes.map((th) => ({
+            label: mark(curId === th.id, th.name),
+            shortcut: th.minorFont,
+            onClick: () => {
+              void this.api.SetWorkbookTheme(th.id)
+                .then((r) => { this.afterMutation(r); this.showToast(`Тема «${th.name}» применена`); })
+                .catch((err: unknown) => { this.showToast(String(err)); });
+            }
+          }));
+          break;
+        }
+        case "background": {
+          items = [
+            {
+              label: "Выбрать изображение подложки…",
+              onClick: () => {
+                void this.api.ChooseSheetBackground(sid)
+                  .then((r) => { this.afterMutation(r); })
+                  .catch((err: unknown) => { this.showToast(String(err)); });
+              }
+            }
+          ];
+          if (this.sheetBackground) {
+            items.push({
+              label: "Удалить подложку листа",
+              danger: true,
+              onClick: () => {
+                void this.api.SetSheetBackgroundData(sid, "", "")
+                  .then((r) => { this.afterMutation(r); this.showToast("Подложка удалена"); })
+                  .catch((err: unknown) => { this.showToast(String(err)); });
+              }
+            });
+          }
+          break;
+        }
         case "margins": {
           const curId = marginPresetOf(ps);
           items = MARGIN_PRESETS.map((p) => ({
@@ -1601,6 +2105,72 @@ export class AppShell {
           if (items.length === 0) {
             items.push({ label: "Встаньте на строку ниже первой, чтобы вставить разрыв" });
           }
+          break;
+        }
+        case "arrangeFront": {
+          const runArr = (action: string): void => {
+            void this.api.ArrangeShapes(sid, this.objects.getSelectedShapeIds(), action)
+              .then((r) => { this.afterMutation(r); })
+              .catch((err: unknown) => { this.showToast(String(err)); });
+          };
+          items = [
+            { label: "Переместить вперёд", onClick: () => { runArr("forward"); } },
+            { label: "На передний план", onClick: () => { runArr("front"); } }
+          ];
+          break;
+        }
+        case "arrangeBack": {
+          const runArr = (action: string): void => {
+            void this.api.ArrangeShapes(sid, this.objects.getSelectedShapeIds(), action)
+              .then((r) => { this.afterMutation(r); })
+              .catch((err: unknown) => { this.showToast(String(err)); });
+          };
+          items = [
+            { label: "Переместить назад", onClick: () => { runArr("backward"); } },
+            { label: "На задний план", onClick: () => { runArr("back"); } }
+          ];
+          break;
+        }
+        case "arrangeAlign": {
+          const runArr = (action: string): void => {
+            void this.api.ArrangeShapes(sid, this.objects.getSelectedShapeIds(), action)
+              .then((r) => { this.afterMutation(r); })
+              .catch((err: unknown) => { this.showToast(String(err)); });
+          };
+          items = [
+            { label: "Выровнять по левому краю", onClick: () => { runArr("alignLeft"); } },
+            { label: "Выровнять по центру", onClick: () => { runArr("alignCenter"); } },
+            { label: "Выровнять по правому краю", onClick: () => { runArr("alignRight"); } },
+            { separator: true },
+            { label: "Выровнять по верхнему краю", onClick: () => { runArr("alignTop"); } },
+            { label: "Выровнять по середине", onClick: () => { runArr("alignMiddle"); } },
+            { label: "Выровнять по нижнему краю", onClick: () => { runArr("alignBottom"); } },
+            { separator: true },
+            { label: "Распределить по горизонтали", onClick: () => { runArr("distributeH"); } },
+            { label: "Распределить по вертикали", onClick: () => { runArr("distributeV"); } }
+          ];
+          break;
+        }
+        case "arrangeGroup": {
+          const ids = this.objects.getSelectedShapeIds();
+          items = [
+            {
+              label: "Группировать",
+              onClick: () => {
+                void this.api.GroupShapes(sid, ids)
+                  .then((r) => { this.afterMutation(r); this.showToast("Фигуры сгруппированы"); })
+                  .catch((err: unknown) => { this.showToast(String(err)); });
+              }
+            },
+            {
+              label: "Разгруппировать",
+              onClick: () => {
+                void this.api.UngroupShapes(sid, ids)
+                  .then((r) => { this.afterMutation(r); this.showToast("Группа расформирована"); })
+                  .catch((err: unknown) => { this.showToast(String(err)); });
+              }
+            }
+          ];
           break;
         }
         case "fitWidth":
@@ -1686,6 +2256,9 @@ export class AppShell {
     ]);
     if (sid !== this.meta.activeSheetId) return; // the user switched sheets meanwhile
     this.ribbon.syncPageSetup(ps);
+    this.grid.setPageSetup(ps);
+    this.sheetBackground = objs.background ?? "";
+    this.grid.setBackground(this.sheetBackground);
     this.charts.renderCharts(Array.isArray(list) ? list : []);
     this.objects.render({
       shapes: Array.isArray(objs.shapes) ? objs.shapes : [],
@@ -1795,6 +2368,26 @@ export class AppShell {
           return;
         case "slicer":
         case "timeline": {
+          const activeTab = this.meta.sheets.find((t) => t.id === sid);
+          if (activeTab?.isPivot) {
+            const fields = await this.api.ListPivotFields(sid);
+            if (!Array.isArray(fields) || fields.length === 0) {
+              this.showToast("У источника сводной таблицы не найдены заголовки полей");
+              return;
+            }
+            openPivotSlicerModal(fields, cmd.kind, (picked) => {
+              void (async () => {
+                for (const f of picked) {
+                  try {
+                    this.afterMutation(await this.api.AddPivotSlicer(sid, f, cmd.kind));
+                  } catch (err) {
+                    this.showToast(String(err));
+                  }
+                }
+              })();
+            });
+            return;
+          }
           const act = this.grid.state.active;
           const s = await this.resolveDataSelection();
           this.afterMutation(await this.api.AddSlicer(sid, act.r, act.c, s.r1, s.c1, s.r2, s.c2, cmd.kind));
@@ -1854,6 +2447,7 @@ export class AppShell {
   private syncMeta(meta: WorkbookMeta): void {
     this.meta = meta;
     this.grid.setDefaultFont(meta.defaultFontFamily, meta.defaultFontSize);
+    this.charts.setPalette(meta.theme?.accents);
     this.ribbon.syncMeta(meta);
     this.statusMode.textContent = meta.autoRecalc ? "Готово" : "Ручной пересчёт (F9)";
 
@@ -1962,27 +2556,23 @@ export class AppShell {
   }
 
   private renderStats(s: SelectionStats): void {
-    if (s.numCount > 0) {
-      const fmt = (n: number): string =>
-        n.toLocaleString("ru-RU", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
-      this.statusStats.textContent =
-        `Среднее: ${fmt(s.average)}    Количество: ${String(s.count)}    Сумма: ${fmt(s.sum)}`;
-    } else if (s.count > 0) {
-      this.statusStats.textContent = `Количество: ${String(s.count)}`;
-    } else {
-      this.statusStats.textContent = "";
-    }
+    renderStatItems(this.statusStats, statItems(s, this.settings?.numberLocale === "ru" ? "ru" : "en"), (text, label) => {
+      void navigator.clipboard.writeText(text).then(
+        () => { this.showToast(`${label} скопировано: ${text}`); },
+        () => { this.showToast("Не удалось скопировать в буфер обмена"); }
+      );
+    });
   }
 
   private patchStyle(patch: StylePatch): void {
-    const s = this.grid.getActiveSelection();
+    const s = this.grid.getFullSelection();
     void this.api
       .ApplyStylePatch(this.meta.activeSheetId, s.r1, s.c1, s.r2, s.c2, patch)
       .then((r) => { this.afterMutation(r); });
   }
 
   private adjustDecimals(delta: number): void {
-    const s = this.grid.getActiveSelection();
+    const s = this.grid.getFullSelection();
     void this.api
       .AdjustDecimals(this.meta.activeSheetId, s.r1, s.c1, s.r2, s.c2, delta)
       .then((r) => { this.afterMutation(r); });
@@ -2049,9 +2639,7 @@ export class AppShell {
   }
 
   private toggleFindBar(): void {
-    const show = this.findBar.style.display === "none";
-    this.findBar.style.display = show ? "flex" : "none";
-    if (show) this.findInput.focus();
+    this.findBar.toggle();
   }
 
   private showToast(msg: string): void {

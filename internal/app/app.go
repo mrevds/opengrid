@@ -396,18 +396,21 @@ func (a *App) workbookMetaLocked() dto.WorkbookMeta {
 	if a.wb.FilePath != "" {
 		fileName = filepath.Base(a.wb.FilePath)
 	}
+	th := a.wb.Theme.Effective()
 	return dto.WorkbookMeta{
-		FilePath:      a.wb.FilePath,
-		FileName:      fileName,
-		ActiveSheetID: a.wb.ActiveSheetID,
-		Sheets:        tabs,
-		Dirty:         a.history.Dirty(),
-		CanUndo:       a.history.CanUndo(),
-		CanRedo:       a.history.CanRedo(),
-		UndoLabel:     a.history.UndoLabel(),
-		RedoLabel:     a.history.RedoLabel(),
-		AutoRecalc:    a.engine.AutoRecalc,
-		IterativeCalc: a.engine.Iterative,
+		FilePath:          a.wb.FilePath,
+		FileName:          fileName,
+		ActiveSheetID:     a.wb.ActiveSheetID,
+		Sheets:            tabs,
+		Dirty:             a.history.Dirty(),
+		CanUndo:           a.history.CanUndo(),
+		CanRedo:           a.history.CanRedo(),
+		UndoLabel:         a.history.UndoLabel(),
+		RedoLabel:         a.history.RedoLabel(),
+		AutoRecalc:        a.engine.AutoRecalc,
+		IterativeCalc:     a.engine.Iterative,
+		WorkbookProtected: a.wb.ProtectStructure,
+		Theme:             &th,
 
 		DefaultFontFamily: a.wb.DefaultFont.Family,
 		DefaultFontSize:   a.wb.DefaultFont.Size,

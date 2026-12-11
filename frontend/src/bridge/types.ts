@@ -17,6 +17,14 @@ export interface SheetTab {
   hidden?: boolean;
 }
 
+export interface WorkbookTheme {
+  id: string;
+  name: string;
+  accents: string[];
+  majorFont: string;
+  minorFont: string;
+}
+
 export interface WorkbookMeta {
   filePath: string;
   fileName: string;
@@ -29,6 +37,8 @@ export interface WorkbookMeta {
   redoLabel: string;
   autoRecalc: boolean;
   iterativeCalc?: boolean;
+  workbookProtected?: boolean;
+  theme?: WorkbookTheme;
   defaultFontFamily?: string;
   defaultFontSize?: number;
 }
@@ -101,6 +111,7 @@ export interface FontStyle {
   bold?: boolean;
   italic?: boolean;
   underline?: boolean;
+  underlineStyle?: "" | "single" | "double" | "singleAccounting" | "doubleAccounting";
   strikethrough?: boolean;
   color?: string;
 }
@@ -346,6 +357,56 @@ export interface FuzzyJoinRequest {
   normalizeOrg: boolean;
 }
 
+export interface FillSeriesRequest {
+  r1: number;
+  c1: number;
+  r2: number;
+  c2: number;
+  direction: "cols" | "rows";
+  seriesType: "linear" | "growth" | "date" | "autofill";
+  dateUnit: "day" | "weekday" | "month" | "year";
+  step: number;
+  hasStop: boolean;
+  stopValue: number;
+  trend: boolean;
+}
+
+export interface SheetStatsDTO {
+  name?: string;
+  sheets?: number;
+  dataCells: number;
+  formulaCells: number;
+  tables: number;
+  pivots: number;
+  charts: number;
+  images: number;
+  shapes: number;
+  comments: number;
+  merges: number;
+}
+
+export interface WorkbookStatsDTO {
+  currentSheet: SheetStatsDTO;
+  workbook: SheetStatsDTO;
+}
+
+export interface CommentItemDTO {
+  row: number;
+  col: number;
+  addr: string;
+  text: string;
+}
+
+export interface SpellIssueDTO {
+  sheetId: string;
+  row: number;
+  col: number;
+  addr: string;
+  word: string;
+  cellText: string;
+  suggestions: string[];
+}
+
 export interface AdvancedFilterResponse {
   mutation: MutationResponse;
   matched: number;
@@ -376,6 +437,7 @@ export interface StylePatch {
   bold?: boolean;
   italic?: boolean;
   underline?: boolean;
+  underlineStyle?: "" | "single" | "double" | "singleAccounting" | "doubleAccounting";
   strikethrough?: boolean;
   fontColor?: string;
   fillColor?: string;
@@ -399,9 +461,47 @@ export interface SortKeyDTO {
 
 export interface FindMatchDTO {
   sheetId: string;
+  sheetName?: string;
   ref: { r: number; c: number };
   addr: string;
   text: string;
+}
+
+export interface FindRequest {
+  sheetId: string;
+  query: string;
+  replace: string;
+  matchCase: boolean;
+  wholeCell: boolean;
+  regex: boolean;
+  allSheets: boolean;
+  lookIn: "values" | "formulas";
+  onlyCell?: { r: number; c: number };
+}
+
+export interface VersionDTO {
+  id: string;
+  savedAt: string;
+  size: number;
+}
+
+export interface VersionDiffDTO {
+  sheet: string;
+  addr: string;
+  old: string;
+  new: string;
+}
+
+export interface PasteHTMLResult {
+  handled: boolean;
+  rows: number;
+  cols: number;
+  mutation: MutationResponse;
+}
+
+export interface ReplaceResult {
+  mutation: MutationResponse;
+  count: number;
 }
 
 export interface PivotRequest {
@@ -462,7 +562,12 @@ export type ChartType =
   | "area"
   | "pie"
   | "doughnut"
-  | "scatter";
+  | "scatter"
+  | "combo"
+  | "waterfall"
+  | "pareto"
+  | "histogram"
+  | "boxWhisker";
 
 export interface ChartSpec {
   id?: string;
@@ -474,6 +579,9 @@ export interface ChartSpec {
   y: number;
   width: number;
   height: number;
+  showDataLabels?: boolean;
+  showTrendline?: boolean;
+  secondaryAxis?: boolean;
 }
 
 export interface ChartSeries {
@@ -518,6 +626,8 @@ export interface PrintOptions {
   fitToPageWidth: boolean;
   showGridlines: boolean;
   repeatHeaderRow: boolean;
+  pageSubtotals?: boolean;
+  oneCPageNumbers?: boolean;
 }
 
 export interface ChartSuggestion {
@@ -551,19 +661,49 @@ export type ShapeKind =
   | "octagon"
   | "parallelogram"
   | "trapezoid"
+  | "star4"
   | "star5"
+  | "star6"
+  | "star8"
   | "plus"
   | "can"
   | "frame"
+  | "cloud"
+  | "heart"
+  | "lightningBolt"
+  | "sun"
+  | "moon"
+  | "donut"
+  | "cube"
+  | "foldedCorner"
+  | "bevel"
   | "leftArrow"
   | "upArrow"
   | "downArrow"
   | "leftRightArrow"
+  | "upDownArrow"
+  | "quadArrow"
   | "chevron"
   | "homePlate"
   | "wedgeRectCallout"
   | "wedgeRoundRectCallout"
-  | "wedgeEllipseCallout";
+  | "wedgeEllipseCallout"
+  | "cloudCallout"
+  | "flowChartProcess"
+  | "flowChartDecision"
+  | "flowChartInputOutput"
+  | "flowChartTerminator"
+  | "flowChartDocument"
+  | "flowChartPredefinedProcess"
+  | "flowChartPreparation"
+  | "flowChartConnector"
+  | "flowChartDelay"
+  | "flowChartDisplay"
+  | "flowChartExtract"
+  | "flowChartOr"
+  | "flowChartSummingJunction"
+  | "flowChartSort"
+  | "flowChartAlternateProcess";
 
 export interface ShapeSpec {
   id: string;
@@ -580,12 +720,89 @@ export interface ShapeSpec {
   bold?: boolean;
   italic?: boolean;
   align?: string;
+  groupId?: string;
+}
+
+export interface ShapeMove {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export type ArrangeAction =
+  | "front"
+  | "forward"
+  | "backward"
+  | "back"
+  | "alignLeft"
+  | "alignCenter"
+  | "alignRight"
+  | "alignTop"
+  | "alignMiddle"
+  | "alignBottom"
+  | "distributeH"
+  | "distributeV";
+
+export interface BankImportResponse {
+  mutation: MutationResponse;
+  sheetId: string;
+  sheetName: string;
+  transactionCount: number;
+  totalCredit: number;
+  totalDebit: number;
+}
+
+export interface EDOImportResponse {
+  mutation: MutationResponse;
+  sheetId: string;
+  sheetName: string;
+  docKind: string;
+  docNumber: string;
+  itemCount: number;
+  total: number;
+}
+
+export interface ReconcileRequest {
+  leftSheetId: string;
+  rightSheetId: string;
+  leftKeyCol: number;
+  rightKeyCol: number;
+  leftDocCol: number;
+  rightDocCol: number;
+  leftNameCol: number;
+  rightNameCol: number;
+  leftAmountCol: number;
+  rightAmountCol: number;
+  fuzzyThreshold: number;
+  tolerance: number;
+}
+
+export interface ReconcileResponse {
+  mutation: MutationResponse;
+  sheetId: string;
+  sheetName: string;
+  matchedCount: number;
+  diffCount: number;
+  leftOnlyCount: number;
+  rightOnlyCount: number;
+  netDiff: number;
+}
+
+export interface TemplateInfo {
+  id: string;
+  name: string;
+  category: string;
+  description: string;
+  sheetName: string;
 }
 
 export interface SlicerSpec {
   id: string;
   kind: "slicer" | "timeline";
   tableName: string;
+  pivotSheetId?: string;
   field: string;
   caption: string;
   x: number;
@@ -614,6 +831,7 @@ export interface SlicerView {
 export interface SheetObjects {
   shapes: ShapeSpec[];
   slicers: SlicerView[];
+  background?: string;
 }
 
 export interface PageHeaderFooter {
@@ -706,6 +924,8 @@ export interface WatchItemDTO {
   formula?: string;
 }
 
+export type NumberLocale = "en" | "ru";
+
 export type EnterMove = "down" | "right" | "up" | "left" | "none";
 
 export type ThemeMode = "light" | "dark" | "system";
@@ -726,6 +946,9 @@ export interface UserSettings {
   formulaAutocomplete: boolean;
   // Editing
   enterMove: EnterMove;
+  numberLocale: NumberLocale;
+  tourDone: boolean;
+  keepVersions: number;
   // View
   showFormulaBar: boolean;
   showStatusBar: boolean;
@@ -738,12 +961,112 @@ export interface UserSettings {
   recentLimit: number;
 }
 
+export interface UpdateInfo {
+  current: string;
+  latest: string;
+  newer: boolean;
+  url: string;
+  notes: string;
+  command: string;
+}
+
+export interface DataImportResult {
+  mutation: MutationResponse;
+  sheetName: string;
+  rows: number;
+  cols: number;
+  path: string;
+}
+
+export interface ColumnStats {
+  rows: number;
+  empty: number;
+  numbers: number;
+  text: number;
+  bools: number;
+  errors: number;
+  numbersAsText: number;
+  unique: number;
+  duplicates: number;
+  min: number;
+  max: number;
+  mean: number;
+  median: number;
+  stdDev: number;
+  q1: number;
+  q3: number;
+  outliers: number;
+  outlierSample: number[];
+  minLen: number;
+  maxLen: number;
+  top: { value: string; count: number }[];
+  histogram: { from: number; to: number; count: number }[];
+  kind: string;
+}
+
+export interface ColumnProfile {
+  column: string;
+  header: string;
+  firstRow: number;
+  lastRow: number;
+  stats: ColumnStats;
+}
+
+export interface FixTypesResult {
+  mutation: MutationResponse;
+  numbers: number;
+  dates: number;
+  trimmed: number;
+}
+
+export interface RegexSplitRequest {
+  sheetId: string;
+  col: number;
+  r1: number;
+  r2: number;
+  pattern: string;
+  mode: "split" | "extract";
+}
+
+export interface StatsRequest {
+  sheetId: string;
+  range: string;
+  hasHeader: boolean;
+}
+
+export interface RegressionRequest {
+  sheetId: string;
+  yRange: string;
+  xRange: string;
+  hasHeader: boolean;
+}
+
+export interface Report1CRequest {
+  sheetId: string;
+  dropTotals: boolean;
+  dropEmptyCols: boolean;
+  convertText: boolean;
+}
+
+export interface Report1CResult {
+  mutation: MutationResponse;
+  sheetName: string;
+  title: string;
+  headerRow: number;
+  headerLines: number;
+  rows: number;
+  cols: number;
+  totalsDropped: number;
+  converted: number;
+}
+
 export interface RecentFile {
   path: string;
   name: string;
   folder: string;
   openedAt: string;
   missing: boolean;
+  pinned: boolean;
 }
 
 export interface WorkbookInfo {

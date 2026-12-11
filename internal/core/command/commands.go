@@ -308,6 +308,8 @@ type PatchRangeStyleCommand struct {
 	Desc    string
 
 	prev     []storage.CellSnapshot
+	prevCols map[int32]workbook.ColProps
+	prevRows map[int32]workbook.RowProps
 	captured bool
 }
 
@@ -319,7 +321,15 @@ func (c *PatchRangeStyleCommand) Label() string {
 	return fmt.Sprintf("Format %s", c.Range.Normalize().String())
 }
 
-// Do applies Patch to every cell inside Range.
+// fullCols reports whether the range spans whole columns; fullRows whether it spans whole rows.
+func fullLines(n coord.RangeRef) (fullCols, fullRows bool) {
+	fullCols = n.Start.Row == 0 && n.End.Row == coord.MaxRows-1
+	fullRows = n.Start.Col == 0 && n.End.Col == coord.MaxCols-1
+	return fullCols, fullRows
+}
+
+// Do applies Patch to every cell inside Range. Whole columns or rows get a line style
+// instead of a record per cell, so formatting column A does not create a million cells.
 func (c *PatchRangeStyleCommand) Do(wb *workbook.Workbook) (ChangeSet, error) {
 	sh, err := wb.SheetByID(c.SheetID)
 	if err != nil {
@@ -329,30 +339,64 @@ func (c *PatchRangeStyleCommand) Do(wb *workbook.Workbook) (ChangeSet, error) {
 	if !norm.Valid() {
 		return ChangeSet{}, coord.ErrOutOfBounds
 	}
+	fullCols, fullRows := fullLines(norm)
 
 	if !c.captured {
-		c.prev = make([]storage.CellSnapshot, 0, norm.Area())
-		for r := norm.Start.Row; r <= norm.End.Row; r++ {
-			for col := norm.Start.Col; col <= norm.End.Col; col++ {
-				ref := coord.CellRef{Row: r, Col: col}
-				c.prev = append(c.prev, storage.CellSnapshot{Ref: ref, Rec: sh.Grid.GetRecord(ref)})
+		switch {
+		case fullCols || fullRows:
+			// Existing records only (sparse), plus the line properties.
+			sh.Grid.RangeRect(norm, func(ref coord.CellRef, rec storage.CellRecord) bool {
+				c.prev = append(c.prev, storage.CellSnapshot{Ref: ref, Rec: rec})
+				return true
+			})
+			if fullCols {
+				c.prevCols = make(map[int32]workbook.ColProps)
+				for col := norm.Start.Col; col <= norm.End.Col; col++ {
+					c.prevCols[col] = sh.ColMeta[col]
+				}
+			} else {
+				c.prevRows = make(map[int32]workbook.RowProps)
+				for r := norm.Start.Row; r <= norm.End.Row; r++ {
+					c.prevRows[r] = sh.RowMeta[r]
+				}
+			}
+		default:
+			c.prev = make([]storage.CellSnapshot, 0, norm.Area())
+			for r := norm.Start.Row; r <= norm.End.Row; r++ {
+				for col := norm.Start.Col; col <= norm.End.Col; col++ {
+					ref := coord.CellRef{Row: r, Col: col}
+					c.prev = append(c.prev, storage.CellSnapshot{Ref: ref, Rec: sh.Grid.GetRecord(ref)})
+				}
 			}
 		}
 		c.captured = true
 	}
 
-	for _, snap := range c.prev {
+	// Cell bases are read before line styles change, so relative patches apply once.
+	next := make([]storage.CellSnapshot, len(c.prev))
+	for i, snap := range c.prev {
 		rec := snap.Rec
-		cur := wb.Styles.Get(rec.StyleID)
-		nextStyle := c.Patch(cur)
-		rec.StyleID = wb.Styles.Intern(nextStyle)
-		sh.Grid.SetRecord(snap.Ref, rec)
+		// An unstyled cell starts from its row/column style, not from the default.
+		base := sh.EffectiveStyleID(snap.Ref, rec.StyleID)
+		rec.StyleID = wb.Styles.Intern(c.Patch(wb.Styles.Get(base)))
+		next[i] = storage.CellSnapshot{Ref: snap.Ref, Rec: rec}
+	}
+	for col, p := range c.prevCols {
+		p.StyleID = wb.Styles.Intern(c.Patch(wb.Styles.Get(p.StyleID)))
+		setColProps(sh, col, p)
+	}
+	for r, p := range c.prevRows {
+		p.StyleID = wb.Styles.Intern(c.Patch(wb.Styles.Get(p.StyleID)))
+		setRowProps(sh, r, p)
+	}
+	for _, snap := range next {
+		sh.Grid.SetRecord(snap.Ref, snap.Rec)
 	}
 	sh.Touch()
 	return ChangeSet{SheetID: c.SheetID, FullViewport: true}, nil
 }
 
-// Undo restores previous cell styles.
+// Undo restores previous cell and line styles.
 func (c *PatchRangeStyleCommand) Undo(wb *workbook.Workbook) (ChangeSet, error) {
 	sh, err := wb.SheetByID(c.SheetID)
 	if err != nil {
@@ -361,8 +405,30 @@ func (c *PatchRangeStyleCommand) Undo(wb *workbook.Workbook) (ChangeSet, error) 
 	for _, snap := range c.prev {
 		sh.Grid.SetRecord(snap.Ref, snap.Rec)
 	}
+	for col, p := range c.prevCols {
+		setColProps(sh, col, p)
+	}
+	for r, p := range c.prevRows {
+		setRowProps(sh, r, p)
+	}
 	sh.Touch()
 	return ChangeSet{SheetID: c.SheetID, FullViewport: true}, nil
+}
+
+func setColProps(sh *workbook.Sheet, col int32, p workbook.ColProps) {
+	if p == (workbook.ColProps{}) {
+		delete(sh.ColMeta, col)
+	} else {
+		sh.ColMeta[col] = p
+	}
+}
+
+func setRowProps(sh *workbook.Sheet, row int32, p workbook.RowProps) {
+	if p == (workbook.RowProps{}) {
+		delete(sh.RowMeta, row)
+	} else {
+		sh.RowMeta[row] = p
+	}
 }
 
 // ResizeColCommand changes the width of a column.

@@ -39,6 +39,17 @@ type worksheetXMLMeta struct {
 	dataTables []xmlDataTable
 	// Scenario Manager scenarios (<scenarios>), which excelize ignores.
 	scenarios []workbook.Scenario
+	// Style-index -> OOXML underline value from xl/styles.xml (stored on meta key 0).
+	styleUnderlines map[int]string
+	// Workbook-level structure protection (<workbookProtection lockStructure="1"/>), stored on meta key 0.
+	workbookProtected bool
+	// Workbook theme from xl/theme/theme1.xml, stored on meta key 0.
+	theme workbook.Theme
+	// Preserved pass-through OOXML parts (VBA macros, customXml, externalLinks, controls), stored on meta key 0.
+	preserved preservedArchiveData
+	// Sheet tiled background image from <picture r:id="..."/>.
+	background    string
+	backgroundExt string
 }
 
 type xmlRowProps struct {
@@ -46,12 +57,16 @@ type xmlRowProps struct {
 	hidden       bool
 	outlineLevel uint8
 	collapsed    bool
+	// style is the row-level style index (s with customFormat="1"), 0 when absent.
+	style int
 }
 
 type xmlColProps struct {
 	hidden       bool
 	outlineLevel uint8
 	collapsed    bool
+	// style is the column-level style index, 0 when absent.
+	style int
 }
 
 // extractWorksheetXMLMeta reads raw worksheet XML entries inside an .xlsx archive
@@ -62,6 +77,15 @@ func extractWorksheetXMLMeta(zipBytes []byte) map[int]worksheetXMLMeta {
 	zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
 	if err != nil {
 		return out
+	}
+	uMap := extractStyleUnderlines(zipBytes)
+	rootMeta := worksheetXMLMeta{
+		workbookProtected: extractWorkbookProtected(zr),
+		theme:             extractThemeXML(zr),
+		preserved:         extractPreservedParts(zr),
+	}
+	if rootMeta.workbookProtected || rootMeta.theme.ID != "" || rootMeta.preserved.isMacroEnabled || len(rootMeta.preserved.parts) > 0 {
+		out[0] = rootMeta
 	}
 	order := worksheetOrder(zr)
 	for _, f := range zr.File {
@@ -79,11 +103,12 @@ func extractWorksheetXMLMeta(zipBytes []byte) map[int]worksheetXMLMeta {
 			continue
 		}
 		meta := worksheetXMLMeta{
-			arraySpills:  make(map[coord.CellRef]coord.RangeRef),
-			styledBlanks: make(map[coord.CellRef]int),
-			rows:         make(map[int32]xmlRowProps),
-			cols:         make(map[int32]xmlColProps),
-			scanned:      true,
+			arraySpills:     make(map[coord.CellRef]coord.RangeRef),
+			styledBlanks:    make(map[coord.CellRef]int),
+			rows:            make(map[int32]xmlRowProps),
+			cols:            make(map[int32]xmlColProps),
+			scanned:         true,
+			styleUnderlines: uMap,
 		}
 		if bytes.Contains(data, []byte("<sheetProtection")) {
 			meta.protected = true
@@ -115,6 +140,12 @@ func extractWorksheetXMLMeta(zipBytes []byte) map[int]worksheetXMLMeta {
 							meta.printGridlines = on
 						case "headings":
 							meta.printHeadings = on
+						}
+					}
+				case "picture":
+					for _, a := range el.Attr {
+						if a.Name.Local == "id" && a.Value != "" {
+							meta.background, meta.backgroundExt = extractSheetBackground(zr, f.Name, a.Value)
 						}
 					}
 				case "rowBreaks", "colBreaks":
@@ -149,6 +180,16 @@ func extractWorksheetXMLMeta(zipBytes []byte) map[int]worksheetXMLMeta {
 							}
 						case "collapsed":
 							cp.collapsed = a.Value == "1" || a.Value == "true"
+						case "style":
+							cp.style, _ = strconv.Atoi(a.Value)
+						}
+					}
+					if cp.style > 0 && cMin >= 1 && cMax >= cMin {
+						for c := cMin; c <= cMax && c <= int(coord.MaxCols); c++ {
+							colIdx := int32(c - 1)
+							cur := meta.cols[colIdx]
+							cur.style = cp.style
+							meta.cols[colIdx] = cur
 						}
 					}
 					if (cp.hidden || cp.outlineLevel > 0 || cp.collapsed) && cMin >= 1 && cMax >= cMin && cMax-cMin < 2048 {
@@ -166,6 +207,7 @@ func extractWorksheetXMLMeta(zipBytes []byte) map[int]worksheetXMLMeta {
 				case "row":
 					rowNum := lastRowNum + 1
 					var props xmlRowProps
+					customFormat := false
 					for _, a := range el.Attr {
 						switch a.Name.Local {
 						case "r":
@@ -182,10 +224,17 @@ func extractWorksheetXMLMeta(zipBytes []byte) map[int]worksheetXMLMeta {
 							}
 						case "collapsed":
 							props.collapsed = a.Value == "1" || a.Value == "true"
+						case "s":
+							props.style, _ = strconv.Atoi(a.Value)
+						case "customFormat":
+							customFormat = a.Value == "1" || a.Value == "true"
 						}
 					}
+					if !customFormat {
+						props.style = 0
+					}
 					lastRowNum = rowNum
-					if (props.hidden || props.height > 0 || props.outlineLevel > 0 || props.collapsed) && rowNum >= 1 && rowNum <= int(coord.MaxRows) {
+					if (props.hidden || props.height > 0 || props.outlineLevel > 0 || props.collapsed || props.style > 0) && rowNum >= 1 && rowNum <= int(coord.MaxRows) {
 						meta.rows[int32(rowNum-1)] = props
 					}
 				case "scenario":
@@ -475,4 +524,34 @@ func patchWorksheetXMLFormulaCaches(xmlBytes []byte, sheetCache map[string]value
 		rebuilt.WriteString("</v></c>")
 		return rebuilt.Bytes()
 	})
+}
+
+func extractWorkbookProtected(zr *zip.Reader) bool {
+	for _, f := range zr.File {
+		if f.Name != "xl/workbook.xml" {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return false
+		}
+		data, _ := io.ReadAll(rc)
+		_ = rc.Close()
+		dec := xml.NewDecoder(bytes.NewReader(data))
+		for {
+			tok, err := dec.Token()
+			if err != nil {
+				break
+			}
+			if el, ok := tok.(xml.StartElement); ok && el.Name.Local == "workbookProtection" {
+				for _, a := range el.Attr {
+					if a.Name.Local == "lockStructure" && (a.Value == "1" || strings.EqualFold(a.Value, "true")) {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	}
+	return false
 }

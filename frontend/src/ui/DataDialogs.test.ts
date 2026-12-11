@@ -7,13 +7,17 @@ import {
   openCSVImportModal,
   openConsolidateModal,
   openDataTableModal,
+  openFillSeriesModal,
   openForecastSheetModal,
   openScenarioManagerModal,
   openSolverModal,
+  openSpellcheckModal,
+  openWorkbookStatsModal,
   type CSVImportDialogApi,
   type ForecastDialogApi,
   type ScenarioItem,
-  type ScenarioManagerApi
+  type ScenarioManagerApi,
+  type SpellcheckDialogApi
 } from "./DataDialogs";
 
 const modal = (): HTMLElement => {
@@ -487,5 +491,82 @@ describe("csv import wizard dialog", () => {
       })
     );
     expect(document.querySelector(".og-modal-card")).toBeNull();
+  });
+});
+
+describe("fill series dialog", () => {
+  it("enables date units only for date series and submits configured step/stop", () => {
+    const onApply = vi.fn();
+    openFillSeriesModal("cols", onApply);
+
+    const dateRadio = modal().querySelector<HTMLInputElement>('input[name="og-fs-type"][value="date"]');
+    const weekdayRadio = modal().querySelector<HTMLInputElement>('input[name="og-fs-unit"][value="weekday"]');
+    if (!dateRadio || !weekdayRadio) throw new Error("missing radios");
+    expect(weekdayRadio.disabled).toBe(true);
+
+    dateRadio.checked = true;
+    dateRadio.dispatchEvent(new Event("change"));
+    expect(weekdayRadio.disabled).toBe(false);
+    weekdayRadio.checked = true;
+
+    type(field(0), "2");
+    type(field(1), "46000");
+    btn("ОК").click();
+
+    expect(onApply).toHaveBeenCalledWith({
+      direction: "cols",
+      seriesType: "date",
+      dateUnit: "weekday",
+      step: 2,
+      hasStop: true,
+      stopValue: 46000,
+      trend: false
+    });
+  });
+});
+
+describe("review dialogs (workbook stats and spellcheck)", () => {
+  it("renders workbook statistics table", () => {
+    openWorkbookStatsModal({
+      currentSheet: { name: "Лист1", dataCells: 12, formulaCells: 4, tables: 1, pivots: 0, charts: 2, images: 0, shapes: 1, comments: 3, merges: 2 },
+      workbook: { sheets: 3, dataCells: 40, formulaCells: 10, tables: 2, pivots: 1, charts: 3, images: 1, shapes: 1, comments: 5, merges: 4 }
+    });
+    expect(modal().textContent).toContain("Лист «Лист1»");
+    expect(modal().textContent).toContain("40");
+    btn("ОК").click();
+    expect(document.querySelector(".og-modal-card")).toBeNull();
+  });
+
+  it("steps through spellcheck issues, replaces and adds to user dictionary", async () => {
+    const replace = vi.fn(() => Promise.resolve());
+    const addToDictionary = vi.fn(() => Promise.resolve());
+    const jumpTo = vi.fn();
+    const api: SpellcheckDialogApi = {
+      check: () =>
+        Promise.resolve([
+          { sheetId: "s1", row: 0, col: 0, addr: "A1", word: "Бухгалтирия", cellText: "Бухгалтирия", suggestions: ["Бухгалтерия"] },
+          { sheetId: "s1", row: 1, col: 0, addr: "A2", word: "ОпенГрид", cellText: "ОпенГрид", suggestions: [] }
+        ]),
+      replace,
+      addToDictionary,
+      jumpTo,
+      onError: vi.fn()
+    };
+    openSpellcheckModal(api);
+    await flush();
+
+    expect(jumpTo).toHaveBeenCalledWith(0, 0);
+    expect(field(0).value).toBe("Бухгалтирия");
+    expect(field(1).value).toBe("Бухгалтерия");
+
+    btn("Заменить").click();
+    await flush();
+    expect(replace).toHaveBeenCalledWith("s1", 0, 0, "Бухгалтирия", "Бухгалтерия");
+
+    expect(field(0).value).toBe("ОпенГрид");
+    btn("Добавить в словарь").click();
+    await flush();
+    expect(addToDictionary).toHaveBeenCalledWith("ОпенГрид");
+    expect(modal().textContent).toContain("Проверка орфографии завершена");
   });
 });

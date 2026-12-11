@@ -31,6 +31,13 @@ type WatchEntry struct {
 	Col     int32  `json:"col"`
 }
 
+// PreservedRel records an OOXML relationship from xl/_rels/workbook.xml.rels that OpenGrid
+// preserves verbatim on save (e.g. vbaProject.bin, externalLinks, customXml).
+type PreservedRel struct {
+	Type   string
+	Target string
+}
+
 // Workbook is the root in-memory spreadsheet document.
 type Workbook struct {
 	FilePath string
@@ -41,14 +48,22 @@ type Workbook struct {
 	// LastModifiedBy is the last editor read from the file.
 	LastModifiedBy string
 	// DefaultFont is the workbook's "Normal" font (Family/Size only) used by cells without their own font.
-	DefaultFont   style.Font
-	ActiveSheetID string
-	Sheets        []*Sheet
-	Styles        *style.Table
-	Names         map[string]string // uppercase name -> expression/reference (e.g. "Sheet1!$A$1:$A$10" or "0.2")
-	Watches       []WatchEntry      // cells tracked in the Watch Window
-	Recalc        RecalcHook
-	nextSheetSeq  int
+	DefaultFont      style.Font
+	Theme            Theme // Workbook theme colors & fonts (xl/theme/theme1.xml)
+	ProtectStructure bool  // Locks workbook structure (cannot add/delete/rename/move sheets)
+	IsMacroEnabled   bool  // True when loaded from .xlsm or containing xl/vbaProject.bin
+	// Pass-through OOXML archive parts (VBA macros, customXml, externalLinks, ActiveX/controls)
+	// preserved byte-for-byte on save without executing macros.
+	PreservedParts        map[string][]byte
+	PreservedContentTypes map[string]string
+	PreservedWorkbookRels []PreservedRel
+	ActiveSheetID         string
+	Sheets                []*Sheet
+	Styles                *style.Table
+	Names                 map[string]string // uppercase name -> expression/reference (e.g. "Sheet1!$A$1:$A$10" or "0.2")
+	Watches               []WatchEntry      // cells tracked in the Watch Window
+	Recalc                RecalcHook
+	nextSheetSeq          int
 }
 
 // New creates a new Workbook with one default worksheet ("Sheet1").

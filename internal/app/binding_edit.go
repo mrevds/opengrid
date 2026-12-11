@@ -106,8 +106,24 @@ func (a *App) ApplyStylePatch(sheetID string, r1, c1, r2, c2 int32, patch dto.St
 			if patch.Italic != nil {
 				s.Font.Italic = *patch.Italic
 			}
-			if patch.Underline != nil {
+			if patch.UnderlineStyle != nil {
+				switch *patch.UnderlineStyle {
+				case style.UnderlineSingle, style.UnderlineDouble, style.UnderlineSingleAccounting, style.UnderlineDoubleAccounting:
+					s.Font.UnderlineStyle = *patch.UnderlineStyle
+					s.Font.Underline = true
+				default:
+					s.Font.UnderlineStyle = style.UnderlineNone
+					s.Font.Underline = false
+				}
+			} else if patch.Underline != nil {
 				s.Font.Underline = *patch.Underline
+				if *patch.Underline {
+					if s.Font.UnderlineStyle == style.UnderlineNone {
+						s.Font.UnderlineStyle = style.UnderlineSingle
+					}
+				} else {
+					s.Font.UnderlineStyle = style.UnderlineNone
+				}
 			}
 			if patch.Strikethrough != nil {
 				s.Font.Strikethrough = *patch.Strikethrough
@@ -583,6 +599,9 @@ func (a *App) populatePivotSheetLocked(sh *workbook.Sheet, req dto.PivotRequest,
 func (a *App) AddSheet(name string) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if err := a.checkWorkbookStructureLocked(); err != nil {
+		return dto.MutationResponse{}, err
+	}
 	cs, err := a.history.Execute(a.wb, &command.AddSheetCommand{Name: name})
 	if err != nil {
 		return dto.MutationResponse{}, err
@@ -605,6 +624,9 @@ func (a *App) SwitchSheet(sheetID string) (dto.MutationResponse, error) {
 func (a *App) RenameSheet(sheetID, newName string) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if err := a.checkWorkbookStructureLocked(); err != nil {
+		return dto.MutationResponse{}, err
+	}
 	cs, err := a.history.Execute(a.wb, &command.RenameSheetCommand{SheetID: sheetID, NewName: newName})
 	if err != nil {
 		return dto.MutationResponse{}, err
@@ -616,6 +638,9 @@ func (a *App) RenameSheet(sheetID, newName string) (dto.MutationResponse, error)
 func (a *App) DeleteSheet(sheetID string) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if err := a.checkWorkbookStructureLocked(); err != nil {
+		return dto.MutationResponse{}, err
+	}
 	cs, err := a.history.Execute(a.wb, &command.DeleteSheetCommand{SheetID: sheetID})
 	if err != nil {
 		return dto.MutationResponse{}, err

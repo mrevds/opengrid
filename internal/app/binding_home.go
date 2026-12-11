@@ -96,10 +96,16 @@ func (a *App) ClearRangeMode(sheetID string, r1, c1, r2, c2 int32, mode string) 
 	var cmd command.Command
 	switch mode {
 	case "all":
-		cmd = &command.BatchCommand{Name: "Clear All", Commands: []command.Command{
+		cmds := []command.Command{
 			&command.ClearRangeCommand{SheetID: sheetID, Range: rg, ClearStyles: true},
 			&command.ClearNotesCommand{SheetID: sheetID, Range: rg, Comments: true, Hyperlinks: true},
-		}}
+		}
+		if n := rg.Normalize(); (n.Start.Row == 0 && n.End.Row == coord.MaxRows-1) || (n.Start.Col == 0 && n.End.Col == coord.MaxCols-1) {
+			// Whole columns/rows: also drop their line styles.
+			cmds = append(cmds, &command.PatchRangeStyleCommand{SheetID: sheetID, Range: rg, Desc: "Clear Formats",
+				Patch: func(style.Style) style.Style { return style.Style{} }})
+		}
+		cmd = &command.BatchCommand{Name: "Clear All", Commands: cmds}
 	case "formats":
 		cmd = &command.PatchRangeStyleCommand{
 			SheetID: sheetID,
@@ -151,8 +157,9 @@ func (a *App) SelectSpecial(sheetID string, r1, c1, r2, c2 int32, kind string) (
 	}
 
 	var out []dto.MergeDTO
-	if kind != "blanks" {
-		// Walk only stored cells; blanks need a dense scan of the (bounded) range below.
+	denseScan := kind == "blanks" || kind == "visible" || kind == "rowDiffs" || kind == "colDiffs"
+	if !denseScan {
+		// Walk only stored cells; blanks/visible/diffs need a dense scan of the (bounded) range below.
 		hits := make(map[coord.CellRef]struct{})
 		sh.Grid.ForEach(func(ref coord.CellRef, _ storage.CellRecord) bool {
 			if rg.Contains(ref) && match(ref) {
@@ -177,16 +184,32 @@ func (a *App) SelectSpecial(sheetID string, r1, c1, r2, c2 int32, kind string) (
 	}
 
 	if rg.Area() > 5_000_000 {
-		return nil, fmt.Errorf("слишком большой диапазон для поиска пустых ячеек")
+		return nil, fmt.Errorf("слишком большой диапазон для выделения группы ячеек")
 	}
 	for r := rg.Start.Row; r <= rg.End.Row; r++ {
+		if kind == "visible" && sh.RowMeta[r].EffectiveHidden() {
+			continue
+		}
 		runStart := int32(-1)
 		for c := rg.Start.Col; c <= rg.End.Col+1; c++ {
-			blank := c <= rg.End.Col && match(coord.CellRef{Row: r, Col: c})
-			if blank && runStart < 0 {
+			var hit bool
+			if c <= rg.End.Col {
+				ref := coord.CellRef{Row: r, Col: c}
+				switch kind {
+				case "visible":
+					hit = !sh.ColMeta[c].Hidden
+				case "rowDiffs":
+					hit = c != rg.Start.Col && !cellsEqualForDiff(sh, ref, coord.CellRef{Row: r, Col: rg.Start.Col})
+				case "colDiffs":
+					hit = r != rg.Start.Row && !cellsEqualForDiff(sh, ref, coord.CellRef{Row: rg.Start.Row, Col: c})
+				default:
+					hit = match(ref)
+				}
+			}
+			if hit && runStart < 0 {
 				runStart = c
 			}
-			if !blank && runStart >= 0 {
+			if !hit && runStart >= 0 {
 				out = append(out, dto.MergeDTO{R1: r, C1: runStart, R2: r, C2: c - 1})
 				runStart = -1
 				if len(out) >= maxSelectSpecialHits {
@@ -218,7 +241,7 @@ func selectSpecialMatcher(sh *workbook.Sheet, kind string) (func(coord.CellRef) 
 		return func(ref coord.CellRef) bool { return sh.ValueAt(ref).Kind == value.KindString }, nil
 	case "errors":
 		return func(ref coord.CellRef) bool { return sh.ValueAt(ref).Kind == value.KindError }, nil
-	case "comments", "conditional", "validation":
+	case "comments", "conditional", "validation", "visible", "rowDiffs", "colDiffs":
 		return func(coord.CellRef) bool { return false }, nil
 	default:
 		return nil, fmt.Errorf("неизвестный тип выделения %q", kind)

@@ -32,6 +32,12 @@ const (
 	ThemeSystem = "system"
 )
 
+// Number display locales.
+const (
+	LocaleEN = "en"
+	LocaleRU = "ru"
+)
+
 // Palettes are the accent colours defined in the frontend stylesheet.
 var Palettes = []string{"copper", "emerald", "teal", "cobalt", "graphite"}
 
@@ -47,6 +53,7 @@ const (
 	MinAutoSaveMins = 1
 	MaxAutoSaveMins = 60
 	MaxRecentFiles  = 50
+	MaxVersions     = 200
 )
 
 // Settings are the user preferences shown in File → Settings.
@@ -68,6 +75,8 @@ type Settings struct {
 
 	// Editing.
 	EnterMove string `json:"enterMove"`
+	// NumberLocale is how numbers and dates are shown: "en" (1,234.56) or "ru" (1 234,56).
+	NumberLocale string `json:"numberLocale"`
 
 	// View.
 	ShowFormulaBar bool `json:"showFormulaBar"`
@@ -76,10 +85,14 @@ type Settings struct {
 	DefaultZoom    int  `json:"defaultZoom"` // percent
 
 	// Saving.
-	AutoSave        bool   `json:"autoSave"`
-	AutoSaveMinutes int    `json:"autoSaveMinutes"`
-	DefaultFolder   string `json:"defaultFolder"` // start folder of Open/Save dialogs
-	RecentLimit     int    `json:"recentLimit"`   // files listed on the File page
+	AutoSave        bool `json:"autoSave"`
+	AutoSaveMinutes int  `json:"autoSaveMinutes"`
+	// TourDone is set once the first-run tour was finished or skipped.
+	TourDone bool `json:"tourDone"`
+	// KeepVersions is how many saved versions of each file to keep (0 = no history).
+	KeepVersions  int    `json:"keepVersions"`
+	DefaultFolder string `json:"defaultFolder"` // start folder of Open/Save dialogs
+	RecentLimit   int    `json:"recentLimit"`   // files listed on the File page
 }
 
 // Defaults returns the settings used before the user changes anything (Excel's defaults where they exist).
@@ -94,6 +107,7 @@ func Defaults() Settings {
 		MaxChange:           0.001,
 		FormulaAutocomplete: true,
 		EnterMove:           EnterDown,
+		NumberLocale:        LocaleEN,
 		ShowFormulaBar:      true,
 		ShowStatusBar:       true,
 		ShowGridlines:       true,
@@ -101,6 +115,7 @@ func Defaults() Settings {
 		AutoSave:            true,
 		AutoSaveMinutes:     1,
 		RecentLimit:         20,
+		KeepVersions:        30,
 	}
 }
 
@@ -144,12 +159,16 @@ func (s Settings) Validate() error {
 		return fmt.Errorf("относительная погрешность должна быть больше 0 и не больше 1")
 	case !validEnter(s.EnterMove):
 		return fmt.Errorf("неизвестное направление после Enter: %q", s.EnterMove)
+	case s.NumberLocale != LocaleEN && s.NumberLocale != LocaleRU:
+		return fmt.Errorf("неизвестный формат чисел: %q", s.NumberLocale)
 	case s.DefaultZoom < MinZoom || s.DefaultZoom > MaxZoom:
 		return fmt.Errorf("масштаб должен быть от %d до %d%%", MinZoom, MaxZoom)
 	case s.AutoSaveMinutes < MinAutoSaveMins || s.AutoSaveMinutes > MaxAutoSaveMins:
 		return fmt.Errorf("интервал автосохранения должен быть от %d до %d мин", MinAutoSaveMins, MaxAutoSaveMins)
 	case s.RecentLimit < 0 || s.RecentLimit > MaxRecentFiles:
 		return fmt.Errorf("число последних файлов должно быть от 0 до %d", MaxRecentFiles)
+	case s.KeepVersions < 0 || s.KeepVersions > MaxVersions:
+		return fmt.Errorf("число версий должно быть от 0 до %d", MaxVersions)
 	}
 	if s.DefaultFolder != "" {
 		info, err := os.Stat(s.DefaultFolder)
@@ -189,6 +208,9 @@ func (s Settings) normalized() Settings {
 	if !(s.MaxChange > 0 && s.MaxChange <= 1) {
 		s.MaxChange = d.MaxChange
 	}
+	if s.NumberLocale != LocaleEN && s.NumberLocale != LocaleRU {
+		s.NumberLocale = d.NumberLocale
+	}
 	if !validEnter(s.EnterMove) {
 		s.EnterMove = d.EnterMove
 	}
@@ -200,6 +222,9 @@ func (s Settings) normalized() Settings {
 	}
 	if s.RecentLimit < 0 || s.RecentLimit > MaxRecentFiles {
 		s.RecentLimit = d.RecentLimit
+	}
+	if s.KeepVersions < 0 || s.KeepVersions > MaxVersions {
+		s.KeepVersions = d.KeepVersions
 	}
 	if s.DefaultFolder != "" {
 		if info, err := os.Stat(s.DefaultFolder); err != nil || !info.IsDir() {

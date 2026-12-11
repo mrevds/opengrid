@@ -133,6 +133,11 @@ func (h *History) MarkSaved() {
 	h.savedDepth = len(h.undoStack)
 }
 
+// MarkUnsaved forces the workbook to count as modified (e.g. a restored older version).
+func (h *History) MarkUnsaved() {
+	h.savedDepth = -1
+}
+
 // Dirty reports whether the workbook has unsaved modifications.
 func (h *History) Dirty() bool {
 	return h.savedDepth != len(h.undoStack)

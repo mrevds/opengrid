@@ -1,5 +1,5 @@
 import { shapeGeometry } from "./ShapeGeometry";
-import type { SheetObjects, ShapeSpec, SlicerView } from "../bridge/types";
+import type { ArrangeAction, ShapeMove, ShapeSpec, SheetObjects, SlicerView } from "../bridge/types";
 import {
   DEFAULT_OVERLAY_VIEWPORT,
   overlayClipInset,
@@ -11,8 +11,12 @@ import {
 
 export interface ObjectsOverlayCallbacks {
   onShapeGeometry(id: string, x: number, y: number, w: number, h: number): void;
+  onShapesMove?(moves: ShapeMove[]): void;
   onShapeEdit(spec: ShapeSpec): void;
   onShapeDelete(id: string): void;
+  onShapesDelete?(ids: string[]): void;
+  onShapeArrange?(ids: string[], action: ArrangeAction): void;
+  onShapeGroup?(ids: string[], ungroup: boolean): void;
   onSlicerGeometry(id: string, x: number, y: number, w: number, h: number): void;
   onSlicerSelect(id: string, values: string[]): void;
   onTimelinePeriod(id: string, from: string, to: string, level: string): void;
@@ -29,7 +33,9 @@ export class ObjectsOverlay {
   private readonly layer: HTMLDivElement;
   private readonly cb: ObjectsOverlayCallbacks;
   private listeners = new AbortController();
-  private selectedShape = "";
+  private selectedShapes = new Set<string>();
+  private shapesById = new Map<string, ShapeSpec>();
+  private shapeMounted = new Map<string, { el: HTMLElement; sheet: Rect }>();
   private vp: OverlayViewport = DEFAULT_OVERLAY_VIEWPORT;
   private mounted: Array<{ el: HTMLElement; sheet: Rect }> = [];
   /** Timeline range anchor for shift-click, per timeline id. */
@@ -41,12 +47,59 @@ export class ObjectsOverlay {
     this.layer.className = "og-objects-layer";
     this.layer.style.clipPath = overlayClipInset(this.vp);
     gridHost.appendChild(this.layer);
-    // Clicking anywhere outside a shape drops its selection handles.
+    // Clicking on the grid canvas outside shapes drops selection; keep selection when clicking Ribbon/menus.
     window.addEventListener("mousedown", (e) => {
-      if (!(e.target instanceof Node) || !this.layer.contains(e.target)) {
-        this.selectShape("");
-      }
+      if (!(e.target instanceof Element)) return;
+      if (this.layer.contains(e.target)) return;
+      if (e.target.closest(".og-ribbon, .og-context-menu")) return;
+      this.clearShapeSelection();
     });
+  }
+
+  getSelectedShapeIds(): string[] {
+    return Array.from(this.selectedShapes);
+  }
+
+  private clearShapeSelection(): void {
+    if (this.selectedShapes.size === 0) return;
+    this.selectedShapes.clear();
+    this.syncShapeSelectionDOM();
+  }
+
+  private expandGroupIds(id: string): string[] {
+    const sp = this.shapesById.get(id);
+    if (!sp?.groupId) return [id];
+    const out: string[] = [];
+    for (const s of this.shapesById.values()) {
+      if (s.groupId === sp.groupId) out.push(s.id);
+    }
+    return out.length > 0 ? out : [id];
+  }
+
+  private selectShape(id: string, additive = false): void {
+    if (!id) {
+      this.clearShapeSelection();
+      return;
+    }
+    const members = this.expandGroupIds(id);
+    if (additive) {
+      const allSelected = members.every((m) => this.selectedShapes.has(m));
+      for (const m of members) {
+        if (allSelected) this.selectedShapes.delete(m);
+        else this.selectedShapes.add(m);
+      }
+    } else if (!this.selectedShapes.has(id) || this.selectedShapes.size <= members.length) {
+      this.selectedShapes.clear();
+      for (const m of members) this.selectedShapes.add(m);
+    }
+    this.syncShapeSelectionDOM();
+  }
+
+  private syncShapeSelectionDOM(): void {
+    for (const el of this.layer.querySelectorAll<HTMLElement>(".og-shape")) {
+      const id = el.dataset.id ?? "";
+      el.classList.toggle("selected", this.selectedShapes.has(id));
+    }
   }
 
   setViewport(vp: OverlayViewport): void {
@@ -66,19 +119,19 @@ export class ObjectsOverlay {
     this.listeners = new AbortController();
     this.layer.innerHTML = "";
     this.mounted = [];
-    for (const sp of objs.shapes) this.layer.appendChild(this.buildShape(sp));
+    this.shapesById.clear();
+    this.shapeMounted.clear();
+    for (const sp of objs.shapes) {
+      this.shapesById.set(sp.id, sp);
+      this.layer.appendChild(this.buildShape(sp));
+    }
     for (const sv of objs.slicers) {
       this.layer.appendChild(sv.spec.kind === "timeline" ? this.buildTimeline(sv) : this.buildSlicer(sv));
     }
-    if (this.selectedShape && !objs.shapes.some((s) => s.id === this.selectedShape)) this.selectedShape = "";
-    this.selectShape(this.selectedShape);
-  }
-
-  private selectShape(id: string): void {
-    this.selectedShape = id;
-    for (const el of this.layer.querySelectorAll<HTMLElement>(".og-shape")) {
-      el.classList.toggle("selected", el.dataset.id === id);
+    for (const id of Array.from(this.selectedShapes)) {
+      if (!this.shapesById.has(id)) this.selectedShapes.delete(id);
     }
+    this.syncShapeSelectionDOM();
   }
 
   /** Makes card movable by `handle` and resizable by a corner grip; reports sheet-space geometry on release. */
@@ -167,11 +220,13 @@ export class ObjectsOverlay {
 
   private buildShape(sp: ShapeSpec): HTMLDivElement {
     const el = document.createElement("div");
-    el.className = `og-shape og-shape-${sp.kind}`;
+    el.className = `og-shape og-shape-${sp.kind}${sp.groupId ? " grouped" : ""}`;
     el.dataset.id = sp.id;
+    if (sp.groupId) el.dataset.groupId = sp.groupId;
     el.tabIndex = 0;
     const sheetGeom: Rect = { x: sp.x, y: sp.y, w: sp.width, h: sp.height };
     this.place(el, sheetGeom);
+    this.shapeMounted.set(sp.id, { el, sheet: sheetGeom });
 
     const fill = sp.fill ?? "";
     const line = sp.line ?? "";
@@ -206,8 +261,9 @@ export class ObjectsOverlay {
     }
 
     el.appendChild(this.shapeToolbar(sp));
-    el.addEventListener("mousedown", () => {
-      this.selectShape(sp.id);
+    el.addEventListener("mousedown", (e) => {
+      if (e.button !== 0) return;
+      this.selectShape(sp.id, e.ctrlKey || e.metaKey || e.shiftKey);
       el.focus({ preventScroll: true });
     });
     el.addEventListener("keydown", (e) => {
@@ -216,17 +272,121 @@ export class ObjectsOverlay {
       if (e.target !== el) return;
       if (e.key === "Delete" || e.key === "Backspace") {
         e.preventDefault();
-        this.cb.onShapeDelete(sp.id);
+        const ids = this.getSelectedShapeIds();
+        if (ids.length > 1 && this.cb.onShapesDelete) {
+          this.cb.onShapesDelete(ids);
+        } else {
+          this.cb.onShapeDelete(sp.id);
+        }
       } else if (e.key === "Enter" && sp.kind !== "line") {
         e.preventDefault();
         const text = el.querySelector<HTMLElement>(".og-shape-text");
         if (text) this.editShapeText(sp, text);
       }
     });
-    this.makeMovable(el, el, sheetGeom, 16, 2, (x, y, w, h) => {
-      this.cb.onShapeGeometry(sp.id, x, y, w, h);
-    });
+    this.makeShapeMovable(el, sp.id, sheetGeom);
     return el;
+  }
+
+  /** Moves either one shape or all selected/grouped shapes together, and resizes the target shape. */
+  private makeShapeMovable(card: HTMLElement, shapeId: string, geom: Rect): void {
+    const grip = document.createElement("div");
+    grip.className = "og-obj-resize";
+    card.appendChild(grip);
+    let mode: "none" | "drag" | "resize" = "none";
+    let sx = 0;
+    let sy = 0;
+    let moved = false;
+    let origScreen: Rect = sheetToScreen(this.vp, geom);
+    let dragPeers: Array<{ id: string; el: HTMLElement; sheet: Rect; orig: Rect }> = [];
+
+    card.addEventListener("mousedown", (e) => {
+      if (e.button !== 0 || (e.target instanceof HTMLElement && e.target.closest("button, select, input, [contenteditable='plaintext-only']"))) return;
+      mode = "drag";
+      moved = false;
+      sx = e.clientX;
+      sy = e.clientY;
+      origScreen = sheetToScreen(this.vp, geom);
+      const ids = this.selectedShapes.has(shapeId) ? Array.from(this.selectedShapes) : [shapeId];
+      dragPeers = [];
+      for (const id of ids) {
+        const entry = this.shapeMounted.get(id);
+        if (entry) {
+          dragPeers.push({ id, el: entry.el, sheet: entry.sheet, orig: sheetToScreen(this.vp, entry.sheet) });
+        }
+      }
+      e.preventDefault();
+    });
+
+    grip.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      mode = "resize";
+      moved = false;
+      sx = e.clientX;
+      sy = e.clientY;
+      origScreen = sheetToScreen(this.vp, geom);
+    });
+
+    const signal = this.listeners.signal;
+    window.addEventListener("mousemove", (e) => {
+      if (mode === "none") return;
+      const dx = e.clientX - sx;
+      const dy = e.clientY - sy;
+      if (Math.abs(dx) + Math.abs(dy) > 2) moved = true;
+      if (mode === "drag") {
+        for (const p of dragPeers) {
+          p.el.style.left = `${String(p.orig.x + dx)}px`;
+          p.el.style.top = `${String(p.orig.y + dy)}px`;
+        }
+      } else {
+        const z = this.vp.zoom || 1;
+        card.style.width = `${String(Math.max(16 * z, origScreen.w + dx))}px`;
+        card.style.height = `${String(Math.max(2 * z, origScreen.h + dy))}px`;
+      }
+    }, { signal });
+
+    window.addEventListener("mouseup", () => {
+      if (mode === "none") return;
+      const curMode = mode;
+      mode = "none";
+      if (!moved) return;
+      if (curMode === "drag" && dragPeers.length > 1 && this.cb.onShapesMove) {
+        const moves: ShapeMove[] = [];
+        for (const p of dragPeers) {
+          const next = screenToSheet(this.vp, {
+            x: Number.parseFloat(p.el.style.left) || p.orig.x,
+            y: Number.parseFloat(p.el.style.top) || p.orig.y,
+            w: p.orig.w,
+            h: p.orig.h
+          });
+          p.sheet.x = Math.max(0, next.x);
+          p.sheet.y = Math.max(0, next.y);
+          const s = sheetToScreen(this.vp, p.sheet);
+          p.el.style.left = `${String(s.x)}px`;
+          p.el.style.top = `${String(s.y)}px`;
+          moves.push({ id: p.id, x: p.sheet.x, y: p.sheet.y, width: p.sheet.w, height: p.sheet.h });
+        }
+        this.cb.onShapesMove(moves);
+        return;
+      }
+      const next = screenToSheet(this.vp, {
+        x: Number.parseFloat(card.style.left) || origScreen.x,
+        y: Number.parseFloat(card.style.top) || origScreen.y,
+        w: Number.parseFloat(card.style.width) || origScreen.w,
+        h: Number.parseFloat(card.style.height) || origScreen.h
+      });
+      geom.x = Math.max(0, next.x);
+      geom.y = Math.max(0, next.y);
+      geom.w = Math.max(16, next.w);
+      geom.h = Math.max(2, next.h);
+      const s = sheetToScreen(this.vp, geom);
+      card.style.left = `${String(s.x)}px`;
+      card.style.top = `${String(s.y)}px`;
+      card.style.width = `${String(s.w)}px`;
+      card.style.height = `${String(s.h)}px`;
+      this.cb.onShapeGeometry(shapeId, geom.x, geom.y, geom.w, geom.h);
+    }, { signal });
   }
 
   private editShapeText(sp: ShapeSpec, text: HTMLElement): void {
@@ -297,7 +457,21 @@ export class ObjectsOverlay {
     }
     bar.append(
       color("Контур", sp.line ?? "#334155", (v) => ({ ...sp, line: v })),
-      btn("✕", "Удалить (Delete)", () => { this.cb.onShapeDelete(sp.id); })
+      btn("▲", "На передний план", () => {
+        this.cb.onShapeArrange?.(this.getSelectedShapeIds().length ? this.getSelectedShapeIds() : [sp.id], "front");
+      }),
+      btn("▼", "На задний план", () => {
+        this.cb.onShapeArrange?.(this.getSelectedShapeIds().length ? this.getSelectedShapeIds() : [sp.id], "back");
+      }),
+      btn(sp.groupId ? "⊟" : "⊞", sp.groupId ? "Разгруппировать" : "Группировать выделенные (Ctrl+клик)", () => {
+        const ids = this.getSelectedShapeIds().length ? this.getSelectedShapeIds() : [sp.id];
+        this.cb.onShapeGroup?.(ids, Boolean(sp.groupId));
+      }),
+      btn("✕", "Удалить (Delete)", () => {
+        const ids = this.getSelectedShapeIds();
+        if (ids.length > 1 && this.cb.onShapesDelete) this.cb.onShapesDelete(ids);
+        else this.cb.onShapeDelete(sp.id);
+      })
     );
     return bar;
   }

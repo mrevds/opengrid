@@ -4,11 +4,17 @@ import type {
   CSVColumnType,
   CSVPreviewResponse,
   CSVWizardOptions,
+  FillSeriesRequest,
   ForecastPreview,
   ForecastRequest,
+  ReconcileRequest,
+  SheetTab,
   SolverConstraintDTO,
   SolverRequest,
-  SolverResponse
+  SolverResponse,
+  SpellIssueDTO,
+  TemplateInfo,
+  WorkbookStatsDTO
 } from "../bridge/types";
 import { renderChartSVG } from "./ChartOverlay";
 import { button, modalShell } from "./InsertDialogs";
@@ -1235,4 +1241,499 @@ export function openCSVImportModal(
 
   footer.append(button("Отмена", "og-btn", close), importBtn);
   runPreview();
+}
+
+export type FillSeriesFormInput = Omit<FillSeriesRequest, "r1" | "c1" | "r2" | "c2">;
+
+/** Home → Fill → Series ("Заполнить → Прогрессия"): linear, growth, date (day/weekday/month/year), step, stop, trend. */
+export function openFillSeriesModal(
+  defaultDirection: "cols" | "rows",
+  onApply: (input: FillSeriesFormInput) => void
+): void {
+  const { body, footer, close } = modalShell("Прогрессия");
+
+  const grid = document.createElement("div");
+  grid.className = "og-forecast-grid";
+  body.appendChild(grid);
+
+  const section = (title: string): HTMLDivElement => {
+    const box = document.createElement("div");
+    const lbl = document.createElement("div");
+    lbl.className = "og-field-label";
+    lbl.textContent = title;
+    box.appendChild(lbl);
+    grid.appendChild(box);
+    return box;
+  };
+  const radio = (parent: HTMLElement, name: string, text: string, value: string, checked: boolean): HTMLInputElement => {
+    const wrap = document.createElement("label");
+    wrap.className = "og-check-row";
+    const r = document.createElement("input");
+    r.type = "radio";
+    r.name = name;
+    r.value = value;
+    r.checked = checked;
+    wrap.append(r, document.createTextNode(text));
+    parent.appendChild(wrap);
+    return r;
+  };
+
+  const dirBox = section("Расположение");
+  const dirRows = radio(dirBox, "og-fs-dir", "по строкам", "rows", defaultDirection === "rows");
+  const dirCols = radio(dirBox, "og-fs-dir", "по столбцам", "cols", defaultDirection === "cols");
+
+  const typeBox = section("Тип");
+  const tLinear = radio(typeBox, "og-fs-type", "арифметическая", "linear", true);
+  const tGrowth = radio(typeBox, "og-fs-type", "геометрическая", "growth", false);
+  const tDate = radio(typeBox, "og-fs-type", "даты", "date", false);
+  const tAuto = radio(typeBox, "og-fs-type", "автозаполнение", "autofill", false);
+
+  const unitBox = section("Единицы (для дат)");
+  const uDay = radio(unitBox, "og-fs-unit", "день", "day", true);
+  const uWeekday = radio(unitBox, "og-fs-unit", "рабочий день", "weekday", false);
+  const uMonth = radio(unitBox, "og-fs-unit", "месяц", "month", false);
+  const uYear = radio(unitBox, "og-fs-unit", "год", "year", false);
+
+  const paramBox = section("Параметры");
+  const trendWrap = document.createElement("label");
+  trendWrap.className = "og-check-row";
+  const trendCb = document.createElement("input");
+  trendCb.type = "checkbox";
+  trendWrap.append(trendCb, document.createTextNode("Автоматическое определение шага"));
+  paramBox.appendChild(trendWrap);
+
+  const stepLbl = document.createElement("div");
+  stepLbl.className = "og-field-label";
+  stepLbl.textContent = "Шаг:";
+  const stepIn = document.createElement("input");
+  stepIn.className = "og-input";
+  stepIn.type = "number";
+  stepIn.step = "any";
+  stepIn.value = "1";
+
+  const stopLbl = document.createElement("div");
+  stopLbl.className = "og-field-label";
+  stopLbl.textContent = "Предельное значение (необязательно):";
+  const stopIn = document.createElement("input");
+  stopIn.className = "og-input";
+  stopIn.type = "number";
+  stopIn.step = "any";
+  stopIn.placeholder = "по размеру выделения";
+  paramBox.append(stepLbl, stepIn, stopLbl, stopIn);
+
+  const unitRadios = [uDay, uWeekday, uMonth, uYear];
+  const syncState = (): void => {
+    const isDate = tDate.checked;
+    const isAuto = tAuto.checked;
+    for (const u of unitRadios) u.disabled = !isDate;
+    trendCb.disabled = isDate || isAuto;
+    if (isDate || isAuto) trendCb.checked = false;
+    stepIn.disabled = isAuto || trendCb.checked;
+    stopIn.disabled = isAuto || trendCb.checked;
+  };
+  for (const r of [dirRows, dirCols, tLinear, tGrowth, tDate, tAuto]) r.addEventListener("change", syncState);
+  trendCb.addEventListener("change", syncState);
+  syncState();
+
+  const submit = (): void => {
+    const direction: "cols" | "rows" = dirRows.checked ? "rows" : "cols";
+    const seriesType: FillSeriesFormInput["seriesType"] = tGrowth.checked
+      ? "growth"
+      : tDate.checked
+        ? "date"
+        : tAuto.checked
+          ? "autofill"
+          : "linear";
+    const dateUnit: FillSeriesFormInput["dateUnit"] = uWeekday.checked
+      ? "weekday"
+      : uMonth.checked
+        ? "month"
+        : uYear.checked
+          ? "year"
+          : "day";
+    const step = Number.parseFloat(stepIn.value);
+    const hasStop = stopIn.value.trim() !== "" && Number.isFinite(Number.parseFloat(stopIn.value));
+    close();
+    onApply({
+      direction,
+      seriesType,
+      dateUnit,
+      step: Number.isFinite(step) ? step : 1,
+      hasStop,
+      stopValue: hasStop ? Number.parseFloat(stopIn.value) : 0,
+      trend: trendCb.checked
+    });
+  };
+  for (const inp of [stepIn, stopIn]) {
+    inp.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        submit();
+      }
+    });
+  }
+  footer.append(button("Отмена", "og-btn", close), button("ОК", "og-btn og-btn-primary", submit));
+  stepIn.focus();
+}
+
+/** Review → Workbook Statistics ("Статистика книги"). */
+export function openWorkbookStatsModal(stats: WorkbookStatsDTO): void {
+  const { body, footer, close } = modalShell("Статистика книги");
+  const table = document.createElement("table");
+  table.className = "og-pv-table";
+
+  const thead = document.createElement("thead");
+  const hr = document.createElement("tr");
+  for (const h of ["Показатель", `Лист «${stats.currentSheet.name ?? ""}»`, "Вся книга"]) {
+    const th = document.createElement("th");
+    th.textContent = h;
+    hr.appendChild(th);
+  }
+  thead.appendChild(hr);
+  table.appendChild(thead);
+
+  const cur = stats.currentSheet;
+  const wb = stats.workbook;
+  const rows: Array<[string, string, string]> = [
+    ["Листов", "1", String(wb.sheets ?? 1)],
+    ["Ячеек с данными", String(cur.dataCells), String(wb.dataCells)],
+    ["Формул", String(cur.formulaCells), String(wb.formulaCells)],
+    ["Таблиц", String(cur.tables), String(wb.tables)],
+    ["Сводных таблиц", String(cur.pivots), String(wb.pivots)],
+    ["Диаграмм", String(cur.charts), String(wb.charts)],
+    ["Изображений", String(cur.images), String(wb.images)],
+    ["Фигур", String(cur.shapes), String(wb.shapes)],
+    ["Примечаний", String(cur.comments), String(wb.comments)],
+    ["Объединённых ячеек", String(cur.merges), String(wb.merges)]
+  ];
+
+  const tbody = document.createElement("tbody");
+  for (const [lbl, cVal, wVal] of rows) {
+    const tr = document.createElement("tr");
+    for (const v of [lbl, cVal, wVal]) {
+      const td = document.createElement("td");
+      td.textContent = v;
+      tr.appendChild(td);
+    }
+    tbody.appendChild(tr);
+  }
+  table.appendChild(tbody);
+  body.appendChild(table);
+  footer.append(button("ОК", "og-btn og-btn-primary", close));
+}
+
+export interface SpellcheckDialogApi {
+  check(): Promise<SpellIssueDTO[]>;
+  replace(sheetId: string, row: number, col: number, wrongWord: string, replacement: string): Promise<void>;
+  addToDictionary(word: string): Promise<void>;
+  jumpTo(row: number, col: number): void;
+  onError(message: string): void;
+}
+
+/** Review → Spelling (F7): interactive Russian & English spellcheck modal with suggestions and personal dictionary. */
+export function openSpellcheckModal(api: SpellcheckDialogApi): void {
+  const { body, footer, close } = modalShell("Проверка орфографии");
+
+  const locLine = document.createElement("div");
+  locLine.className = "og-field-hint";
+  const wordLabel = document.createElement("div");
+  wordLabel.className = "og-field-label";
+  wordLabel.textContent = "Нет в словаре:";
+  const wordInput = document.createElement("input");
+  wordInput.className = "og-input";
+  wordInput.readOnly = true;
+
+  const ctxLine = document.createElement("div");
+  ctxLine.className = "og-field-hint";
+
+  const replLabel = document.createElement("div");
+  replLabel.className = "og-field-label";
+  replLabel.textContent = "Заменить на:";
+  const replInput = document.createElement("input");
+  replInput.className = "og-input";
+
+  const sugLabel = document.createElement("div");
+  sugLabel.className = "og-field-label";
+  sugLabel.textContent = "Варианты:";
+  const sugList = document.createElement("select");
+  sugList.className = "og-select";
+  sugList.size = 5;
+  sugList.style.width = "100%";
+  sugList.addEventListener("change", () => {
+    const opt = sugList.selectedOptions[0];
+    if (opt) replInput.value = opt.value;
+  });
+
+  body.append(locLine, wordLabel, wordInput, ctxLine, replLabel, replInput, sugLabel, sugList);
+
+  let issues: SpellIssueDTO[] = [];
+  let idx = 0;
+  const ignoredWords = new Set<string>();
+
+  const replaceBtn = button("Заменить", "og-btn og-btn-primary", () => {
+    const cur = issues[idx];
+    const repl = replInput.value.trim();
+    if (!cur || repl === "") return;
+    void api
+      .replace(cur.sheetId, cur.row, cur.col, cur.word, repl)
+      .then(() => {
+        idx++;
+        renderCurrent();
+      })
+      .catch((err: unknown) => { api.onError(String(err)); });
+  });
+  const skipBtn = button("Пропустить", "og-btn", () => {
+    idx++;
+    renderCurrent();
+  });
+  const skipAllBtn = button("Пропустить все", "og-btn", () => {
+    const cur = issues[idx];
+    if (cur) ignoredWords.add(cur.word.toLowerCase());
+    idx++;
+    renderCurrent();
+  });
+  const addDictBtn = button("Добавить в словарь", "og-btn", () => {
+    const cur = issues[idx];
+    if (!cur) return;
+    void api
+      .addToDictionary(cur.word)
+      .then(() => {
+        ignoredWords.add(cur.word.toLowerCase());
+        idx++;
+        renderCurrent();
+      })
+      .catch((err: unknown) => { api.onError(String(err)); });
+  });
+
+  const renderCurrent = (): void => {
+    while (idx < issues.length) {
+      const cur = issues[idx];
+      if (cur && ignoredWords.has(cur.word.toLowerCase())) {
+        idx++;
+      } else {
+        break;
+      }
+    }
+    const cur = issues[idx];
+    if (!cur) {
+      locLine.textContent = issues.length === 0 ? "Ошибок орфографии на листе не найдено." : "Проверка орфографии завершена.";
+      wordInput.value = "";
+      ctxLine.textContent = "";
+      replInput.value = "";
+      sugList.replaceChildren();
+      replaceBtn.disabled = true;
+      skipBtn.disabled = true;
+      skipAllBtn.disabled = true;
+      addDictBtn.disabled = true;
+      return;
+    }
+    api.jumpTo(cur.row, cur.col);
+    locLine.textContent = `Ячейка ${cur.addr} (${String(idx + 1)} из ${String(issues.length)})`;
+    wordInput.value = cur.word;
+    ctxLine.textContent = `Текст ячейки: «${cur.cellText}»`;
+    const sugs = cur.suggestions;
+    sugList.replaceChildren(
+      ...sugs.map((s, si) => {
+        const o = document.createElement("option");
+        o.value = s;
+        o.textContent = s;
+        if (si === 0) o.selected = true;
+        return o;
+      })
+    );
+    replInput.value = sugs[0] ?? cur.word;
+    replaceBtn.disabled = false;
+    skipBtn.disabled = false;
+    skipAllBtn.disabled = false;
+    addDictBtn.disabled = false;
+  };
+
+  footer.append(skipBtn, skipAllBtn, addDictBtn, replaceBtn, button("Закрыть", "og-btn", close));
+
+  locLine.textContent = "Проверка листа…";
+  replaceBtn.disabled = true;
+  skipBtn.disabled = true;
+  skipAllBtn.disabled = true;
+  addDictBtn.disabled = true;
+
+  void api
+    .check()
+    .then((res) => {
+      issues = res;
+      idx = 0;
+      renderCurrent();
+    })
+    .catch((err: unknown) => {
+      api.onError(String(err));
+      close();
+    });
+}
+
+function parseOptionalColLetter(raw: string): number {
+  const s = raw.trim().toUpperCase();
+  if (!s) return -1;
+  if (/^\d+$/.test(s)) {
+    const n = Number.parseInt(s, 10) - 1;
+    return n >= 0 ? n : -1;
+  }
+  if (!/^[A-Z]{1,3}$/.test(s)) return -1;
+  let col = 0;
+  for (let i = 0; i < s.length; i++) {
+    col = col * 26 + (s.charCodeAt(i) - 64);
+  }
+  return col - 1;
+}
+
+/** Data → «Акт сверки»: compares two worksheets by key/doc/fuzzy counterparty name and amount. */
+export function openReconcileModal(
+  sheets: SheetTab[],
+  activeSheetId: string,
+  onRun: (req: ReconcileRequest) => void
+): void {
+  const { body, footer, close, backdrop } = modalShell("Акт сверки двух таблиц");
+  backdrop.querySelector(".og-modal-card")?.classList.add("og-modal-wide");
+  const visible = sheets.filter((s) => !s.hidden);
+  if (visible.length < 2) {
+    const msg = document.createElement("div");
+    msg.className = "og-field-label";
+    msg.textContent = "Для сверки нужно минимум два листа в книге (например, «Наш учёт» и «Контрагент»).";
+    body.appendChild(msg);
+    footer.append(button("Закрыть", "og-btn og-btn-primary", close));
+    return;
+  }
+
+  const mkSheetSelect = (defaultId: string): HTMLSelectElement => {
+    const sel = document.createElement("select");
+    sel.className = "og-select";
+    for (const sh of visible) {
+      const o = document.createElement("option");
+      o.value = sh.id;
+      o.textContent = sh.name;
+      if (sh.id === defaultId) o.selected = true;
+      sel.appendChild(o);
+    }
+    return sel;
+  };
+
+  const leftId = activeSheetId;
+  const rightDefault = visible.find((s) => s.id !== leftId)?.id ?? visible[0]?.id ?? "";
+  const leftSel = mkSheetSelect(leftId);
+  const rightSel = mkSheetSelect(rightDefault);
+
+  const mkInp = (val: string, ph: string): HTMLInputElement => {
+    const i = document.createElement("input");
+    i.className = "og-input";
+    i.value = val;
+    i.placeholder = ph;
+    return i;
+  };
+
+  const leftKey = mkInp("A", "Напр. A (ИНН)");
+  const rightKey = mkInp("A", "Напр. A (ИНН)");
+  const leftDoc = mkInp("B", "Напр. B или пусто");
+  const rightDoc = mkInp("B", "Напр. B или пусто");
+  const leftName = mkInp("C", "Напр. C или пусто");
+  const rightName = mkInp("C", "Напр. C или пусто");
+  const leftAmt = mkInp("D", "Напр. D (Сумма)");
+  const rightAmt = mkInp("D", "Напр. D (Сумма)");
+  const thrInp = mkInp("80", "80");
+  const tolInp = mkInp("0.01", "0.01");
+
+  const grid = document.createElement("div");
+  grid.style.cssText = "display:grid;grid-template-columns:160px 1fr 1fr;gap:8px 10px;align-items:center;";
+  const addRow = (label: string, a: HTMLElement, b: HTMLElement): void => {
+    const l = document.createElement("div");
+    l.className = "og-field-label";
+    l.style.margin = "0";
+    l.textContent = label;
+    grid.append(l, a, b);
+  };
+  const h0 = document.createElement("div");
+  const h1 = document.createElement("div");
+  h1.className = "og-field-label";
+  h1.textContent = "Левая таблица (наш учёт)";
+  const h2 = document.createElement("div");
+  h2.className = "og-field-label";
+  h2.textContent = "Правая таблица (контрагент)";
+  grid.append(h0, h1, h2);
+  addRow("Лист", leftSel, rightSel);
+  addRow("Ключ / ИНН (столбец)", leftKey, rightKey);
+  addRow("№ документа (опц.)", leftDoc, rightDoc);
+  addRow("Контрагент (нечётко)", leftName, rightName);
+  addRow("Сумма (обязательно)", leftAmt, rightAmt);
+  addRow("Порог % / Допуск ₽", thrInp, tolInp);
+  body.appendChild(grid);
+
+  const errEl = document.createElement("div");
+  errEl.style.cssText = "color:#b91c1c;font-size:12px;min-height:16px;";
+  body.appendChild(errEl);
+
+  footer.append(
+    button("Отмена", "og-btn", close),
+    button("Сформировать акт сверки", "og-btn og-btn-primary", () => {
+      const la = parseOptionalColLetter(leftAmt.value);
+      const ra = parseOptionalColLetter(rightAmt.value);
+      if (la < 0 || ra < 0) {
+        errEl.textContent = "Укажите букву столбца суммы для обеих таблиц (например, D).";
+        return;
+      }
+      const thr = Math.max(50, Math.min(100, Number(thrInp.value) || 80)) / 100;
+      const tol = Math.max(0, Number(tolInp.value.replace(",", ".")) || 0.01);
+      close();
+      onRun({
+        leftSheetId: leftSel.value,
+        rightSheetId: rightSel.value,
+        leftKeyCol: parseOptionalColLetter(leftKey.value),
+        rightKeyCol: parseOptionalColLetter(rightKey.value),
+        leftDocCol: parseOptionalColLetter(leftDoc.value),
+        rightDocCol: parseOptionalColLetter(rightDoc.value),
+        leftNameCol: parseOptionalColLetter(leftName.value),
+        rightNameCol: parseOptionalColLetter(rightName.value),
+        leftAmountCol: la,
+        rightAmountCol: ra,
+        fuzzyThreshold: thr,
+        tolerance: tol
+      });
+    })
+  );
+}
+
+/** Accounting templates gallery (Wave 7): 6 formula-driven Russian templates. */
+export function openAccountingTemplatesModal(
+  templates: TemplateInfo[],
+  onPick: (templateId: string) => void
+): void {
+  const { body, footer, close, backdrop } = modalShell("Бухгалтерские шаблоны");
+  backdrop.querySelector(".og-modal-card")?.classList.add("og-modal-wide");
+  const hint = document.createElement("div");
+  hint.className = "og-field-label";
+  hint.textContent = "Выберите шаблон — он будет добавлен новым листом с готовыми формулами и форматированием:";
+  body.appendChild(hint);
+
+  const grid = document.createElement("div");
+  grid.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:4px 0;";
+  for (const tpl of templates) {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "og-btn";
+    card.style.cssText =
+      "display:flex;flex-direction:column;align-items:flex-start;text-align:left;padding:10px 12px;gap:4px;height:auto;white-space:normal;";
+    const cat = document.createElement("span");
+    cat.style.cssText = "font-size:10.5px;color:var(--og-accent);font-weight:600;text-transform:uppercase;";
+    cat.textContent = tpl.category;
+    const title = document.createElement("span");
+    title.style.cssText = "font-size:13px;font-weight:700;color:var(--og-text);";
+    title.textContent = tpl.name;
+    const desc = document.createElement("span");
+    desc.style.cssText = "font-size:11.5px;color:var(--og-text-muted);line-height:1.35;";
+    desc.textContent = tpl.description;
+    card.append(cat, title, desc);
+    card.addEventListener("click", () => {
+      close();
+      onPick(tpl.id);
+    });
+    grid.appendChild(card);
+  }
+  body.appendChild(grid);
+  footer.append(button("Закрыть", "og-btn", close));
 }

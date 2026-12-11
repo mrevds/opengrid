@@ -21,8 +21,8 @@ const info: WorkbookInfo = {
 };
 
 const recent: RecentFile[] = [
-  { path: "/zz/Отчёты/Альфа.xlsx", name: "Альфа.xlsx", folder: "/zz/Отчёты", openedAt: "2026-12-11T10:05:00", missing: false },
-  { path: "/zz/Бета.csv", name: "Бета.csv", folder: "/zz", openedAt: "2026-12-01T08:00:00", missing: true }
+  { path: "/zz/Отчёты/Альфа.xlsx", name: "Альфа.xlsx", folder: "/zz/Отчёты", openedAt: "2026-12-11T10:05:00", missing: false, pinned: true },
+  { path: "/zz/Бета.csv", name: "Бета.csv", folder: "/zz", openedAt: "2026-12-01T08:00:00", missing: true, pinned: false }
 ];
 
 describe("File page", () => {
@@ -40,7 +40,10 @@ describe("File page", () => {
   it("shows workbook details and opens, removes and clears recent files", () => {
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const h = { onOpenRecent: vi.fn(), onRemoveRecent: vi.fn(), onClearRecent: vi.fn() };
+    const h = {
+      onOpenRecent: vi.fn(), onRemoveRecent: vi.fn(), onClearRecent: vi.fn(),
+      onPinRecent: vi.fn(), onOpenInNewWindow: vi.fn()
+    };
     renderBackstageHome(host, info, recent, h);
 
     const text = host.textContent;
@@ -56,10 +59,21 @@ describe("File page", () => {
     expect(opens[1]?.disabled).toBe(true);
     expect(opens[1]?.textContent).toContain("файл не найден");
 
-    host.querySelectorAll<HTMLButtonElement>(".og-bs-recent-remove")[1]?.click();
+    host.querySelectorAll<HTMLButtonElement>(".og-bs-recent-remove:not(.og-bs-recent-win)")[1]?.click();
     expect(h.onRemoveRecent).toHaveBeenCalledWith("/zz/Бета.csv");
     Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Очистить список")?.click();
     expect(h.onClearRecent).toHaveBeenCalledTimes(1);
+
+    const pins = host.querySelectorAll<HTMLButtonElement>(".og-bs-recent-pin");
+    expect(pins[0]?.classList.contains("pinned")).toBe(true);
+    pins[0]?.click();
+    expect(h.onPinRecent).toHaveBeenCalledWith("/zz/Отчёты/Альфа.xlsx", false);
+    pins[1]?.click();
+    expect(h.onPinRecent).toHaveBeenLastCalledWith("/zz/Бета.csv", true);
+    const wins = host.querySelectorAll<HTMLButtonElement>(".og-bs-recent-win");
+    wins[0]?.click();
+    expect(h.onOpenInNewWindow).toHaveBeenCalledWith("/zz/Отчёты/Альфа.xlsx");
+    expect(wins[1]?.disabled).toBe(true);
   });
 
   it("describes an unsaved new workbook and an empty list", () => {
@@ -67,7 +81,9 @@ describe("File page", () => {
     renderBackstageHome(host, { ...info, name: "", path: "", sizeBytes: 0, modifiedAt: "", creator: "", lastModifiedBy: "", dirty: false }, [], {
       onOpenRecent: vi.fn(),
       onRemoveRecent: vi.fn(),
-      onClearRecent: vi.fn()
+      onClearRecent: vi.fn(),
+      onPinRecent: vi.fn(),
+      onOpenInNewWindow: vi.fn()
     });
     expect(host.textContent).toContain("Новая книга (не сохранена)");
     expect(host.textContent).not.toContain("Папка");

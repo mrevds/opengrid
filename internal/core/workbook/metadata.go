@@ -79,13 +79,24 @@ const (
 	ChartArea ChartType = "area"
 	// ChartDoughnut is a pie with a hole in the middle.
 	ChartDoughnut ChartType = "doughnut"
+	// ChartCombo combines vertical columns (left axis) with a line series (right axis).
+	ChartCombo ChartType = "combo"
+	// ChartWaterfall plots running cumulative positive/negative changes.
+	ChartWaterfall ChartType = "waterfall"
+	// ChartPareto plots descending bars with a cumulative percentage curve on the right axis.
+	ChartPareto ChartType = "pareto"
+	// ChartHistogram bins numeric observations into frequency intervals.
+	ChartHistogram ChartType = "histogram"
+	// ChartBoxWhisker plots quartiles, whiskers, mean and outliers per series.
+	ChartBoxWhisker ChartType = "boxWhisker"
 )
 
 // ValidChartType reports whether t is one of the supported chart types.
 func ValidChartType(t ChartType) bool {
 	switch t {
 	case ChartLine, ChartBar, ChartColumn, ChartPie, ChartScatter,
-		ChartColumnStacked, ChartBarStacked, ChartArea, ChartDoughnut:
+		ChartColumnStacked, ChartBarStacked, ChartArea, ChartDoughnut,
+		ChartCombo, ChartWaterfall, ChartPareto, ChartHistogram, ChartBoxWhisker:
 		return true
 	}
 	return false
@@ -93,33 +104,37 @@ func ValidChartType(t ChartType) bool {
 
 // ChartSpec persists a live chart bound to a cell range on SheetID.
 type ChartSpec struct {
-	ID        string         `json:"id"`
-	SheetID   string         `json:"sheetId"`
-	Title     string         `json:"title"`
-	Type      ChartType      `json:"type"`
-	DataRange coord.RangeRef `json:"dataRange"`
-	Anchor    *coord.CellRef `json:"anchor,omitempty"`
-	OffX      float64        `json:"offX,omitempty"`
-	OffY      float64        `json:"offY,omitempty"`
-	X         float64        `json:"x"`
-	Y         float64        `json:"y"`
-	Width     float64        `json:"width"`
-	Height    float64        `json:"height"`
+	ID             string         `json:"id"`
+	SheetID        string         `json:"sheetId"`
+	Title          string         `json:"title"`
+	Type           ChartType      `json:"type"`
+	DataRange      coord.RangeRef `json:"dataRange"`
+	Anchor         *coord.CellRef `json:"anchor,omitempty"`
+	OffX           float64        `json:"offX,omitempty"`
+	OffY           float64        `json:"offY,omitempty"`
+	X              float64        `json:"x"`
+	Y              float64        `json:"y"`
+	Width          float64        `json:"width"`
+	Height         float64        `json:"height"`
+	ShowDataLabels bool           `json:"showDataLabels,omitempty"`
+	ShowTrendline  bool           `json:"showTrendline,omitempty"`
+	SecondaryAxis  bool           `json:"secondaryAxis,omitempty"`
 }
 
 // PivotMeta remembers how a Pivot Table sheet was generated so it can be refreshed in 1 click.
 type PivotMeta struct {
-	SourceSheetID  string         `json:"sourceSheetId"`
-	SourceRange    coord.RangeRef `json:"sourceRange"`
-	RowFieldCol    int32          `json:"rowFieldCol"`
-	SubRowFieldCol int32          `json:"subRowFieldCol"` // -1 when single row level
-	ColFieldCol    int32          `json:"colFieldCol"`
-	ValueFieldCol  int32          `json:"valueFieldCol"`
-	FilterFieldCol int32          `json:"filterFieldCol"` // -1 when no report filter
-	FilterValue    string         `json:"filterValue,omitempty"`
-	Agg            string         `json:"agg"`
-	ShowAs         string         `json:"showAs,omitempty"`    // "", "pct_grand", "pct_row", "pct_col"
-	DateGroup      string         `json:"dateGroup,omitempty"` // "", "year", "quarter", "month"
+	SourceSheetID  string             `json:"sourceSheetId"`
+	SourceRange    coord.RangeRef     `json:"sourceRange"`
+	RowFieldCol    int32              `json:"rowFieldCol"`
+	SubRowFieldCol int32              `json:"subRowFieldCol"` // -1 when single row level
+	ColFieldCol    int32              `json:"colFieldCol"`
+	ValueFieldCol  int32              `json:"valueFieldCol"`
+	FilterFieldCol int32              `json:"filterFieldCol"` // -1 when no report filter
+	FilterValue    string             `json:"filterValue,omitempty"`
+	Agg            string             `json:"agg"`
+	ShowAs         string             `json:"showAs,omitempty"`        // "", "pct_grand", "pct_row", "pct_col"
+	DateGroup      string             `json:"dateGroup,omitempty"`     // "", "year", "quarter", "month"
+	SlicerFilters  map[int32][]string `json:"slicerFilters,omitempty"` // relative source col -> allowed display values
 }
 
 // TableSpec defines a Structured Table (e.g. Table1) on a Sheet for structured references like Table1[@Price].
@@ -189,9 +204,14 @@ const (
 // The kind string is the OOXML preset name, so it round-trips through .xlsx as is.
 var PresetShapeKinds = []ShapeKind{
 	"triangle", "rtTriangle", "diamond", "pentagon", "hexagon", "octagon", "parallelogram", "trapezoid",
-	"star5", "plus", "can", "frame",
-	"leftArrow", "upArrow", "downArrow", "leftRightArrow", "chevron", "homePlate",
-	"wedgeRectCallout", "wedgeRoundRectCallout", "wedgeEllipseCallout",
+	"star4", "star5", "star6", "star8", "plus", "can", "frame",
+	"cloud", "heart", "lightningBolt", "sun", "moon", "donut", "cube", "foldedCorner", "bevel",
+	"leftArrow", "upArrow", "downArrow", "leftRightArrow", "upDownArrow", "quadArrow", "chevron", "homePlate",
+	"wedgeRectCallout", "wedgeRoundRectCallout", "wedgeEllipseCallout", "cloudCallout",
+	"flowChartProcess", "flowChartDecision", "flowChartInputOutput", "flowChartTerminator",
+	"flowChartDocument", "flowChartPredefinedProcess", "flowChartPreparation", "flowChartConnector",
+	"flowChartDelay", "flowChartDisplay", "flowChartExtract", "flowChartOr",
+	"flowChartSummingJunction", "flowChartSort", "flowChartAlternateProcess",
 }
 
 // ValidShapeKind reports whether k is a supported drawing object kind.
@@ -227,6 +247,7 @@ type ShapeSpec struct {
 	Bold     bool           `json:"bold,omitempty"`
 	Italic   bool           `json:"italic,omitempty"`
 	Align    string         `json:"align,omitempty"` // left, center, right
+	GroupID  string         `json:"groupId,omitempty"`
 }
 
 // SlicerKind distinguishes value slicers from date timelines.
@@ -241,18 +262,19 @@ const (
 // SlicerSpec is a button panel that filters a structured table by one of its columns.
 // It references the table and field by name so it survives row/column inserts.
 type SlicerSpec struct {
-	ID        string         `json:"id"`
-	Kind      SlicerKind     `json:"kind"`
-	TableName string         `json:"tableName"`
-	Field     string         `json:"field"`
-	Caption   string         `json:"caption"`
-	Anchor    *coord.CellRef `json:"anchor,omitempty"`
-	OffX      float64        `json:"offX,omitempty"`
-	OffY      float64        `json:"offY,omitempty"`
-	X         float64        `json:"x"`
-	Y         float64        `json:"y"`
-	Width     float64        `json:"width"`
-	Height    float64        `json:"height"`
+	ID           string         `json:"id"`
+	Kind         SlicerKind     `json:"kind"`
+	TableName    string         `json:"tableName"`
+	PivotSheetID string         `json:"pivotSheetId,omitempty"` // non-empty when slicer filters a Pivot Table sheet
+	Field        string         `json:"field"`
+	Caption      string         `json:"caption"`
+	Anchor       *coord.CellRef `json:"anchor,omitempty"`
+	OffX         float64        `json:"offX,omitempty"`
+	OffY         float64        `json:"offY,omitempty"`
+	X            float64        `json:"x"`
+	Y            float64        `json:"y"`
+	Width        float64        `json:"width"`
+	Height       float64        `json:"height"`
 	// Timeline state: selected inclusive period as "YYYY-MM" (empty = all), and zoom level.
 	From  string `json:"from,omitempty"`
 	To    string `json:"to,omitempty"`

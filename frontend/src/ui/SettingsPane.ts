@@ -1,6 +1,6 @@
 // File → Settings, shown in the right part of the File page.
 
-import type { EnterMove, ThemeMode, UserSettings } from "../bridge/types";
+import type { EnterMove, NumberLocale, ThemeMode, UserSettings } from "../bridge/types";
 import { button } from "./InsertDialogs";
 
 const ENTER_MOVES: readonly [EnterMove, string][] = [
@@ -9,6 +9,11 @@ const ENTER_MOVES: readonly [EnterMove, string][] = [
   ["up", "Вверх"],
   ["left", "Влево"],
   ["none", "Не перемещать"]
+];
+
+const NUMBER_LOCALES: readonly [NumberLocale, string][] = [
+  ["en", "1,234.56 · March"],
+  ["ru", "1 234,56 · март"]
 ];
 
 const THEMES: readonly [ThemeMode, string][] = [
@@ -151,6 +156,8 @@ export function renderSettingsPane(host: HTMLElement, current: UserSettings, opt
   const editing = page("Правка");
   const enter = select(ENTER_MOVES, current.enterMove);
   field(editing, "После нажатия Enter переходить", enter);
+  const locale = select(NUMBER_LOCALES, current.numberLocale);
+  field(editing, "Числа и даты", locale, "Ввод понимает оба вида: 1 234,56 и 1234.56.");
 
   // --- View
   const view = page("Вид");
@@ -183,6 +190,8 @@ export function renderSettingsPane(host: HTMLElement, current: UserSettings, opt
   field(saving, "Папка по умолчанию", folderRow, "С неё начинаются окна открытия и сохранения.");
   const recent = num(current.recentLimit, 0, 50);
   field(saving, "Последних файлов на странице «Файл»", recent, "0 — не запоминать.");
+  const versions = num(current.keepVersions, 0, 200);
+  field(saving, "Версий каждого файла в истории", versions, "Копия при каждом сохранении. 0 — не хранить.");
 
   // Navigation.
   const showPage = (idx: number): void => {
@@ -212,6 +221,8 @@ export function renderSettingsPane(host: HTMLElement, current: UserSettings, opt
   const intOf = (i: HTMLInputElement): number => Number(i.value);
   const submit = (): void => {
     const next: UserSettings = {
+      // Fields not on this page (tour state) are kept as they are.
+      ...current,
       userName: userName.value.trim(),
       theme: theme.value as ThemeMode,
       palette: palette.value,
@@ -224,6 +235,7 @@ export function renderSettingsPane(host: HTMLElement, current: UserSettings, opt
       maxChange: Number(maxChange.value),
       formulaAutocomplete: autocomplete.checked,
       enterMove: enter.value as EnterMove,
+      numberLocale: locale.value as NumberLocale,
       showFormulaBar: formulaBar.checked,
       showStatusBar: statusBar.checked,
       showGridlines: gridlines.checked,
@@ -231,7 +243,8 @@ export function renderSettingsPane(host: HTMLElement, current: UserSettings, opt
       autoSave: autoSave.checked,
       autoSaveMinutes: intOf(minutes),
       defaultFolder: folder.value,
-      recentLimit: intOf(recent)
+      recentLimit: intOf(recent),
+      keepVersions: intOf(versions)
     };
     const bad = (cond: boolean, pageIdx: number, input: HTMLInputElement, msg: string): boolean => {
       if (!cond) return false;
@@ -248,7 +261,8 @@ export function renderSettingsPane(host: HTMLElement, current: UserSettings, opt
       bad(!(next.maxChange > 0 && next.maxChange <= 1), 1, maxChange, "Погрешность — больше 0 и не больше 1.") ||
       bad(!(Number.isInteger(next.defaultZoom) && next.defaultZoom >= 50 && next.defaultZoom <= 200), 3, zoom, "Масштаб — от 50 до 200%.") ||
       bad(!(Number.isInteger(next.autoSaveMinutes) && next.autoSaveMinutes >= 1 && next.autoSaveMinutes <= 60), 4, minutes, "Интервал автосохранения — от 1 до 60 минут.") ||
-      bad(!(Number.isInteger(next.recentLimit) && next.recentLimit >= 0 && next.recentLimit <= 50), 4, recent, "Последних файлов — от 0 до 50.")
+      bad(!(Number.isInteger(next.recentLimit) && next.recentLimit >= 0 && next.recentLimit <= 50), 4, recent, "Последних файлов — от 0 до 50.") ||
+      bad(!(Number.isInteger(next.keepVersions) && next.keepVersions >= 0 && next.keepVersions <= 200), 4, versions, "Версий — от 0 до 200.")
     ) {
       return;
     }

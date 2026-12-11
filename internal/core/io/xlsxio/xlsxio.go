@@ -12,6 +12,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -117,6 +118,10 @@ func WriteFileAtomicWithPassword(path string, wb *workbook.Workbook, password st
 	if outBytes, err = patchSheetExtras(outBytes, wb); err != nil {
 		return err
 	}
+	isXLSM := strings.EqualFold(filepath.Ext(path), ".xlsm")
+	if outBytes, err = patchPreservedParts(outBytes, wb, isXLSM); err != nil {
+		return err
+	}
 	if password != "" {
 		enc, encErr := excelize.Encrypt(outBytes, &excelize.Options{Password: password})
 		if encErr != nil {
@@ -187,6 +192,9 @@ func Write(w io.Writer, wb *workbook.Workbook) error {
 	if outBytes, err = patchSheetExtras(outBytes, wb); err != nil {
 		return err
 	}
+	if outBytes, err = patchPreservedParts(outBytes, wb, wb.IsMacroEnabled); err != nil {
+		return err
+	}
 	if _, err := w.Write(outBytes); err != nil {
 		return fmt.Errorf("xlsxio: write stream: %w", err)
 	}
@@ -200,7 +208,13 @@ func fromExcelize(f *excelize.File, xmlMeta map[int]worksheetXMLMeta, onProgress
 	}
 
 	wb := &workbook.Workbook{
-		Styles: style.NewTable(),
+		Styles:                style.NewTable(),
+		ProtectStructure:      xmlMeta[0].workbookProtected,
+		Theme:                 xmlMeta[0].theme,
+		IsMacroEnabled:        xmlMeta[0].preserved.isMacroEnabled,
+		PreservedParts:        xmlMeta[0].preserved.parts,
+		PreservedContentTypes: xmlMeta[0].preserved.contentTypes,
+		PreservedWorkbookRels: xmlMeta[0].preserved.workbookRels,
 	}
 	if props, err := f.GetDocProps(); err == nil && props != nil {
 		wb.Creator = props.Creator
@@ -241,10 +255,16 @@ func fromExcelize(f *excelize.File, xmlMeta map[int]worksheetXMLMeta, onProgress
 		importSlicers(f, sh, &objSeq)
 		importHeaderFooter(f, sh)
 		importPageSetup(f, sh, sheetMeta)
+		if sheetMeta.background != "" {
+			sh.Background = sheetMeta.background
+			sh.BackgroundExt = sheetMeta.backgroundExt
+		}
 		sh.EnsureObjectAnchors()
 	}
 	importTimelines(f, wb)
 	importWatches(f, wb)
+	importShapeGroups(f, wb)
+	importChartExtras(f, wb)
 
 	activeIdx := f.GetActiveSheetIndex()
 	if activeIdx >= 0 && activeIdx < len(wb.Sheets) {
@@ -329,7 +349,7 @@ func readSheetCells(
 
 			var rec storage.CellRecord
 			if excelStyleID > 0 {
-				rec.StyleID = importStyle(f, wb, excelStyleID, styleCache)
+				rec.StyleID = importStyle(f, wb, excelStyleID, styleCache, sheetMeta.styleUnderlines)
 			}
 
 			if formulaStr != "" {
@@ -364,10 +384,29 @@ func readSheetCells(
 		if !ref.Valid() || sh.Grid.GetRecord(ref).StyleID != style.DefaultStyleID {
 			continue
 		}
-		if sid := importStyle(f, wb, excelStyleID, styleCache); sid != style.DefaultStyleID {
+		if sid := importStyle(f, wb, excelStyleID, styleCache, sheetMeta.styleUnderlines); sid != style.DefaultStyleID {
 			rec := sh.Grid.GetRecord(ref)
 			rec.StyleID = sid
 			sh.Grid.SetRecord(ref, rec)
+		}
+	}
+	// Whole-column and whole-row styles (<col style>, <row s customFormat>).
+	for c, p := range sheetMeta.cols {
+		if p.style > 0 {
+			if sid := importStyle(f, wb, p.style, styleCache, sheetMeta.styleUnderlines); sid != style.DefaultStyleID {
+				cp := sh.ColMeta[c]
+				cp.StyleID = sid
+				sh.ColMeta[c] = cp
+			}
+		}
+	}
+	for row, p := range sheetMeta.rows {
+		if p.style > 0 {
+			if sid := importStyle(f, wb, p.style, styleCache, sheetMeta.styleUnderlines); sid != style.DefaultStyleID {
+				rp := sh.RowMeta[row]
+				rp.StyleID = sid
+				sh.RowMeta[row] = rp
+			}
 		}
 	}
 	return r, nil
@@ -396,7 +435,7 @@ func parseExcelCellValue(raw string, ct excelize.CellType) value.Value {
 	}
 }
 
-func importStyle(f *excelize.File, wb *workbook.Workbook, excelID int, cache map[int]uint32) uint32 {
+func importStyle(f *excelize.File, wb *workbook.Workbook, excelID int, cache map[int]uint32, xmlUnderlines map[int]string) uint32 {
 	if sid, ok := cache[excelID]; ok {
 		return sid
 	}
@@ -408,15 +447,24 @@ func importStyle(f *excelize.File, wb *workbook.Workbook, excelID int, cache map
 
 	var st style.Style
 	if es.Font != nil {
-		st.Font = style.Font{
-			Family:        es.Font.Family,
-			Size:          float32(es.Font.Size),
-			Bold:          es.Font.Bold,
-			Italic:        es.Font.Italic,
-			Underline:     es.Font.Underline != "",
-			Strikethrough: es.Font.Strike,
-			Color:         resolveFontColor(es.Font),
+		uStyle := normalizeExcelUnderline(es.Font.Underline)
+		if uXML, ok := xmlUnderlines[excelID]; ok && uXML != "" {
+			uStyle = normalizeExcelUnderline(uXML)
 		}
+		st.Font = style.Font{
+			Family:         es.Font.Family,
+			Size:           float32(es.Font.Size),
+			Bold:           es.Font.Bold,
+			Italic:         es.Font.Italic,
+			Underline:      uStyle != style.UnderlineNone,
+			UnderlineStyle: uStyle,
+			Strikethrough:  es.Font.Strike,
+			Color:          resolveFontColor(es.Font),
+		}
+	} else if uXML, ok := xmlUnderlines[excelID]; ok && uXML != "" {
+		uStyle := normalizeExcelUnderline(uXML)
+		st.Font.Underline = uStyle != style.UnderlineNone
+		st.Font.UnderlineStyle = uStyle
 	}
 	if es.Fill.Type == "pattern" && len(es.Fill.Color) > 0 {
 		st.FillColor = resolveFillColor(es.Fill)
@@ -726,8 +774,11 @@ func toExcelize(wb *workbook.Workbook) (*excelize.File, map[int]map[string]value
 			}
 		}
 
+		// Whole-column/row styles go first: excelize's SetColStyle/SetRowStyle restyle existing cells.
+		hasLineStyles := exportLineStyles(f, wb, sh, styleExportCache)
+
 		// Fast StreamWriter export path for giant data sheets (>50,000 cells) without complex overlays.
-		if sh.Grid.Count() > 50_000 && len(sh.Merges) == 0 && len(sh.Charts) == 0 &&
+		if !hasLineStyles && sh.Grid.Count() > 50_000 && len(sh.Merges) == 0 && len(sh.Charts) == 0 &&
 			len(sh.Comments) == 0 && len(sh.Tables) == 0 && len(sh.Images) == 0 && len(sh.Spills) == 0 &&
 			len(sh.Shapes) == 0 && len(sh.Slicers) == 0 && len(sh.Sparklines) == 0 {
 			if err := writeSheetStreaming(f, wb, sh, styleExportCache); err != nil {
@@ -774,8 +825,8 @@ func toExcelize(wb *workbook.Workbook) (*excelize.File, map[int]map[string]value
 						return false
 					}
 				}
-				if rec.StyleID != style.DefaultStyleID {
-					eid, err := exportStyle(f, wb, rec.StyleID, styleExportCache)
+				if sid := sh.EffectiveStyleID(ref, rec.StyleID); sid != style.DefaultStyleID {
+					eid, err := exportStyle(f, wb, sid, styleExportCache)
 					if err == nil && eid > 0 {
 						_ = f.SetCellStyle(sh.Name, addr, addr, eid)
 					}
@@ -963,8 +1014,11 @@ func toExcelize(wb *workbook.Workbook) (*excelize.File, map[int]map[string]value
 
 	exportTimelines(f, wb)
 	exportWatches(f, wb)
+	exportShapeGroups(f, wb)
+	exportChartExtras(f, wb)
 	for _, sh := range wb.Sheets {
 		exportPageSetup(f, sh)
+		exportSheetBackground(f, sh)
 	}
 
 	// Export workbook-level defined names (Named Ranges).
@@ -975,7 +1029,27 @@ func toExcelize(wb *workbook.Workbook) (*excelize.File, map[int]map[string]value
 		})
 	}
 
+	if wb.ProtectStructure {
+		_ = f.ProtectWorkbook(&excelize.WorkbookProtectionOptions{
+			LockStructure: true,
+		})
+	}
 	return f, formulaCaches, nil
+}
+
+func normalizeExcelUnderline(raw string) string {
+	switch strings.TrimSpace(raw) {
+	case "", "none":
+		return style.UnderlineNone
+	case "double":
+		return style.UnderlineDouble
+	case "singleAccounting":
+		return style.UnderlineSingleAccounting
+	case "doubleAccounting":
+		return style.UnderlineDoubleAccounting
+	default:
+		return style.UnderlineSingle
+	}
 }
 
 func exportStyle(f *excelize.File, wb *workbook.Workbook, sid uint32, cache map[uint32]int) (int, error) {
@@ -985,16 +1059,12 @@ func exportStyle(f *excelize.File, wb *workbook.Workbook, sid uint32, cache map[
 	st := wb.Styles.Get(sid)
 	es := &excelize.Style{}
 	if st.Font != (style.Font{}) {
-		underline := ""
-		if st.Font.Underline {
-			underline = "single"
-		}
 		es.Font = &excelize.Font{
 			Family:    st.Font.Family,
 			Size:      float64(st.Font.Size),
 			Bold:      st.Font.Bold,
 			Italic:    st.Font.Italic,
-			Underline: underline,
+			Underline: st.Font.EffectiveUnderline(),
 			Strike:    st.Font.Strikethrough,
 			Color:     strings.TrimPrefix(st.Font.Color, "#"),
 		}
@@ -1258,4 +1328,37 @@ func normalizeExportedFormula(raw string) string {
 	}
 	exported := ast.RewriteFuncNames(parsed, funcs.ToXLSXFuncName)
 	return exported.Format()
+}
+
+// exportLineStyles writes whole-column and whole-row styles and reports whether there were any.
+func exportLineStyles(f *excelize.File, wb *workbook.Workbook, sh *workbook.Sheet, cache map[uint32]int) bool {
+	found := false
+	cols := make([]int32, 0)
+	for c, p := range sh.ColMeta {
+		if p.StyleID != 0 {
+			cols = append(cols, c)
+		}
+	}
+	slices.Sort(cols)
+	for _, c := range cols {
+		if xid, err := exportStyle(f, wb, sh.ColMeta[c].StyleID, cache); err == nil {
+			name := coord.ColToName(c)
+			_ = f.SetColStyle(sh.Name, name, xid)
+			found = true
+		}
+	}
+	rows := make([]int32, 0)
+	for r, p := range sh.RowMeta {
+		if p.StyleID != 0 {
+			rows = append(rows, r)
+		}
+	}
+	slices.Sort(rows)
+	for _, r := range rows {
+		if xid, err := exportStyle(f, wb, sh.RowMeta[r].StyleID, cache); err == nil {
+			_ = f.SetRowStyle(sh.Name, int(r+1), int(r+1), xid)
+			found = true
+		}
+	}
+	return found
 }

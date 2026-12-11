@@ -22,8 +22,10 @@ const (
 	emuPerPx    = 9525.0
 	// timelinesProp is the custom document property that carries OpenGrid timelines, which have
 	// no table-based equivalent in the .xlsx format (Excel timelines only filter pivot tables).
-	timelinesProp = "OpenGrid.Timelines"
-	watchesProp   = "OpenGrid.Watches"
+	timelinesProp   = "OpenGrid.Timelines"
+	watchesProp     = "OpenGrid.Watches"
+	shapeGroupsProp = "OpenGrid.ShapeGroups"
+	chartExtrasProp = "OpenGrid.ChartExtras"
 )
 
 func colLeftPx(sh *workbook.Sheet, col int32) float64 {
@@ -167,11 +169,23 @@ func exportCharts(f *excelize.File, sh *workbook.Sheet) {
 			Title:     excelize.ChartTitle{Paragraph: []excelize.RichTextRun{{Text: ch.Title}}},
 			Format:    excelize.GraphicOptions{OffsetX: offX, OffsetY: offY},
 			Dimension: excelize.ChartDimension{Width: uint(max(120, ch.Width)), Height: uint(max(90, ch.Height) * excelizeRowScale)},
+			PlotArea:  excelize.ChartPlotArea{ShowVal: ch.ShowDataLabels},
 		}
 		if ch.Type == workbook.ChartDoughnut {
 			spec.HoleSize = 55
 		}
-		_ = f.AddChart(sh.Name, anchor.String(), spec)
+		if (ch.Type == workbook.ChartCombo || ch.SecondaryAxis) && len(series) >= 2 {
+			spec.Type = excelize.Col
+			spec.Series = series[:len(series)-1]
+			secSpec := &excelize.Chart{
+				Type:     excelize.Line,
+				Series:   series[len(series)-1:],
+				PlotArea: excelize.ChartPlotArea{ShowVal: ch.ShowDataLabels},
+			}
+			_ = f.AddChart(sh.Name, anchor.String(), spec, secSpec)
+		} else {
+			_ = f.AddChart(sh.Name, anchor.String(), spec)
+		}
 	}
 }
 
@@ -321,6 +335,123 @@ func exportWatches(f *excelize.File, wb *workbook.Workbook) {
 	}
 	if raw, err := json.Marshal(recs); err == nil {
 		_ = f.SetCustomProps(excelize.CustomProperty{Name: watchesProp, Value: string(raw)})
+	}
+}
+
+type shapeGroupRecord struct {
+	Sheet   string `json:"sheet"`
+	Index   int    `json:"index"`
+	GroupID string `json:"groupId"`
+}
+
+func exportShapeGroups(f *excelize.File, wb *workbook.Workbook) {
+	var recs []shapeGroupRecord
+	for _, sh := range wb.Sheets {
+		for idx, sp := range sh.Shapes {
+			if sp.GroupID != "" {
+				recs = append(recs, shapeGroupRecord{Sheet: sh.Name, Index: idx, GroupID: sp.GroupID})
+			}
+		}
+	}
+	if len(recs) == 0 {
+		return
+	}
+	if raw, err := json.Marshal(recs); err == nil {
+		_ = f.SetCustomProps(excelize.CustomProperty{Name: shapeGroupsProp, Value: string(raw)})
+	}
+}
+
+func importShapeGroups(f *excelize.File, wb *workbook.Workbook) {
+	props, err := f.GetCustomProps()
+	if err != nil {
+		return
+	}
+	for _, p := range props {
+		if p.Name != shapeGroupsProp {
+			continue
+		}
+		raw, ok := p.Value.(string)
+		if !ok {
+			continue
+		}
+		var recs []shapeGroupRecord
+		if json.Unmarshal([]byte(raw), &recs) != nil {
+			continue
+		}
+		for _, rec := range recs {
+			sh, err := wb.SheetByName(rec.Sheet)
+			if err != nil || rec.Index < 0 || rec.Index >= len(sh.Shapes) || rec.GroupID == "" {
+				continue
+			}
+			sh.Shapes[rec.Index].GroupID = rec.GroupID
+		}
+	}
+}
+
+type chartExtraRecord struct {
+	Sheet          string             `json:"sheet"`
+	Index          int                `json:"index"`
+	Type           workbook.ChartType `json:"type"`
+	ShowDataLabels bool               `json:"showDataLabels,omitempty"`
+	ShowTrendline  bool               `json:"showTrendline,omitempty"`
+	SecondaryAxis  bool               `json:"secondaryAxis,omitempty"`
+}
+
+func exportChartExtras(f *excelize.File, wb *workbook.Workbook) {
+	var recs []chartExtraRecord
+	for _, sh := range wb.Sheets {
+		for idx, ch := range sh.Charts {
+			isExtendedType := ch.Type == workbook.ChartCombo || ch.Type == workbook.ChartWaterfall ||
+				ch.Type == workbook.ChartPareto || ch.Type == workbook.ChartHistogram || ch.Type == workbook.ChartBoxWhisker
+			if isExtendedType || ch.ShowDataLabels || ch.ShowTrendline || ch.SecondaryAxis {
+				recs = append(recs, chartExtraRecord{
+					Sheet:          sh.Name,
+					Index:          idx,
+					Type:           ch.Type,
+					ShowDataLabels: ch.ShowDataLabels,
+					ShowTrendline:  ch.ShowTrendline,
+					SecondaryAxis:  ch.SecondaryAxis,
+				})
+			}
+		}
+	}
+	if len(recs) == 0 {
+		return
+	}
+	if raw, err := json.Marshal(recs); err == nil {
+		_ = f.SetCustomProps(excelize.CustomProperty{Name: chartExtrasProp, Value: string(raw)})
+	}
+}
+
+func importChartExtras(f *excelize.File, wb *workbook.Workbook) {
+	props, err := f.GetCustomProps()
+	if err != nil {
+		return
+	}
+	for _, p := range props {
+		if p.Name != chartExtrasProp {
+			continue
+		}
+		raw, ok := p.Value.(string)
+		if !ok {
+			continue
+		}
+		var recs []chartExtraRecord
+		if json.Unmarshal([]byte(raw), &recs) != nil {
+			continue
+		}
+		for _, rec := range recs {
+			sh, err := wb.SheetByName(rec.Sheet)
+			if err != nil || rec.Index < 0 || rec.Index >= len(sh.Charts) {
+				continue
+			}
+			if workbook.ValidChartType(rec.Type) {
+				sh.Charts[rec.Index].Type = rec.Type
+			}
+			sh.Charts[rec.Index].ShowDataLabels = rec.ShowDataLabels
+			sh.Charts[rec.Index].ShowTrendline = rec.ShowTrendline
+			sh.Charts[rec.Index].SecondaryAxis = rec.SecondaryAxis
+		}
 	}
 }
 

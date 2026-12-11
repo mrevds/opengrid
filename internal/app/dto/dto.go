@@ -19,17 +19,19 @@ type SheetTab struct {
 
 // WorkbookMeta holds document-level metadata synchronized with the UI chrome.
 type WorkbookMeta struct {
-	FilePath      string     `json:"filePath"`
-	FileName      string     `json:"fileName"`
-	ActiveSheetID string     `json:"activeSheetId"`
-	Sheets        []SheetTab `json:"sheets"`
-	Dirty         bool       `json:"dirty"`
-	CanUndo       bool       `json:"canUndo"`
-	CanRedo       bool       `json:"canRedo"`
-	UndoLabel     string     `json:"undoLabel"`
-	RedoLabel     string     `json:"redoLabel"`
-	AutoRecalc    bool       `json:"autoRecalc"`
-	IterativeCalc bool       `json:"iterativeCalc"`
+	FilePath          string          `json:"filePath"`
+	FileName          string          `json:"fileName"`
+	ActiveSheetID     string          `json:"activeSheetId"`
+	Sheets            []SheetTab      `json:"sheets"`
+	Dirty             bool            `json:"dirty"`
+	CanUndo           bool            `json:"canUndo"`
+	CanRedo           bool            `json:"canRedo"`
+	UndoLabel         string          `json:"undoLabel"`
+	RedoLabel         string          `json:"redoLabel"`
+	AutoRecalc        bool            `json:"autoRecalc"`
+	IterativeCalc     bool            `json:"iterativeCalc"`
+	WorkbookProtected bool            `json:"workbookProtected,omitempty"`
+	Theme             *workbook.Theme `json:"theme,omitempty"`
 	// Workbook default ("Normal") font, used for cells without their own font.
 	DefaultFontFamily string  `json:"defaultFontFamily"`
 	DefaultFontSize   float32 `json:"defaultFontSize"`
@@ -130,24 +132,25 @@ type ClipboardPayload struct {
 
 // StylePatch describes partial style fields toggled or set from the formatting toolbar.
 type StylePatch struct {
-	FontFamily    *string  `json:"fontFamily,omitempty"`
-	Bold          *bool    `json:"bold,omitempty"`
-	Italic        *bool    `json:"italic,omitempty"`
-	Underline     *bool    `json:"underline,omitempty"`
-	Strikethrough *bool    `json:"strikethrough,omitempty"`
-	FontColor     *string  `json:"fontColor,omitempty"`
-	FillColor     *string  `json:"fillColor,omitempty"`
-	FontSize      *float32 `json:"fontSize,omitempty"`
-	HAlign        *uint8   `json:"hAlign,omitempty"`
-	VAlign        *uint8   `json:"vAlign,omitempty"`
-	Rotation      *int16   `json:"rotation,omitempty"`
-	Indent        *uint8   `json:"indent,omitempty"`
-	WrapText      *bool    `json:"wrapText,omitempty"`
-	NumFmt        *string  `json:"numFmt,omitempty"`
-	BorderAll     *bool    `json:"borderAll,omitempty"`
-	ClearBorders  *bool    `json:"clearBorders,omitempty"`
-	BorderMode    *string  `json:"borderMode,omitempty"` // "all","outer","outer_thick","bottom","bottom_double","top","left","right","dashed","none"
-	BorderColor   *string  `json:"borderColor,omitempty"`
+	FontFamily     *string  `json:"fontFamily,omitempty"`
+	Bold           *bool    `json:"bold,omitempty"`
+	Italic         *bool    `json:"italic,omitempty"`
+	Underline      *bool    `json:"underline,omitempty"`
+	UnderlineStyle *string  `json:"underlineStyle,omitempty"` // "", "single", "double", "singleAccounting", "doubleAccounting"
+	Strikethrough  *bool    `json:"strikethrough,omitempty"`
+	FontColor      *string  `json:"fontColor,omitempty"`
+	FillColor      *string  `json:"fillColor,omitempty"`
+	FontSize       *float32 `json:"fontSize,omitempty"`
+	HAlign         *uint8   `json:"hAlign,omitempty"`
+	VAlign         *uint8   `json:"vAlign,omitempty"`
+	Rotation       *int16   `json:"rotation,omitempty"`
+	Indent         *uint8   `json:"indent,omitempty"`
+	WrapText       *bool    `json:"wrapText,omitempty"`
+	NumFmt         *string  `json:"numFmt,omitempty"`
+	BorderAll      *bool    `json:"borderAll,omitempty"`
+	ClearBorders   *bool    `json:"clearBorders,omitempty"`
+	BorderMode     *string  `json:"borderMode,omitempty"` // "all","outer","outer_thick","bottom","bottom_double","top","left","right","dashed","none"
+	BorderColor    *string  `json:"borderColor,omitempty"`
 }
 
 // SortKeyDTO describes one sort level for multi-column sorting.
@@ -158,10 +161,41 @@ type SortKeyDTO struct {
 
 // FindMatchDTO represents one search hit returned to the Find & Replace dialog.
 type FindMatchDTO struct {
-	SheetID string        `json:"sheetId"`
-	Ref     coord.CellRef `json:"ref"`
-	Addr    string        `json:"addr"`
-	Text    string        `json:"text"`
+	SheetID   string        `json:"sheetId"`
+	SheetName string        `json:"sheetName,omitempty"`
+	Ref       coord.CellRef `json:"ref"`
+	Addr      string        `json:"addr"`
+	Text      string        `json:"text"`
+}
+
+// FindRequest configures workbook-wide Find & Replace.
+type FindRequest struct {
+	SheetID   string `json:"sheetId"`
+	Query     string `json:"query"`
+	Replace   string `json:"replace"`
+	MatchCase bool   `json:"matchCase"`
+	WholeCell bool   `json:"wholeCell"`
+	Regex     bool   `json:"regex"`
+	// AllSheets searches every visible sheet instead of SheetID only.
+	AllSheets bool `json:"allSheets"`
+	// LookIn is "values" (shown text) or "formulas" (what was typed).
+	LookIn string `json:"lookIn"`
+	// OnlyCell limits Replace to one cell of SheetID (the "Заменить" button).
+	OnlyCell *coord.CellRef `json:"onlyCell,omitempty"`
+}
+
+// PasteHTMLResult reports a rich paste; Handled=false means "no table, paste as text".
+type PasteHTMLResult struct {
+	Handled  bool             `json:"handled"`
+	Rows     int32            `json:"rows"`
+	Cols     int32            `json:"cols"`
+	Mutation MutationResponse `json:"mutation"`
+}
+
+// ReplaceResult reports how many cells Replace All changed.
+type ReplaceResult struct {
+	Mutation MutationResponse `json:"mutation"`
+	Count    int              `json:"count"`
 }
 
 // PivotRequest describes a Pivot Table creation request from the UI.
@@ -180,6 +214,21 @@ type PivotRequest struct {
 	Agg            string `json:"agg"`
 	ShowAs         string `json:"showAs"`
 	DateGroup      string `json:"dateGroup"`
+}
+
+// VersionDTO is one saved version of the open file.
+type VersionDTO struct {
+	ID      string `json:"id"`
+	SavedAt string `json:"savedAt"` // local time, RFC 3339
+	Size    int64  `json:"size"`
+}
+
+// VersionDiffDTO is one cell that differs between a saved version and the open workbook.
+type VersionDiffDTO struct {
+	Sheet string `json:"sheet"`
+	Addr  string `json:"addr"`
+	Old   string `json:"old"`
+	New   string `json:"new"`
 }
 
 // CellDiffDTO represents a single differing cell between two sheets for the Compare Sheets drawer.
@@ -280,10 +329,11 @@ type SlicerView struct {
 	Error    string              `json:"error,omitempty"`
 }
 
-// SheetObjects carries the floating shapes and slicers of one sheet.
+// SheetObjects carries the floating shapes, slicers, and optional tiled background of one sheet.
 type SheetObjects struct {
-	Shapes  []workbook.ShapeSpec `json:"shapes"`
-	Slicers []SlicerView         `json:"slicers"`
+	Shapes     []workbook.ShapeSpec `json:"shapes"`
+	Slicers    []SlicerView         `json:"slicers"`
+	Background string               `json:"background,omitempty"`
 }
 
 // PivotPreview is a pivot table computed but not inserted, for the "Recommended PivotTables" dialog.
@@ -337,6 +387,7 @@ type RecentFileDTO struct {
 	Folder   string `json:"folder"`
 	OpenedAt string `json:"openedAt"` // RFC 3339
 	Missing  bool   `json:"missing"`  // the file no longer exists
+	Pinned   bool   `json:"pinned"`
 }
 
 // WorkbookInfo describes the open workbook on the File page.
@@ -491,4 +542,199 @@ type FuzzyJoinRequest struct {
 	JoinType     string  `json:"joinType"`     // "inner" or "left"
 	Threshold    float64 `json:"threshold"`    // 0..1 (e.g. 0.85)
 	NormalizeOrg bool    `json:"normalizeOrg"` // strip ООО/АО/ИП, quotes, ё→е
+}
+
+// FillSeriesRequest configures Home → Fill → Series ("Заполнить → Прогрессия").
+type FillSeriesRequest struct {
+	R1         int32   `json:"r1"`
+	C1         int32   `json:"c1"`
+	R2         int32   `json:"r2"`
+	C2         int32   `json:"c2"`
+	Direction  string  `json:"direction"`  // "cols" or "rows"
+	SeriesType string  `json:"seriesType"` // "linear", "growth", "date", "autofill"
+	DateUnit   string  `json:"dateUnit"`   // "day", "weekday", "month", "year"
+	Step       float64 `json:"step"`
+	HasStop    bool    `json:"hasStop"`
+	StopValue  float64 `json:"stopValue"`
+	Trend      bool    `json:"trend"`
+}
+
+// SheetStatsDTO holds counts for one sheet or the entire workbook.
+type SheetStatsDTO struct {
+	Name         string `json:"name,omitempty"`
+	Sheets       int    `json:"sheets,omitempty"`
+	DataCells    int    `json:"dataCells"`
+	FormulaCells int    `json:"formulaCells"`
+	Tables       int    `json:"tables"`
+	Pivots       int    `json:"pivots"`
+	Charts       int    `json:"charts"`
+	Images       int    `json:"images"`
+	Shapes       int    `json:"shapes"`
+	Comments     int    `json:"comments"`
+	Merges       int    `json:"merges"`
+}
+
+// WorkbookStatsDTO summarizes Review → Workbook Statistics ("Статистика книги").
+type WorkbookStatsDTO struct {
+	CurrentSheet SheetStatsDTO `json:"currentSheet"`
+	Workbook     SheetStatsDTO `json:"workbook"`
+}
+
+// CommentItemDTO describes one cell note for Review → Previous/Next comment navigation.
+type CommentItemDTO struct {
+	Row  int32  `json:"row"`
+	Col  int32  `json:"col"`
+	Addr string `json:"addr"`
+	Text string `json:"text"`
+}
+
+// SpellIssueDTO describes one unrecognized word found by Review → Spelling (F7).
+type SpellIssueDTO struct {
+	SheetID     string   `json:"sheetId"`
+	Row         int32    `json:"row"`
+	Col         int32    `json:"col"`
+	Addr        string   `json:"addr"`
+	Word        string   `json:"word"`
+	CellText    string   `json:"cellText"`
+	Suggestions []string `json:"suggestions"`
+}
+
+// ShapeMove updates the sheet-space geometry of one shape (used for batch group moves).
+type ShapeMove struct {
+	ID     string  `json:"id"`
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	Width  float64 `json:"width"`
+	Height float64 `json:"height"`
+}
+
+// BankImportResponse returns the mutation and summary of an imported 1CClientBankExchange file.
+type BankImportResponse struct {
+	Mutation         MutationResponse `json:"mutation"`
+	SheetID          string           `json:"sheetId"`
+	SheetName        string           `json:"sheetName"`
+	TransactionCount int              `json:"transactionCount"`
+	TotalCredit      float64          `json:"totalCredit"`
+	TotalDebit       float64          `json:"totalDebit"`
+}
+
+// UpdateInfo compares the running version with the latest release.
+type UpdateInfo struct {
+	Current string `json:"current"`
+	Latest  string `json:"latest"`
+	Newer   bool   `json:"newer"`
+	URL     string `json:"url"`
+	Notes   string `json:"notes"`
+	Command string `json:"command"` // terminal command that installs the update
+}
+
+// DataImportResult describes a sheet imported from JSON, XML, CSV or a link.
+type DataImportResult struct {
+	Mutation  MutationResponse `json:"mutation"`
+	SheetName string           `json:"sheetName"`
+	Rows      int              `json:"rows"`
+	Cols      int              `json:"cols"`
+	Path      string           `json:"path"` // where the records were found in the document
+}
+
+// ColumnProfileDTO is the one-click profile of a column.
+type ColumnProfileDTO struct {
+	Column   string               `json:"column"`
+	Header   string               `json:"header"`
+	FirstRow int32                `json:"firstRow"`
+	LastRow  int32                `json:"lastRow"`
+	Stats    analysis.ColumnStats `json:"stats"`
+}
+
+// FixTypesResult counts what "Исправить типы" changed.
+type FixTypesResult struct {
+	Mutation MutationResponse `json:"mutation"`
+	Numbers  int              `json:"numbers"`
+	Dates    int              `json:"dates"`
+	Trimmed  int              `json:"trimmed"`
+}
+
+// RegexSplitRequest splits column Col, rows R1..R2, by a regular expression.
+type RegexSplitRequest struct {
+	SheetID string `json:"sheetId"`
+	Col     int32  `json:"col"`
+	R1      int32  `json:"r1"`
+	R2      int32  `json:"r2"`
+	Pattern string `json:"pattern"`
+	Mode    string `json:"mode"` // "split" | "extract"
+}
+
+// StatsRequest asks for descriptive statistics of a range like "B1:D40".
+type StatsRequest struct {
+	SheetID   string `json:"sheetId"`
+	Range     string `json:"range"`
+	HasHeader bool   `json:"hasHeader"`
+}
+
+// RegressionRequest asks for a linear regression of Y on X.
+type RegressionRequest struct {
+	SheetID   string `json:"sheetId"`
+	YRange    string `json:"yRange"`
+	XRange    string `json:"xRange"`
+	HasHeader bool   `json:"hasHeader"`
+}
+
+// Report1CRequest asks to turn a 1C report sheet into a flat table.
+type Report1CRequest struct {
+	SheetID       string `json:"sheetId"`
+	DropTotals    bool   `json:"dropTotals"`
+	DropEmptyCols bool   `json:"dropEmptyCols"`
+	ConvertText   bool   `json:"convertText"`
+}
+
+// Report1CResult describes the created table sheet.
+type Report1CResult struct {
+	Mutation      MutationResponse `json:"mutation"`
+	SheetName     string           `json:"sheetName"`
+	Title         string           `json:"title"`
+	HeaderRow     int32            `json:"headerRow"` // 1-based
+	HeaderLines   int              `json:"headerLines"`
+	Rows          int              `json:"rows"`
+	Cols          int              `json:"cols"`
+	TotalsDropped int              `json:"totalsDropped"`
+	Converted     int              `json:"converted"`
+}
+
+// EDOImportResponse returns the mutation and summary of an imported EDO XML document (УПД / Счёт-фактура / Акт).
+type EDOImportResponse struct {
+	Mutation  MutationResponse `json:"mutation"`
+	SheetID   string           `json:"sheetId"`
+	SheetName string           `json:"sheetName"`
+	DocKind   string           `json:"docKind"`
+	DocNumber string           `json:"docNumber"`
+	ItemCount int              `json:"itemCount"`
+	Total     float64          `json:"total"`
+}
+
+// ReconcileRequest configures a two-sheet accounting reconciliation ("Акт сверки").
+type ReconcileRequest struct {
+	LeftSheetID    string  `json:"leftSheetId"`
+	RightSheetID   string  `json:"rightSheetId"`
+	LeftKeyCol     int32   `json:"leftKeyCol"`
+	RightKeyCol    int32   `json:"rightKeyCol"`
+	LeftDocCol     int32   `json:"leftDocCol"`
+	RightDocCol    int32   `json:"rightDocCol"`
+	LeftNameCol    int32   `json:"leftNameCol"`
+	RightNameCol   int32   `json:"rightNameCol"`
+	LeftAmountCol  int32   `json:"leftAmountCol"`
+	RightAmountCol int32   `json:"rightAmountCol"`
+	FuzzyThreshold float64 `json:"fuzzyThreshold"`
+	Tolerance      float64 `json:"tolerance"`
+}
+
+// ReconcileResponse returns the generated reconciliation report sheet and summary counts.
+type ReconcileResponse struct {
+	Mutation       MutationResponse `json:"mutation"`
+	SheetID        string           `json:"sheetId"`
+	SheetName      string           `json:"sheetName"`
+	MatchedCount   int              `json:"matchedCount"`
+	DiffCount      int              `json:"diffCount"`
+	LeftOnlyCount  int              `json:"leftOnlyCount"`
+	RightOnlyCount int              `json:"rightOnlyCount"`
+	NetDiff        float64          `json:"netDiff"`
 }

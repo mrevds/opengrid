@@ -11,6 +11,8 @@ import (
 	"opengrid/internal/app/dto"
 	"opengrid/internal/core/formula/dag"
 	"opengrid/internal/core/io/csvio"
+	"opengrid/internal/core/io/odsio"
+	"opengrid/internal/core/io/xlsio"
 	"opengrid/internal/core/io/xlsxio"
 	"opengrid/internal/core/workbook"
 )
@@ -41,10 +43,19 @@ func (a *App) OpenFile(path string) (dto.MutationResponse, error) {
 		err    error
 	)
 	switch ext {
-	case ".xlsx":
+	case ".xlsx", ".xlsm":
 		loaded, err = xlsxio.ReadFileWithProgress(path, "", func(stage string, pct int) {
 			a.emitProgress(true, "Открытие файла: "+fileName, stage, pct)
 		})
+		if err == nil && ext == ".xlsm" {
+			loaded.IsMacroEnabled = true
+		}
+	case ".xls":
+		a.emitProgress(true, "Открытие файла: "+fileName, "Чтение устаревшего формата Excel 97–2003 (.xls)...", 35)
+		loaded, err = xlsio.ReadFile(path)
+	case ".ods":
+		a.emitProgress(true, "Открытие файла: "+fileName, "Чтение OpenDocument (.ods)...", 35)
+		loaded, err = odsio.ReadFile(path)
 	case ".csv", ".tsv":
 		a.emitProgress(true, "Открытие файла: "+fileName, "Чтение и автоопределение кодировки...", 30)
 		f, openErr := os.Open(path)
@@ -61,6 +72,8 @@ func (a *App) OpenFile(path string) (dto.MutationResponse, error) {
 		if err == nil {
 			loaded.FilePath = path
 		}
+	case ".mxl":
+		return dto.MutationResponse{}, mxlError()
 	default:
 		return dto.MutationResponse{}, fmt.Errorf("app: unsupported file extension %q", ext)
 	}
@@ -118,8 +131,20 @@ func (a *App) SaveFile(path string) (dto.MutationResponse, error) {
 		if err := csvio.WriteFileAtomicFormatted(target, a.wb.Styles, a.wb.ActiveSheet(), delim, true); err != nil {
 			return dto.MutationResponse{}, err
 		}
+	case ".ods":
+		a.wb.Author = a.settings.UserName
+		if err := odsio.WriteFileAtomic(target, a.wb); err != nil {
+			return dto.MutationResponse{}, err
+		}
+	case ".xlsx", ".xlsm":
+		a.wb.Author = a.settings.UserName
+		if err := xlsxio.WriteFileAtomic(target, a.wb); err != nil {
+			return dto.MutationResponse{}, err
+		}
 	default:
-		if ext != ".xlsx" {
+		if ext == ".xls" {
+			target = strings.TrimSuffix(target, filepath.Ext(target)) + ".xlsx"
+		} else {
 			target += ".xlsx"
 		}
 		a.wb.Author = a.settings.UserName
@@ -137,6 +162,9 @@ func (a *App) SaveFile(path string) (dto.MutationResponse, error) {
 
 	a.wb.FilePath = target
 	a.touchRecentLocked(target)
+	if !isCSVExport {
+		a.addVersionLocked(target)
+	}
 	a.history.MarkSaved()
 	_ = a.autosave.ClearSnapshot(target)
 	if prevPath != target {
@@ -154,8 +182,9 @@ func (a *App) OpenFileDialog() (dto.MutationResponse, error) {
 		DefaultDirectory: a.dialogDir(),
 		Title:            "Открыть таблицу",
 		Filters: []wailsruntime.FileFilter{
-			{DisplayName: "Таблицы (*.xlsx, *.csv, *.tsv)", Pattern: "*.xlsx;*.csv;*.tsv"},
-			{DisplayName: "Книга Excel (*.xlsx)", Pattern: "*.xlsx"},
+			{DisplayName: "Таблицы (*.xlsx, *.xlsm, *.xls, *.ods, *.csv, *.tsv)", Pattern: "*.xlsx;*.xlsm;*.xls;*.ods;*.csv;*.tsv"},
+			{DisplayName: "Книга Excel (*.xlsx, *.xlsm, *.xls)", Pattern: "*.xlsx;*.xlsm;*.xls"},
+			{DisplayName: "OpenDocument (*.ods)", Pattern: "*.ods"},
 			{DisplayName: "CSV / TSV (*.csv, *.tsv)", Pattern: "*.csv;*.tsv"},
 		},
 	})
@@ -185,6 +214,8 @@ func (a *App) SaveFileDialog() (dto.MutationResponse, error) {
 		DefaultFilename:  defaultName,
 		Filters: []wailsruntime.FileFilter{
 			{DisplayName: "Книга Excel (*.xlsx)", Pattern: "*.xlsx"},
+			{DisplayName: "Книга Excel с макросами (*.xlsm)", Pattern: "*.xlsm"},
+			{DisplayName: "OpenDocument (*.ods)", Pattern: "*.ods"},
 			{DisplayName: "CSV UTF-8 (*.csv)", Pattern: "*.csv"},
 			{DisplayName: "TSV UTF-8 (*.tsv)", Pattern: "*.tsv"},
 		},

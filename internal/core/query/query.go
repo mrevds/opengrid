@@ -2,6 +2,8 @@
 package query
 
 import (
+	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -176,6 +178,8 @@ type FindOptions struct {
 	MatchCase     bool
 	WholeCell     bool
 	SearchFormula bool
+	// Regex treats Query as a Go regular expression (RE2 syntax).
+	Regex bool
 }
 
 // FindMatch represents a single cell matching a search query.
@@ -185,21 +189,111 @@ type FindMatch struct {
 	Text    string        `json:"text"`
 }
 
-// FindInSheet returns all matching cells in sh in row-major order.
-func FindInSheet(sh *workbook.Sheet, opts FindOptions) []FindMatch {
-	if opts.Query == "" {
-		return nil
-	}
-	needle := opts.Query
-	if !opts.MatchCase {
-		needle = strings.ToLower(needle)
-	}
+// Matcher tests and rewrites text according to FindOptions.
+type Matcher struct {
+	opts   FindOptions
+	re     *regexp.Regexp
+	needle string
+}
 
+// NewMatcher compiles opts. A bad regular expression returns a Russian error.
+func NewMatcher(opts FindOptions) (*Matcher, error) {
+	m := &Matcher{opts: opts}
+	if opts.Regex {
+		pat := opts.Query
+		if opts.WholeCell {
+			pat = "^(?:" + pat + ")$"
+		}
+		if !opts.MatchCase {
+			pat = "(?i)" + pat
+		}
+		re, err := regexp.Compile(pat)
+		if err != nil {
+			return nil, fmt.Errorf("неверное регулярное выражение: %w", err)
+		}
+		m.re = re
+		return m, nil
+	}
+	m.needle = opts.Query
+	if !opts.MatchCase {
+		m.needle = strings.ToLower(m.needle)
+	}
+	return m, nil
+}
+
+// Match reports whether text matches.
+func (m *Matcher) Match(text string) bool {
+	if m.re != nil {
+		return m.re.MatchString(text)
+	}
+	hay := text
+	if !m.opts.MatchCase {
+		hay = strings.ToLower(hay)
+	}
+	if m.opts.WholeCell {
+		return hay == m.needle
+	}
+	return strings.Contains(hay, m.needle)
+}
+
+// Replace rewrites every match in text. With Regex, repl may use $1, ${name}.
+func (m *Matcher) Replace(text, repl string) string {
+	switch {
+	case m.re != nil:
+		return m.re.ReplaceAllString(text, repl)
+	case m.opts.WholeCell:
+		return repl
+	case m.opts.MatchCase:
+		return strings.ReplaceAll(text, m.opts.Query, repl)
+	default:
+		return replaceFold(text, m.opts.Query, repl)
+	}
+}
+
+// replaceFold replaces old in s ignoring case (Unicode-aware, so Cyrillic works).
+func replaceFold(s, old, repl string) string {
+	if old == "" {
+		return s
+	}
+	lowS := []rune(strings.ToLower(s))
+	src := []rune(s)
+	if len(lowS) != len(src) {
+		// Lower-casing changed rune count; fall back to a regexp.
+		return regexp.MustCompile("(?i)"+regexp.QuoteMeta(old)).ReplaceAllLiteralString(s, repl)
+	}
+	lowOld := []rune(strings.ToLower(old))
+	var b strings.Builder
+	for i := 0; i < len(src); {
+		if i+len(lowOld) <= len(src) && string(lowS[i:i+len(lowOld)]) == string(lowOld) {
+			b.WriteString(repl)
+			i += len(lowOld)
+			continue
+		}
+		b.WriteRune(src[i])
+		i++
+	}
+	return b.String()
+}
+
+// FindInSheet returns all cells matching opts (an invalid regex yields no matches).
+func FindInSheet(sh *workbook.Sheet, opts FindOptions) []FindMatch {
+	out, _ := Find(sh, opts)
+	return out
+}
+
+// Find returns all cells of sh matching opts in row-major order.
+func Find(sh *workbook.Sheet, opts FindOptions) ([]FindMatch, error) {
+	if opts.Query == "" {
+		return nil, nil
+	}
+	m, err := NewMatcher(opts)
+	if err != nil {
+		return nil, err
+	}
 	bounds, ok := sh.Grid.UsedBounds()
 	if !ok {
-		return nil
+		return nil, nil
 	}
-
 	var matches []FindMatch
 	sh.Grid.RangeRect(bounds, func(ref coord.CellRef, rec storage.CellRecord) bool {
 		var text string
@@ -208,20 +302,17 @@ func FindInSheet(sh *workbook.Sheet, opts FindOptions) []FindMatch {
 		} else {
 			text = sh.Grid.RecordToValue(rec).DisplayString()
 		}
-		hay := text
-		if !opts.MatchCase {
-			hay = strings.ToLower(hay)
-		}
-		matched := false
-		if opts.WholeCell {
-			matched = hay == needle
-		} else {
-			matched = strings.Contains(hay, needle)
-		}
-		if matched {
+		if text != "" && m.Match(text) {
 			matches = append(matches, FindMatch{SheetID: sh.ID, Ref: ref, Text: text})
 		}
 		return true
 	})
-	return matches
+	sort.Slice(matches, func(i, j int) bool {
+		a, b := matches[i].Ref, matches[j].Ref
+		if a.Row != b.Row {
+			return a.Row < b.Row
+		}
+		return a.Col < b.Col
+	})
+	return matches, nil
 }

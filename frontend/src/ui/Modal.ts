@@ -354,16 +354,29 @@ export function openFormatCellsModal(
   const iCb = document.createElement("input");
   iCb.type = "checkbox";
   iCb.checked = Boolean(current.font?.italic);
-  const uCb = document.createElement("input");
-  uCb.type = "checkbox";
-  uCb.checked = Boolean(current.font?.underline);
+  const uSel = document.createElement("select");
+  uSel.className = "og-select";
+  const curU = current.font?.underlineStyle || (current.font?.underline ? "single" : "");
+  for (const [val, lbl] of [
+    ["", "Нет"],
+    ["single", "Одинарное"],
+    ["double", "Двойное"],
+    ["singleAccounting", "Бухгалтерское одинарное"],
+    ["doubleAccounting", "Бухгалтерское двойное"]
+  ] as const) {
+    const o = document.createElement("option");
+    o.value = val;
+    o.textContent = lbl;
+    if (val === curU) o.selected = true;
+    uSel.appendChild(o);
+  }
   const sCb = document.createElement("input");
   sCb.type = "checkbox";
   sCb.checked = Boolean(current.font?.strikethrough);
 
   const styleChecks = document.createElement("div");
   styleChecks.className = "og-rb-row";
-  for (const [el, txt] of [[bCb, "Жирный"], [iCb, "Курсив"], [uCb, "Подчёрк."], [sCb, "Зачёрк."]] as Array<[HTMLInputElement, string]>) {
+  for (const [el, txt] of [[bCb, "Жирный"], [iCb, "Курсив"], [sCb, "Зачёрк."]] as Array<[HTMLInputElement, string]>) {
     const l = document.createElement("label");
     l.className = "og-fp-item";
     l.append(el, document.createTextNode(` ${txt}`));
@@ -403,6 +416,7 @@ export function openFormatCellsModal(
     mkRow("Шрифт:", famSel),
     mkRow("Размер шрифта (pt):", sizeIn),
     styleChecks,
+    mkRow("Подчёркивание:", uSel),
     mkRow("По горизонтали:", hSel),
     mkRow("По вертикали:", vSel),
     mkRow("Поворот текста (-90..90°):", rotIn),
@@ -436,7 +450,8 @@ export function openFormatCellsModal(
       fontSize: Number(sizeIn.value) || 11,
       bold: bCb.checked,
       italic: iCb.checked,
-      underline: uCb.checked,
+      underline: uSel.value !== "",
+      underlineStyle: uSel.value as "" | "single" | "double" | "singleAccounting" | "doubleAccounting",
       strikethrough: sCb.checked,
       hAlign: Number(hSel.value),
       vAlign: Number(vSel.value),
@@ -682,7 +697,9 @@ export function openPrintPreviewModal(opts: {
     mkToggle("Альбомная ориентация", curOpts.landscape, (v) => { curOpts.landscape = v; reloadPreview(); }),
     mkToggle("Вписать по ширине", curOpts.fitToPageWidth, (v) => { curOpts.fitToPageWidth = v; reloadPreview(); }),
     mkToggle("Печатать сетку", curOpts.showGridlines, (v) => { curOpts.showGridlines = v; reloadPreview(); }),
-    mkToggle("Повторять заголовок", curOpts.repeatHeaderRow, (v) => { curOpts.repeatHeaderRow = v; reloadPreview(); })
+    mkToggle("Повторять заголовок", curOpts.repeatHeaderRow, (v) => { curOpts.repeatHeaderRow = v; reloadPreview(); }),
+    mkToggle("Итого по странице (1С)", Boolean(curOpts.pageSubtotals), (v) => { curOpts.pageSubtotals = v; reloadPreview(); }),
+    mkToggle("Лист N из M (1С)", Boolean(curOpts.oneCPageNumbers), (v) => { curOpts.oneCPageNumbers = v; reloadPreview(); })
   );
 
   const body = document.createElement("div");

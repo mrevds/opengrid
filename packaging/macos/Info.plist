@@ -65,6 +65,54 @@
                 <string>tsv</string>
             </array>
         </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Excel 97-2003 Workbook</string>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>com.microsoft.excel.xls</string>
+            </array>
+            <key>CFBundleTypeExtensions</key>
+            <array>
+                <string>xls</string>
+            </array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Excel Macro-Enabled Workbook</string>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>org.openxmlformats.spreadsheetml.sheet.macroenabled</string>
+            </array>
+            <key>CFBundleTypeExtensions</key>
+            <array>
+                <string>xlsm</string>
+            </array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>OpenDocument Spreadsheet</string>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>org.oasis-open.opendocument.spreadsheet</string>
+            </array>
+            <key>CFBundleTypeExtensions</key>
+            <array>
+                <string>ods</string>
+            </array>
+        </dict>
     </array>
 </dict>
 </plist>

@@ -6,6 +6,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"opengrid/internal/core/value"
@@ -71,7 +72,7 @@ func FormatWithColor(v value.Value, fmtCode string) (string, string) {
 	}
 
 	section, colorHex := extractSectionColor(section)
-	isRu := detectRussianLocale(section)
+	isRu := detectRussianLocale(section) || (russianDisplay.Load() && !detectEnglishLocale(section))
 
 	// Duration format [h]:mm or [h]:mm:ss (elapsed hours > 24).
 	lowerSec := strings.ToLower(section)
@@ -91,6 +92,20 @@ func FormatWithColor(v value.Value, fmtCode string) (string, string) {
 		return formatScientific(n, section), colorHex
 	}
 	return formatNumber(n, section, isRu), colorHex
+}
+
+// russianDisplay switches default number/date display to Russian (1 234,56; месяцы по-русски).
+var russianDisplay atomic.Bool
+
+// SetRussianDisplay sets the default display locale for formats without an explicit [$-xxx] tag.
+func SetRussianDisplay(on bool) { russianDisplay.Store(on) }
+
+// RussianDisplay reports the current default display locale.
+func RussianDisplay() bool { return russianDisplay.Load() }
+
+func detectEnglishLocale(s string) bool {
+	u := strings.ToUpper(s)
+	return strings.Contains(u, "-409]") || strings.Contains(u, "-0409]")
 }
 
 func detectRussianLocale(s string) bool {

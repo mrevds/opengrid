@@ -1,4 +1,4 @@
-.PHONY: doctor dev build build-linux build-mac install-mac test test-go test-fe lint lint-go lint-fe bench clean
+.PHONY: doctor dev build build-linux build-mac install-mac release test test-go test-fe lint lint-go lint-fe bench clean
 
 WAILS_TAGS := webkit2_41
 
@@ -29,6 +29,10 @@ install-mac: build-mac
 	cp -R build/bin/OpenGrid.app /Applications/OpenGrid.app
 	@echo "Installed /Applications/OpenGrid.app"
 
+# Release archives for this OS in dist/: make release VERSION=0.2.0
+release:
+	VERSION=$(VERSION) bash packaging/build_release.sh
+
 test: test-go test-fe
 
 test-go:
@@ -54,4 +58,4 @@ bench:
 	go test -bench=. -benchmem ./internal/core/...
 
 clean:
-	rm -rf build/bin frontend/dist packaging/dist
+	rm -rf build/bin frontend/dist packaging/dist dist

@@ -289,9 +289,9 @@ func solveSimplex(p Problem) Result {
 	}
 }
 
-// runTwoPhaseSimplex minimizes c^T y subject to A y (op) b, y >= 0.
-func runTwoPhaseSimplex(c []float64, A [][]float64, b []float64, ops []ConstraintOp, maxPivots int) ([]float64, Status, int) {
-	m := len(A)
+// runTwoPhaseSimplex minimizes c^T y subject to a y (op) b, y >= 0.
+func runTwoPhaseSimplex(c []float64, a [][]float64, b []float64, ops []ConstraintOp, maxPivots int) ([]float64, Status, int) {
+	m := len(a)
 	numOrig := len(c)
 
 	// Normalize every row so b[i] >= 0.
@@ -300,7 +300,7 @@ func runTwoPhaseSimplex(c []float64, A [][]float64, b []float64, ops []Constrain
 	normOp := make([]ConstraintOp, m)
 	for i := range m {
 		normA[i] = make([]float64, numOrig)
-		copy(normA[i], A[i])
+		copy(normA[i], a[i])
 		normB[i] = b[i]
 		normOp[i] = ops[i]
 		if normB[i] < -1e-12 {

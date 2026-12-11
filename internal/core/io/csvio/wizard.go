@@ -23,6 +23,7 @@ import (
 // Encoding identifies the character encoding for CSV wizard decoding.
 type Encoding string
 
+// Supported encodings.
 const (
 	EncodingAuto   Encoding = "auto"
 	EncodingUTF8   Encoding = "utf-8"
@@ -33,6 +34,7 @@ const (
 // ColumnType controls how cells in a CSV column are parsed and formatted.
 type ColumnType string
 
+// Column parse modes.
 const (
 	ColAuto   ColumnType = "auto"
 	ColText   ColumnType = "text"
@@ -268,13 +270,14 @@ func Preview(data []byte, opts WizardOptions, maxRows int) (PreviewResult, error
 				continue
 			}
 			cell := parseWizardCell(raw, colType, commaDec)
-			if cell.IsFormula {
+			switch {
+			case cell.IsFormula:
 				out[c] = cell.FormulaRaw
-			} else if cell.Value.Kind == value.KindEmpty {
+			case cell.Value.Kind == value.KindEmpty:
 				out[c] = ""
-			} else if cell.NumFmt != "" && cell.NumFmt != "@" {
+			case cell.NumFmt != "" && cell.NumFmt != "@":
 				out[c] = numfmt.Format(cell.Value, cell.NumFmt)
-			} else {
+			default:
 				out[c] = cell.Value.DisplayString()
 			}
 		}
@@ -447,11 +450,12 @@ func resolveCommaDecimal(decimalSep, delim rune) bool {
 func effectiveColumnTypes(numCols int, explicit, fallback []ColumnType) []ColumnType {
 	out := make([]ColumnType, numCols)
 	for c := range numCols {
-		if c < len(explicit) && explicit[c] != "" {
+		switch {
+		case c < len(explicit) && explicit[c] != "":
 			out[c] = explicit[c]
-		} else if c < len(fallback) && fallback[c] != "" {
+		case c < len(fallback) && fallback[c] != "":
 			out[c] = fallback[c]
-		} else {
+		default:
 			out[c] = ColAuto
 		}
 	}
@@ -521,9 +525,10 @@ func parseNumberStrict(raw string, commaDec bool) (float64, bool) {
 		}
 	} else {
 		// In English locale, ',' is thousands and '.' is decimal.
-		if strings.Contains(clean, ".") {
+		switch {
+		case strings.Contains(clean, "."):
 			clean = strings.ReplaceAll(clean, ",", "")
-		} else if strings.Count(clean, ",") == 1 {
+		case strings.Count(clean, ",") == 1:
 			// Single comma with <= 2 trailing digits (e.g. "123,45") or > 3 digits -> treat as decimal;
 			// "1,000" -> thousands.
 			_, after, _ := strings.Cut(clean, ",")
@@ -532,7 +537,7 @@ func parseNumberStrict(raw string, commaDec bool) (float64, bool) {
 			} else {
 				clean = strings.ReplaceAll(clean, ",", ".")
 			}
-		} else if strings.Count(clean, ",") > 1 {
+		case strings.Count(clean, ",") > 1:
 			clean = strings.ReplaceAll(clean, ",", "")
 		}
 	}

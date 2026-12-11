@@ -10,11 +10,17 @@ import type {
   SubtotalField,
   PivotSuggestion,
   SheetObjects,
+  ShapeMove,
   ShapeSpec,
   ClipboardPayload,
   DefinedNameDTO,
   EvalStep,
   FindMatchDTO,
+  FindRequest,
+  ReplaceResult,
+  PasteHTMLResult,
+  VersionDTO,
+  VersionDiffDTO,
   FormulaIssue,
   FormulaPreview,
   GoalSeekResult,
@@ -38,6 +44,10 @@ import type {
   FuzzyDedupRequest,
   FuzzyDedupResponse,
   FuzzyJoinRequest,
+  FillSeriesRequest,
+  WorkbookStatsDTO,
+  CommentItemDTO,
+  SpellIssueDTO,
   PivotPreview,
   PivotRequest,
   PlatformInfo,
@@ -52,10 +62,25 @@ import type {
   ViewportResponse,
   WatchItemDTO,
   WorkbookMeta,
+  WorkbookTheme,
   UserSettings,
   AboutInfo,
   RecentFile,
-  WorkbookInfo
+  WorkbookInfo,
+  BankImportResponse,
+  Report1CRequest,
+  Report1CResult,
+  DataImportResult,
+  UpdateInfo,
+  ColumnProfile,
+  FixTypesResult,
+  RegexSplitRequest,
+  StatsRequest,
+  RegressionRequest,
+  EDOImportResponse,
+  ReconcileRequest,
+  ReconcileResponse,
+  TemplateInfo
 } from "./types";
 
 interface WailsAppBinding {
@@ -63,6 +88,8 @@ interface WailsAppBinding {
   GetSettings(): Promise<UserSettings>;
   SaveSettings(s: UserSettings): Promise<UserSettings>;
   GetAbout(): Promise<AboutInfo>;
+  CheckForUpdates(): Promise<UpdateInfo>;
+  OpenReleasesPage(url: string): Promise<void>;
   OpenRepoPage(): Promise<void>;
   ChooseFolder(): Promise<string>;
   RefreshWorkbookView(): Promise<MutationResponse>;
@@ -103,6 +130,8 @@ interface WailsAppBinding {
   AutoSum(sheetId: string, row: number, col: number): Promise<MutationResponse>;
   FillDown(sheetId: string, r1: number, c1: number, r2: number, c2: number): Promise<MutationResponse>;
   FillRight(sheetId: string, r1: number, c1: number, r2: number, c2: number): Promise<MutationResponse>;
+  FillSeries(sheetId: string, req: FillSeriesRequest): Promise<MutationResponse>;
+  SetMultiSelectionInput(sheetId: string, anchorRow: number, anchorCol: number, ranges: MergeDTO[], raw: string): Promise<MutationResponse>;
   FlashFill(sheetId: string, row: number, col: number): Promise<FlashFillResponse>;
   AdvancedFilter(sheetId: string, req: AdvancedFilterRequest): Promise<AdvancedFilterResponse>;
   Consolidate(sheetId: string, req: ConsolidateRequest): Promise<MutationResponse>;
@@ -127,6 +156,13 @@ interface WailsAppBinding {
   AddRowGroup(sheetId: string, r1: number, r2: number): Promise<MutationResponse>;
   ToggleRowGroup(sheetId: string, groupId: string): Promise<MutationResponse>;
   SetSheetProtected(sheetId: string, isProtected: boolean): Promise<MutationResponse>;
+  SetWorkbookProtected(isProtected: boolean): Promise<MutationResponse>;
+  GetWorkbookStats(sheetId: string): Promise<WorkbookStatsDTO>;
+  ListComments(sheetId: string): Promise<CommentItemDTO[]>;
+  DeleteAllComments(sheetId: string): Promise<MutationResponse>;
+  CheckSheetSpelling(sheetId: string): Promise<SpellIssueDTO[]>;
+  ReplaceSpellWord(sheetId: string, row: number, col: number, wrongWord: string, replacement: string): Promise<MutationResponse>;
+  AddUserDictionaryWord(word: string): Promise<void>;
   SetRangeUnlocked(sheetId: string, r1: number, c1: number, r2: number, c2: number, unlocked: boolean): Promise<MutationResponse>;
   AddSparkline(sheetId: string, targetRow: number, targetCol: number, r1: number, c1: number, r2: number, c2: number, sparkType: string, color: string): Promise<MutationResponse>;
   OpenCellHyperlink(sheetId: string, row: number, col: number): Promise<void>;
@@ -185,6 +221,14 @@ interface WailsAppBinding {
   ApplyColumnValuesFilter(sheetId: string, col: number, allowedValues: string[]): Promise<MutationResponse>;
   ClearAutoFilter(sheetId: string): Promise<MutationResponse>;
   FindInSheet(sheetId: string, queryText: string, matchCase: boolean, wholeCell: boolean): Promise<FindMatchDTO[]>;
+  FindAll(req: FindRequest): Promise<FindMatchDTO[]>;
+  ReplaceAll(req: FindRequest): Promise<ReplaceResult>;
+  ListVersions(): Promise<VersionDTO[]>;
+  SetRecentPinned(path: string, pinned: boolean): Promise<void>;
+  OpenInNewWindow(path: string): Promise<void>;
+  RestoreVersion(id: string): Promise<MutationResponse>;
+  CompareWithVersion(id: string): Promise<VersionDiffDTO[]>;
+  PasteHTML(sheetId: string, startRow: number, startCol: number, html: string): Promise<PasteHTMLResult>;
   ReplaceInSheet(sheetId: string, findText: string, replaceText: string, matchCase: boolean, wholeCell: boolean): Promise<MutationResponse>;
   AddCFRule(sheetId: string, rule: CFRule): Promise<MutationResponse>;
   ClearCFRules(sheetId: string): Promise<MutationResponse>;
@@ -220,8 +264,41 @@ interface WailsAppBinding {
   AddShape(sheetId: string, spec: ShapeSpec): Promise<MutationResponse>;
   UpdateShape(sheetId: string, spec: ShapeSpec): Promise<MutationResponse>;
   UpdateShapeGeometry(sheetId: string, shapeId: string, x: number, y: number, w: number, h: number): Promise<void>;
+  MoveShapes(sheetId: string, moves: ShapeMove[]): Promise<void>;
   DeleteShape(sheetId: string, shapeId: string): Promise<MutationResponse>;
+  DeleteShapes(sheetId: string, shapeIds: string[]): Promise<MutationResponse>;
+  GroupShapes(sheetId: string, shapeIds: string[]): Promise<MutationResponse>;
+  UngroupShapes(sheetId: string, shapeIds: string[]): Promise<MutationResponse>;
+  ArrangeShapes(sheetId: string, shapeIds: string[], action: string): Promise<MutationResponse>;
+  ListWorkbookThemes(): Promise<WorkbookTheme[]>;
+  SetWorkbookTheme(themeId: string): Promise<MutationResponse>;
+  ChooseSheetBackground(sheetId: string): Promise<MutationResponse>;
+  SetSheetBackgroundData(sheetId: string, ext: string, dataURL: string): Promise<MutationResponse>;
+  UpdateChartOptions(
+    sheetId: string,
+    chartId: string,
+    title: string,
+    chartType: string,
+    showDataLabels: boolean,
+    showTrendline: boolean,
+    secondaryAxis: boolean
+  ): Promise<MutationResponse>;
+  Import1CBankDialog(): Promise<BankImportResponse>;
+  Normalize1CReport(req: Report1CRequest): Promise<Report1CResult>;
+  ImportDataDialog(): Promise<DataImportResult>;
+  ImportFromURL(link: string): Promise<DataImportResult>;
+  ProfileColumn(sheetId: string, r1: number, c1: number, r2: number, c2: number): Promise<ColumnProfile>;
+  FixTypes(sheetId: string, r1: number, c1: number, r2: number, c2: number): Promise<FixTypesResult>;
+  RegexSplitColumn(req: RegexSplitRequest): Promise<MutationResponse>;
+  DescriptiveStats(req: StatsRequest): Promise<MutationResponse>;
+  Regression(req: RegressionRequest): Promise<MutationResponse>;
+  ImportEDOXMLDialog(): Promise<EDOImportResponse>;
+  ReconcileSheets(req: ReconcileRequest): Promise<ReconcileResponse>;
+  ListAccountingTemplates(): Promise<TemplateInfo[]>;
+  InsertAccountingTemplate(templateId: string): Promise<MutationResponse>;
   AddSlicer(sheetId: string, row: number, col: number, r1: number, c1: number, r2: number, c2: number, kind: string): Promise<MutationResponse>;
+  ListPivotFields(sheetId: string): Promise<string[]>;
+  AddPivotSlicer(sheetId: string, fieldName: string, kind: string): Promise<MutationResponse>;
   SetSlicerSelection(sheetId: string, slicerId: string, values: string[]): Promise<MutationResponse>;
   SetTimelinePeriod(sheetId: string, slicerId: string, from: string, to: string, level: string): Promise<MutationResponse>;
   UpdateSlicerGeometry(sheetId: string, slicerId: string, x: number, y: number, w: number, h: number): Promise<void>;

@@ -15,6 +15,7 @@ import (
 	"opengrid/internal/core/coord"
 	"opengrid/internal/core/numfmt"
 	"opengrid/internal/core/style"
+	"opengrid/internal/core/value"
 	"opengrid/internal/core/workbook"
 )
 
@@ -24,6 +25,8 @@ type PrintOptions struct {
 	FitToPageWidth  bool `json:"fitToPageWidth"`
 	ShowGridlines   bool `json:"showGridlines"`
 	RepeatHeaderRow bool `json:"repeatHeaderRow"`
+	PageSubtotals   bool `json:"pageSubtotals,omitempty"`   // 1C-style "Итого по странице" row at bottom of each page
+	OneCPageNumbers bool `json:"oneCPageNumbers,omitempty"` // 1C-style "Лист N из M" footer
 }
 
 // DefaultPrintOptions returns sensible office defaults (landscape, fit-to-width, gridlines on).
@@ -238,9 +241,53 @@ func RenderSheetHTMLWithOptions(wb *workbook.Workbook, sh *workbook.Sheet, opts 
 	}
 
 	now := time.Now()
+	footerCode := sh.PageHF.Footer
+	if opts.OneCPageNumbers && strings.TrimSpace(footerCode) == "" {
+		footerCode = "&RЛист &P из &N"
+	}
 	headerHasPageNums := hasPageNumCode(sh.PageHF.Header)
-	footerHasPageNums := hasPageNumCode(sh.PageHF.Footer)
-	pageCSSMargins := buildPageMarginBoxes(sh.PageHF.Header, sh.PageHF.Footer, sh.Name, wb.FilePath, now)
+	footerHasPageNums := hasPageNumCode(footerCode)
+	pageCSSMargins := buildPageMarginBoxes(sh.PageHF.Header, footerCode, sh.Name, wb.FilePath, now)
+
+	// When 1C page subtotals or "Лист N из M" numbering is requested, auto-paginate row chunks
+	// against usableH so every physical page gets its own "Итого по странице" row and page number.
+	if hasArea && (opts.PageSubtotals || opts.OneCPageNumbers) {
+		titleH := 0.0
+		for _, r := range titleRows {
+			titleH += rowPx(r)
+		}
+		if ps.PrintHeadings {
+			titleH += 20
+		}
+		extraPerPage := 28.0 // header/footer breathing room
+		if opts.PageSubtotals {
+			extraPerPage += 24.0
+		}
+		budgetPx := max(80.0, usableH/max(0.1, zoom)-titleH-extraPerPage)
+		var autoChunks [][]int32
+		for _, ch := range chunks {
+			if len(ch) == 0 {
+				autoChunks = append(autoChunks, ch)
+				continue
+			}
+			var pageRows []int32
+			accH := 0.0
+			for _, r := range ch {
+				rh := rowPx(r)
+				if len(pageRows) > 0 && accH+rh > budgetPx {
+					autoChunks = append(autoChunks, pageRows)
+					pageRows = nil
+					accH = 0
+				}
+				pageRows = append(pageRows, r)
+				accH += rh
+			}
+			if len(pageRows) > 0 {
+				autoChunks = append(autoChunks, pageRows)
+			}
+		}
+		chunks = autoChunks
+	}
 
 	// Build ordered list of printed pages (row chunks down, then column chunks across, matching Excel).
 	type pageSlice struct {
@@ -257,6 +304,43 @@ func RenderSheetHTMLWithOptions(wb *workbook.Workbook, sh *workbook.Sheet, opts 
 		}
 	}
 	totalPages := max(1, len(pages))
+
+	// Identify summable numeric columns for 1C "Итого по странице" (skipping date and "№" index columns).
+	subtotalCols := map[int32]string{}
+	if opts.PageSubtotals && hasArea {
+		for _, c := range append(append([]int32(nil), titleCols...), cols...) {
+			if len(titleRows) > 0 {
+				hdr := strings.ToLower(strings.TrimSpace(sh.ValueAt(coord.CellRef{Row: titleRows[0], Col: c}).DisplayString()))
+				if hdr == "№" || hdr == "№ п/п" || hdr == "n" || hdr == "id" || strings.Contains(hdr, "инн") || strings.Contains(hdr, "кпп") || strings.Contains(hdr, "бик") || strings.Contains(hdr, "счет") || strings.Contains(hdr, "счёт") || strings.Contains(hdr, "дата") {
+					continue
+				}
+			}
+			numCount := 0
+			domFmt := ""
+			for _, r := range rows {
+				ref := coord.CellRef{Row: r, Col: c}
+				rec := sh.Grid.GetRecord(ref)
+				v := sh.Grid.RecordToValue(rec)
+				if v.Kind == value.KindNumber {
+					nf := wb.Styles.Get(rec.StyleID).NumFmt
+					if numfmt.IsDateFormat(nf) {
+						numCount = 0
+						break
+					}
+					numCount++
+					if domFmt == "" && nf != "" && nf != "General" {
+						domFmt = nf
+					}
+				}
+			}
+			if numCount > 0 {
+				if domFmt == "" {
+					domFmt = "#,##0.00"
+				}
+				subtotalCols[c] = domFmt
+			}
+		}
+	}
 
 	var b strings.Builder
 	tableMargin := "0"
@@ -290,6 +374,7 @@ tr { page-break-inside: avoid; }
 .og-hf span:nth-child(3) { text-align: right; }
 .og-hf-top { margin-bottom: 8px; }
 .og-hf-bottom { margin-top: 8px; }
+tr.og-page-subtotal td { font-weight: 700; background: #f8fafc; border-top: 1.5px solid #64748b; }
 @media print {
   .og-hf-screen { display: none; }
 }
@@ -297,7 +382,7 @@ tr { page-break-inside: avoid; }
 		html.EscapeString(sh.Name), paperCSS(paper), orient, m.Top, m.Right, m.Bottom, m.Left, pageCSSMargins,
 		zoom, centerVCSS, tableMargin, borderCSS)
 	header := RenderHeaderFooterForPage(sh.PageHF.Header, sh.Name, wb.FilePath, now, 1, totalPages)
-	footer := RenderHeaderFooterForPage(sh.PageHF.Footer, sh.Name, wb.FilePath, now, 1, totalPages)
+	footer := RenderHeaderFooterForPage(footerCode, sh.Name, wb.FilePath, now, 1, totalPages)
 	var bodyClass []string
 	if header != nil {
 		bodyClass = append(bodyClass, "og-has-header")
@@ -330,6 +415,16 @@ tr { page-break-inside: avoid; }
 			}
 			if st.Font.Italic {
 				css = append(css, "font-style:italic")
+			}
+			switch st.Font.EffectiveUnderline() {
+			case style.UnderlineSingle:
+				css = append(css, "text-decoration:underline")
+			case style.UnderlineDouble:
+				css = append(css, "text-decoration:underline double")
+			case style.UnderlineSingleAccounting:
+				css = append(css, "border-bottom:1px solid currentColor")
+			case style.UnderlineDoubleAccounting:
+				css = append(css, "border-bottom:3px double currentColor")
 			}
 			if st.Font.Color != "" {
 				css = append(css, "color:"+st.Font.Color)
@@ -397,9 +492,38 @@ tr { page-break-inside: avoid; }
 		for _, r := range pg.rows {
 			writeRow(r, "td", pg.cols)
 		}
+		if opts.PageSubtotals && len(subtotalCols) > 0 && len(pg.rows) > 0 {
+			b.WriteString(`<tr class="og-page-subtotal" style="height:22px">`)
+			if ps.PrintHeadings {
+				b.WriteString(`<th class="og-hd">Σ</th>`)
+			}
+			labelWritten := false
+			for _, c := range pg.cols {
+				if nf, isNum := subtotalCols[c]; isNum {
+					sum := 0.0
+					for _, r := range pg.rows {
+						// Avoid double-counting an existing sheet "Итого" row on the last page.
+						if isSummaryRow(sh, r, pg.cols) {
+							continue
+						}
+						v := sh.ValueAt(coord.CellRef{Row: r, Col: c})
+						if v.Kind == value.KindNumber {
+							sum += v.Num
+						}
+					}
+					fmt.Fprintf(&b, `<td style="text-align:right">%s</td>`, html.EscapeString(numfmt.Format(value.Number(sum), nf)))
+				} else if !labelWritten {
+					b.WriteString(`<td style="text-align:left">Итого по странице</td>`)
+					labelWritten = true
+				} else {
+					b.WriteString(`<td></td>`)
+				}
+			}
+			b.WriteString("</tr>")
+		}
 		b.WriteString("</tbody></table>")
 		if footerHasPageNums {
-			if pf := RenderHeaderFooterForPage(sh.PageHF.Footer, sh.Name, wb.FilePath, now, pageIdx+1, totalPages); pf != nil {
+			if pf := RenderHeaderFooterForPage(footerCode, sh.Name, wb.FilePath, now, pageIdx+1, totalPages); pf != nil {
 				writeHF(&b, "og-hf og-hf-bottom og-hf-screen", pf)
 			}
 		}
@@ -421,6 +545,16 @@ func paperCSS(paper string) string {
 		return "legal"
 	}
 	return paper
+}
+
+func isSummaryRow(sh *workbook.Sheet, r int32, cols []int32) bool {
+	for _, c := range cols {
+		s := strings.ToLower(strings.TrimSpace(sh.ValueAt(coord.CellRef{Row: r, Col: c}).DisplayString()))
+		if strings.HasPrefix(s, "итого") || strings.HasPrefix(s, "всего") || strings.HasPrefix(s, "общий итог") {
+			return true
+		}
+	}
+	return false
 }
 
 func writeHF(b *strings.Builder, class string, sec *[3]string) {

@@ -1,11 +1,30 @@
-import type { CellDTO, CellStyle, SparklineDTO, TraceResult } from "../bridge/types";
+import type { CellDTO, CellStyle, PageSetup, SparklineDTO, TraceResult } from "../bridge/types";
 import { resolveCanvasFontStack } from "../ui/fonts";
 import { type CellPos, type CellRange, colToName, MAX_COLS, MAX_ROWS, normalizeRange } from "./coords";
+import { computePageBreakLayout } from "./PageBreakPreview";
 import {
   COL_HEADER_HEIGHT,
   ROW_HEADER_WIDTH,
   type ViewportCache
 } from "./ViewportCache";
+
+export const SPLIT_BAR_SIZE = 5;
+
+export interface SplitState {
+  /** Pixel X of vertical split bar in canvas coordinates (<= headerW means no vertical split). */
+  splitX: number;
+  /** Pixel Y of horizontal split bar in canvas coordinates (<= headerH means no horizontal split). */
+  splitY: number;
+  /** Top row scrolled in the top pane (pane 0). Bottom pane uses state.topRow. */
+  paneTopRow: number;
+  /** Left column scrolled in the left pane (pane 0). Right pane uses state.leftCol. */
+  paneLeftCol: number;
+}
+
+export interface BreakDragGuide {
+  axis: "row" | "col";
+  pos: number;
+}
 
 export interface GridTheme {
   bg: string;
@@ -34,6 +53,12 @@ export interface RenderState {
   showFormulas: boolean;
   showGridlines: boolean;
   showHeaders: boolean;
+  showAllComments?: boolean;
+  pageBreakMode?: boolean;
+  pageSetup?: PageSetup | null;
+  breakDragGuide?: BreakDragGuide | null;
+  split?: SplitState | null;
+  backgroundImage?: HTMLImageElement | null;
   topRow: number;
   leftCol: number;
   active: CellPos;
@@ -51,6 +76,7 @@ export interface AxisSlot {
   index: number;
   pos: number;
   size: number;
+  pane?: 0 | 1;
 }
 
 export interface VisibleLayout {
@@ -81,36 +107,76 @@ export function readThemeFromCSS(): GridTheme {
 export function computeVisibleLayout(cache: ViewportCache, state: RenderState): VisibleLayout {
   const headerH = state.showHeaders ? COL_HEADER_HEIGHT : 0;
   const headerW = state.showHeaders ? ROW_HEADER_WIDTH : 0;
+  const sp = state.split;
+  const hasSplitY = Boolean(sp && sp.splitY > headerH + 20 && sp.splitY < state.height - 20);
+  const hasSplitX = Boolean(sp && sp.splitX > headerW + 20 && sp.splitX < state.width - 20);
+
   const rows: AxisSlot[] = [];
-  let y = headerH;
-  for (let r = 0; r < cache.freezeRows && y < state.height; r++) {
-    const h = cache.getRowHeight(r);
-    if (h <= 0) continue;
-    rows.push({ index: r, pos: y, size: h });
-    y += h;
-  }
-  const scrollStartRow = Math.max(state.topRow, cache.freezeRows);
-  for (let r = scrollStartRow; r < MAX_ROWS && y < state.height; r++) {
-    const h = cache.getRowHeight(r);
-    if (h <= 0) continue;
-    rows.push({ index: r, pos: y, size: h });
-    y += h;
+  if (hasSplitY && sp) {
+    let y = headerH;
+    for (let r = sp.paneTopRow; r < MAX_ROWS && y < sp.splitY; r++) {
+      const h = cache.getRowHeight(r);
+      if (h <= 0) continue;
+      const clipped = Math.min(h, sp.splitY - y);
+      rows.push({ index: r, pos: y, size: clipped, pane: 0 });
+      y += h;
+    }
+    y = sp.splitY + SPLIT_BAR_SIZE;
+    for (let r = state.topRow; r < MAX_ROWS && y < state.height; r++) {
+      const h = cache.getRowHeight(r);
+      if (h <= 0) continue;
+      rows.push({ index: r, pos: y, size: h, pane: 1 });
+      y += h;
+    }
+  } else {
+    let y = headerH;
+    for (let r = 0; r < cache.freezeRows && y < state.height; r++) {
+      const h = cache.getRowHeight(r);
+      if (h <= 0) continue;
+      rows.push({ index: r, pos: y, size: h, pane: 0 });
+      y += h;
+    }
+    const scrollStartRow = Math.max(state.topRow, cache.freezeRows);
+    for (let r = scrollStartRow; r < MAX_ROWS && y < state.height; r++) {
+      const h = cache.getRowHeight(r);
+      if (h <= 0) continue;
+      rows.push({ index: r, pos: y, size: h, pane: 1 });
+      y += h;
+    }
   }
 
   const cols: AxisSlot[] = [];
-  let x = headerW;
-  for (let c = 0; c < cache.freezeCols && x < state.width; c++) {
-    const w = cache.getColWidth(c);
-    if (w <= 0) continue;
-    cols.push({ index: c, pos: x, size: w });
-    x += w;
-  }
-  const scrollStartCol = Math.max(state.leftCol, cache.freezeCols);
-  for (let c = scrollStartCol; c < MAX_COLS && x < state.width; c++) {
-    const w = cache.getColWidth(c);
-    if (w <= 0) continue;
-    cols.push({ index: c, pos: x, size: w });
-    x += w;
+  if (hasSplitX && sp) {
+    let x = headerW;
+    for (let c = sp.paneLeftCol; c < MAX_COLS && x < sp.splitX; c++) {
+      const w = cache.getColWidth(c);
+      if (w <= 0) continue;
+      const clipped = Math.min(w, sp.splitX - x);
+      cols.push({ index: c, pos: x, size: clipped, pane: 0 });
+      x += w;
+    }
+    x = sp.splitX + SPLIT_BAR_SIZE;
+    for (let c = state.leftCol; c < MAX_COLS && x < state.width; c++) {
+      const w = cache.getColWidth(c);
+      if (w <= 0) continue;
+      cols.push({ index: c, pos: x, size: w, pane: 1 });
+      x += w;
+    }
+  } else {
+    let x = headerW;
+    for (let c = 0; c < cache.freezeCols && x < state.width; c++) {
+      const w = cache.getColWidth(c);
+      if (w <= 0) continue;
+      cols.push({ index: c, pos: x, size: w, pane: 0 });
+      x += w;
+    }
+    const scrollStartCol = Math.max(state.leftCol, cache.freezeCols);
+    for (let c = scrollStartCol; c < MAX_COLS && x < state.width; c++) {
+      const w = cache.getColWidth(c);
+      if (w <= 0) continue;
+      cols.push({ index: c, pos: x, size: w, pane: 1 });
+      x += w;
+    }
   }
 
   return { rows, cols };
@@ -134,9 +200,23 @@ export class CanvasRenderer {
     const headerH = state.showHeaders ? COL_HEADER_HEIGHT : 0;
     const headerW = state.showHeaders ? ROW_HEADER_WIDTH : 0;
 
-    // 1. Background
+    // 1. Background (solid color + optional tiled sheet background picture)
     ctx.fillStyle = theme.bg;
     ctx.fillRect(0, 0, width, height);
+    const bgImg = state.backgroundImage;
+    if (bgImg && bgImg.complete && bgImg.naturalWidth > 0) {
+      const pat = ctx.createPattern(bgImg, "repeat");
+      if (pat) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(headerW, headerH, width - headerW, height - headerH);
+        ctx.clip();
+        ctx.globalAlpha = 0.85;
+        ctx.fillStyle = pat;
+        ctx.fillRect(headerW, headerH, width - headerW, height - headerH);
+        ctx.restore();
+      }
+    }
 
     // 2. Grid lines (0.5px snapped for razor-sharp 1px lines on Ubuntu HiDPI)
     if (state.showGridlines) {
@@ -295,6 +375,9 @@ export class CanvasRenderer {
     }
 
     // 4. Selection, Extra Ctrl+Click Selections, Copy, Fill Preview, Formula Reference Highlights & Active Cell border
+    if (state.showAllComments) {
+      this.drawAllCommentNotes(ctx, layout, cache, state.width, state.height);
+    }
     const isSingleCell = sel.r1 === sel.r2 && sel.c1 === sel.c2;
     this.drawRangeOverlay(ctx, layout, sel, isSingleCell ? "" : theme.selectionFill, theme.accent, 2, false);
     for (const extra of state.extraSelections) {
@@ -331,8 +414,12 @@ export class CanvasRenderer {
       ctx.strokeRect(hx, hy, 7, 7);
     }
 
-    // 5. Freeze pane divider lines
-    if (cache.freezeRows > 0) {
+    // 5. Freeze pane divider lines (skipped on axes controlled by split window)
+    const sp = state.split;
+    const hasSplitY = Boolean(sp && sp.splitY > headerH + 20 && sp.splitY < height - 20);
+    const hasSplitX = Boolean(sp && sp.splitX > headerW + 20 && sp.splitX < width - 20);
+
+    if (!hasSplitY && cache.freezeRows > 0) {
       let fy = headerH;
       for (let r = 0; r < cache.freezeRows; r++) fy += cache.getRowHeight(r);
       ctx.strokeStyle = theme.freezeLine;
@@ -342,7 +429,7 @@ export class CanvasRenderer {
       ctx.lineTo(width, fy);
       ctx.stroke();
     }
-    if (cache.freezeCols > 0) {
+    if (!hasSplitX && cache.freezeCols > 0) {
       let fx = headerW;
       for (let c = 0; c < cache.freezeCols; c++) fx += cache.getColWidth(c);
       ctx.strokeStyle = theme.freezeLine;
@@ -353,9 +440,19 @@ export class CanvasRenderer {
       ctx.stroke();
     }
 
+    // 5b. Page Break Preview overlay (dimmed non-print cells, blue breaks, "Стр. N" watermarks)
+    if (state.pageBreakMode) {
+      this.drawPageBreakPreview(ctx, cache, state, layout, headerW, headerH, theme);
+    }
+
     // 6. Sticky Headers (including Outline Row Group +/- buttons)
     if (state.showHeaders) {
       this.drawHeaders(ctx, cache, layout, sel, width, height, theme);
+    }
+
+    // 6a. Split window divider bars (drawn across grid & headers for clear dragging)
+    if (sp && (hasSplitX || hasSplitY)) {
+      this.drawSplitBars(ctx, sp, hasSplitX, hasSplitY, width, height, theme);
     }
 
     // 6b. Formula Auditing Trace Arrows (Precedents = Blue, Dependents = Green)
@@ -636,17 +733,42 @@ export class CanvasRenderer {
 
     ctx.fillText(displayStr, textX, textY);
 
-    if (st?.font?.underline || st?.font?.strikethrough || cell.hl) {
+    const uStyle = st?.font?.underlineStyle || (st?.font?.underline ? "single" : "");
+    if (uStyle || st?.font?.strikethrough || cell.hl) {
       const m = ctx.measureText(displayStr);
       let lineStart = textX;
       if (textAlign === "right") lineStart = textX - m.width;
       else if (textAlign === "center") lineStart = textX - m.width / 2;
       ctx.strokeStyle = ctx.fillStyle;
       ctx.lineWidth = 1;
-      if (st?.font?.underline || cell.hl) {
+      const effU = uStyle || (cell.hl ? "single" : "");
+      if (effU === "single") {
+        const uy = textY + fontSize * 0.45;
         ctx.beginPath();
-        ctx.moveTo(lineStart, textY + fontSize * 0.45);
-        ctx.lineTo(lineStart + m.width, textY + fontSize * 0.45);
+        ctx.moveTo(lineStart, uy);
+        ctx.lineTo(lineStart + m.width, uy);
+        ctx.stroke();
+      } else if (effU === "double") {
+        const uy = textY + fontSize * 0.38;
+        ctx.beginPath();
+        ctx.moveTo(lineStart, uy);
+        ctx.lineTo(lineStart + m.width, uy);
+        ctx.moveTo(lineStart, uy + 2.5);
+        ctx.lineTo(lineStart + m.width, uy + 2.5);
+        ctx.stroke();
+      } else if (effU === "singleAccounting") {
+        const uy = y + h - 3.5;
+        ctx.beginPath();
+        ctx.moveTo(x + 3, uy);
+        ctx.lineTo(x + w - 3, uy);
+        ctx.stroke();
+      } else if (effU === "doubleAccounting") {
+        const uy = y + h - 5.5;
+        ctx.beginPath();
+        ctx.moveTo(x + 3, uy);
+        ctx.lineTo(x + w - 3, uy);
+        ctx.moveTo(x + 3, uy + 2.5);
+        ctx.lineTo(x + w - 3, uy + 2.5);
         ctx.stroke();
       }
       if (st?.font?.strikethrough) {
@@ -660,6 +782,56 @@ export class CanvasRenderer {
     ctx.restore();
   }
 
+  private drawAllCommentNotes(
+    ctx: CanvasRenderingContext2D,
+    layout: VisibleLayout,
+    cache: ViewportCache,
+    viewW: number,
+    viewH: number
+  ): void {
+    ctx.save();
+    ctx.font = "11px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.textBaseline = "top";
+    for (const row of layout.rows) {
+      for (const col of layout.cols) {
+        const cell = cache.getCell(row.index, col.index);
+        if (!cell?.cm) continue;
+        const lines = cell.cm.split("\n").slice(0, 4);
+        let maxW = 60;
+        for (const l of lines) {
+          maxW = Math.max(maxW, Math.min(200, ctx.measureText(l).width));
+        }
+        const boxW = Math.ceil(maxW + 14);
+        const boxH = lines.length * 14 + 10;
+        const anchorX = col.pos + col.size;
+        const anchorY = row.pos;
+        let bx = anchorX + 12;
+        if (bx + boxW > viewW - 6) bx = Math.max(4, col.pos - boxW - 10);
+        let by = Math.max(4, anchorY - 4);
+        if (by + boxH > viewH - 6) by = Math.max(4, viewH - boxH - 6);
+
+        ctx.strokeStyle = "#b45309";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(anchorX - 3, anchorY + 3);
+        ctx.lineTo(bx, by + 6);
+        ctx.stroke();
+
+        ctx.fillStyle = "#fef9c3";
+        ctx.strokeStyle = "#ca8a04";
+        ctx.fillRect(bx, by, boxW, boxH);
+        ctx.strokeRect(bx + 0.5, by + 0.5, boxW - 1, boxH - 1);
+
+        ctx.fillStyle = "#1f2937";
+        lines.forEach((line, idx) => {
+          const clipped = line.length > 34 ? `${line.slice(0, 33)}…` : line;
+          ctx.fillText(clipped, bx + 6, by + 5 + idx * 14);
+        });
+      }
+    }
+    ctx.restore();
+  }
+
   private drawRangeOverlay(
     ctx: CanvasRenderingContext2D,
     layout: VisibleLayout,
@@ -669,37 +841,51 @@ export class CanvasRenderer {
     lineWidth: number,
     dashed: boolean
   ): void {
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-
-    for (const col of layout.cols) {
-      if (col.index >= rg.c1 && col.index <= rg.c2) {
-        if (col.pos < minX) minX = col.pos;
-        if (col.pos + col.size > maxX) maxX = col.pos + col.size;
-      }
-    }
+    // Group by split pane pairs so overlays never stretch across a split divider bar.
+    const rowPanes: AxisSlot[][] = [[], []];
+    const colPanes: AxisSlot[][] = [[], []];
     for (const row of layout.rows) {
       if (row.index >= rg.r1 && row.index <= rg.r2) {
+        (row.pane === 0 ? rowPanes[0] : rowPanes[1])?.push(row);
+      }
+    }
+    for (const col of layout.cols) {
+      if (col.index >= rg.c1 && col.index <= rg.c2) {
+        (col.pane === 0 ? colPanes[0] : colPanes[1])?.push(col);
+      }
+    }
+
+    for (const rList of rowPanes) {
+      if (rList.length === 0) continue;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (const row of rList) {
         if (row.pos < minY) minY = row.pos;
         if (row.pos + row.size > maxY) maxY = row.pos + row.size;
       }
-    }
-
-    if (!Number.isFinite(minX) || !Number.isFinite(minY)) return;
-    const rw = maxX - minX;
-    const rh = maxY - minY;
-    if (fill) {
-      ctx.fillStyle = fill;
-      ctx.fillRect(minX, minY, rw, rh);
-    }
-    if (stroke) {
-      ctx.strokeStyle = stroke;
-      ctx.lineWidth = lineWidth;
-      if (dashed) ctx.setLineDash([5, 3]);
-      ctx.strokeRect(minX + 0.5, minY + 0.5, rw - 1, rh - 1);
-      if (dashed) ctx.setLineDash([]);
+      for (const cList of colPanes) {
+        if (cList.length === 0) continue;
+        let minX = Infinity;
+        let maxX = -Infinity;
+        for (const col of cList) {
+          if (col.pos < minX) minX = col.pos;
+          if (col.pos + col.size > maxX) maxX = col.pos + col.size;
+        }
+        const rw = maxX - minX;
+        const rh = maxY - minY;
+        if (rw <= 0 || rh <= 0) continue;
+        if (fill) {
+          ctx.fillStyle = fill;
+          ctx.fillRect(minX, minY, rw, rh);
+        }
+        if (stroke) {
+          ctx.strokeStyle = stroke;
+          ctx.lineWidth = lineWidth;
+          if (dashed) ctx.setLineDash([5, 3]);
+          ctx.strokeRect(minX + 0.5, minY + 0.5, rw - 1, rh - 1);
+          if (dashed) ctx.setLineDash([]);
+        }
+      }
     }
   }
 
@@ -862,6 +1048,185 @@ export class CanvasRenderer {
       const pt = center(d);
       if (pt) arrow(orig, pt, "#16a34a");
     }
+  }
+
+  private drawPageBreakPreview(
+    ctx: CanvasRenderingContext2D,
+    cache: ViewportCache,
+    state: RenderState,
+    layout: VisibleLayout,
+    headerW: number,
+    headerH: number,
+    theme: GridTheme
+  ): void {
+    const pb = computePageBreakLayout(
+      state.pageSetup ?? null,
+      cache.usedEndRow,
+      cache.usedEndCol,
+      (r) => cache.getRowHeight(r),
+      (c) => cache.getColWidth(c)
+    );
+    const { printArea, rowBreaks, colBreaks, pages } = pb;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(headerW, headerH, state.width - headerW, state.height - headerH);
+    ctx.clip();
+
+    // 1. Dim everything outside the printable area (Excel Page Break Preview style)
+    ctx.fillStyle = "rgba(100, 116, 139, 0.24)";
+    for (const row of layout.rows) {
+      const outRow = row.index < printArea.r1 || row.index > printArea.r2;
+      if (outRow) {
+        ctx.fillRect(headerW, row.pos, state.width - headerW, row.size);
+        continue;
+      }
+      for (const col of layout.cols) {
+        if (col.index < printArea.c1 || col.index > printArea.c2) {
+          ctx.fillRect(col.pos, row.pos, col.size, row.size);
+        }
+      }
+    }
+
+    // Helper to locate screen rect of a cell range within the visible layout
+    const rangeRect = (r1: number, c1: number, r2: number, c2: number): { x1: number; y1: number; x2: number; y2: number } | null => {
+      let x1 = Infinity;
+      let y1 = Infinity;
+      let x2 = -Infinity;
+      let y2 = -Infinity;
+      for (const col of layout.cols) {
+        if (col.index >= c1 && col.index <= c2) {
+          if (col.pos < x1) x1 = col.pos;
+          if (col.pos + col.size > x2) x2 = col.pos + col.size;
+        }
+      }
+      for (const row of layout.rows) {
+        if (row.index >= r1 && row.index <= r2) {
+          if (row.pos < y1) y1 = row.pos;
+          if (row.pos + row.size > y2) y2 = row.pos + row.size;
+        }
+      }
+      if (!Number.isFinite(x1) || !Number.isFinite(y1)) return null;
+      return { x1, y1, x2, y2 };
+    };
+
+    // 2. Centered translucent "Стр. N" watermark inside each visible page box
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (const pg of pages) {
+      const rect = rangeRect(pg.r1, pg.c1, pg.r2, pg.c2);
+      if (!rect) continue;
+      const pw = rect.x2 - rect.x1;
+      const ph = rect.y2 - rect.y1;
+      if (pw < 48 || ph < 24) continue;
+      const fontSize = Math.max(14, Math.min(32, Math.floor(Math.min(pw / 4.2, ph / 2.2))));
+      ctx.font = `700 ${String(fontSize)}px ${theme.fontFamily}`;
+      ctx.fillStyle = "rgba(37, 99, 235, 0.16)";
+      ctx.fillText(`Стр. ${String(pg.pageNumber)}`, rect.x1 + pw / 2, rect.y1 + ph / 2);
+    }
+
+    // 3. Outer solid blue border around print area
+    const paRect = rangeRect(printArea.r1, printArea.c1, printArea.r2, printArea.c2);
+    if (paRect) {
+      ctx.strokeStyle = "#1d4ed8";
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([]);
+      ctx.strokeRect(
+        paRect.x1 + 1,
+        paRect.y1 + 1,
+        Math.max(1, paRect.x2 - paRect.x1 - 2),
+        Math.max(1, paRect.y2 - paRect.y1 - 2)
+      );
+
+      // 4. Horizontal page break lines (solid = manual, dashed = auto)
+      for (const br of rowBreaks) {
+        for (const row of layout.rows) {
+          if (row.index !== br.index) continue;
+          ctx.strokeStyle = br.manual ? "#1d4ed8" : "#3b82f6";
+          ctx.lineWidth = br.manual ? 2.5 : 1.75;
+          ctx.setLineDash(br.manual ? [] : [7, 4]);
+          ctx.beginPath();
+          ctx.moveTo(paRect.x1, row.pos + 0.5);
+          ctx.lineTo(paRect.x2, row.pos + 0.5);
+          ctx.stroke();
+        }
+      }
+
+      // 5. Vertical page break lines (solid = manual, dashed = auto)
+      for (const bc of colBreaks) {
+        for (const col of layout.cols) {
+          if (col.index !== bc.index) continue;
+          ctx.strokeStyle = bc.manual ? "#1d4ed8" : "#3b82f6";
+          ctx.lineWidth = bc.manual ? 2.5 : 1.75;
+          ctx.setLineDash(bc.manual ? [] : [7, 4]);
+          ctx.beginPath();
+          ctx.moveTo(col.pos + 0.5, paRect.y1);
+          ctx.lineTo(col.pos + 0.5, paRect.y2);
+          ctx.stroke();
+        }
+      }
+      ctx.setLineDash([]);
+    }
+
+    // 6. Active break drag preview guide
+    if (state.breakDragGuide) {
+      ctx.strokeStyle = "#1d4ed8";
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      if (state.breakDragGuide.axis === "row") {
+        ctx.moveTo(headerW, state.breakDragGuide.pos + 0.5);
+        ctx.lineTo(state.width, state.breakDragGuide.pos + 0.5);
+      } else {
+        ctx.moveTo(state.breakDragGuide.pos + 0.5, headerH);
+        ctx.lineTo(state.breakDragGuide.pos + 0.5, state.height);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    ctx.restore();
+  }
+
+  private drawSplitBars(
+    ctx: CanvasRenderingContext2D,
+    sp: SplitState,
+    hasSplitX: boolean,
+    hasSplitY: boolean,
+    width: number,
+    height: number,
+    theme: GridTheme
+  ): void {
+    ctx.save();
+    if (hasSplitY) {
+      ctx.fillStyle = theme.headerBg;
+      ctx.fillRect(0, sp.splitY, width, SPLIT_BAR_SIZE);
+      ctx.strokeStyle = theme.freezeLine;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, sp.splitY + 0.5);
+      ctx.lineTo(width, sp.splitY + 0.5);
+      ctx.moveTo(0, sp.splitY + SPLIT_BAR_SIZE - 0.5);
+      ctx.lineTo(width, sp.splitY + SPLIT_BAR_SIZE - 0.5);
+      ctx.stroke();
+    }
+    if (hasSplitX) {
+      ctx.fillStyle = theme.headerBg;
+      ctx.fillRect(sp.splitX, 0, SPLIT_BAR_SIZE, height);
+      ctx.strokeStyle = theme.freezeLine;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(sp.splitX + 0.5, 0);
+      ctx.lineTo(sp.splitX + 0.5, height);
+      ctx.moveTo(sp.splitX + SPLIT_BAR_SIZE - 0.5, 0);
+      ctx.lineTo(sp.splitX + SPLIT_BAR_SIZE - 0.5, height);
+      ctx.stroke();
+    }
+    if (hasSplitX && hasSplitY) {
+      ctx.fillStyle = theme.border;
+      ctx.fillRect(sp.splitX + 1, sp.splitY + 1, SPLIT_BAR_SIZE - 2, SPLIT_BAR_SIZE - 2);
+    }
+    ctx.restore();
   }
 }
 

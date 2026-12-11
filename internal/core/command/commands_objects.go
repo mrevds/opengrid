@@ -7,17 +7,19 @@ import (
 
 // sheetObjects is a deep copy of a sheet's floating and table layer (charts, pictures, shapes, slicers, tables, autofilter, print header/footer).
 type sheetObjects struct {
-	charts     []workbook.ChartSpec
-	images     []workbook.ImageSpec
-	shapes     []workbook.ShapeSpec
-	slicers    []workbook.SlicerSpec
-	tables     []workbook.TableSpec
-	autoFilter *coord.RangeRef
-	pageHF     workbook.PageHeaderFooter
-	pageSetup  workbook.PageSetup
-	rowGroups  []workbook.OutlineGroup
-	dataTables []workbook.DataTable
-	scenarios  []workbook.Scenario
+	charts        []workbook.ChartSpec
+	images        []workbook.ImageSpec
+	shapes        []workbook.ShapeSpec
+	slicers       []workbook.SlicerSpec
+	tables        []workbook.TableSpec
+	autoFilter    *coord.RangeRef
+	pageHF        workbook.PageHeaderFooter
+	pageSetup     workbook.PageSetup
+	background    string
+	backgroundExt string
+	rowGroups     []workbook.OutlineGroup
+	dataTables    []workbook.DataTable
+	scenarios     []workbook.Scenario
 }
 
 func captureObjects(sh *workbook.Sheet) *sheetObjects {
@@ -27,17 +29,19 @@ func captureObjects(sh *workbook.Sheet) *sheetObjects {
 		afCopy = &rg
 	}
 	return &sheetObjects{
-		charts:     append([]workbook.ChartSpec(nil), sh.Charts...),
-		images:     append([]workbook.ImageSpec(nil), sh.Images...),
-		shapes:     append([]workbook.ShapeSpec(nil), sh.Shapes...),
-		slicers:    append([]workbook.SlicerSpec(nil), sh.Slicers...),
-		tables:     append([]workbook.TableSpec(nil), sh.Tables...),
-		autoFilter: afCopy,
-		pageHF:     sh.PageHF,
-		pageSetup:  sh.PageSetup.Clone(),
-		rowGroups:  append([]workbook.OutlineGroup(nil), sh.RowGroups...),
-		dataTables: workbook.CloneDataTables(sh.DataTables),
-		scenarios:  workbook.CloneScenarios(sh.Scenarios),
+		charts:        append([]workbook.ChartSpec(nil), sh.Charts...),
+		images:        append([]workbook.ImageSpec(nil), sh.Images...),
+		shapes:        append([]workbook.ShapeSpec(nil), sh.Shapes...),
+		slicers:       append([]workbook.SlicerSpec(nil), sh.Slicers...),
+		tables:        append([]workbook.TableSpec(nil), sh.Tables...),
+		autoFilter:    afCopy,
+		pageHF:        sh.PageHF,
+		pageSetup:     sh.PageSetup.Clone(),
+		background:    sh.Background,
+		backgroundExt: sh.BackgroundExt,
+		rowGroups:     append([]workbook.OutlineGroup(nil), sh.RowGroups...),
+		dataTables:    workbook.CloneDataTables(sh.DataTables),
+		scenarios:     workbook.CloneScenarios(sh.Scenarios),
 	}
 }
 
@@ -55,6 +59,8 @@ func (o *sheetObjects) restore(sh *workbook.Sheet) {
 	}
 	sh.PageHF = o.pageHF
 	sh.PageSetup = o.pageSetup.Clone()
+	sh.Background = o.background
+	sh.BackgroundExt = o.backgroundExt
 	sh.RowGroups = append([]workbook.OutlineGroup(nil), o.rowGroups...)
 	sh.DataTables = workbook.CloneDataTables(o.dataTables)
 	sh.Scenarios = workbook.CloneScenarios(o.scenarios)
@@ -181,6 +187,120 @@ func (c *CreateSheetCommand) Undo(wb *workbook.Workbook) (ChangeSet, error) {
 	}
 	wb.ActiveSheetID = c.prevActiveID
 	if c.RecalcOnChange && wb.Recalc != nil {
+		wb.Recalc.RecalcAll(wb)
+	}
+	return ChangeSet{SheetID: wb.ActiveSheetID, FullViewport: true, SheetsModified: true}, nil
+}
+
+// SetWorkbookProtectedCommand toggles workbook structure protection (undoable).
+type SetWorkbookProtectedCommand struct {
+	Protected bool
+	prev      bool
+	captured  bool
+}
+
+// Label returns the undo caption.
+func (c *SetWorkbookProtectedCommand) Label() string {
+	if c.Protected {
+		return "Защитить структуру книги"
+	}
+	return "Снять защиту книги"
+}
+
+// Do applies the requested workbook protection flag.
+func (c *SetWorkbookProtectedCommand) Do(wb *workbook.Workbook) (ChangeSet, error) {
+	if !c.captured {
+		c.prev = wb.ProtectStructure
+		c.captured = true
+	}
+	wb.ProtectStructure = c.Protected
+	return ChangeSet{SheetID: wb.ActiveSheetID}, nil
+}
+
+// Undo restores the previous workbook protection flag.
+func (c *SetWorkbookProtectedCommand) Undo(wb *workbook.Workbook) (ChangeSet, error) {
+	wb.ProtectStructure = c.prev
+	return ChangeSet{SheetID: wb.ActiveSheetID}, nil
+}
+
+// SetWorkbookThemeCommand updates the workbook's theme (colors + default font family) in one undo step.
+type SetWorkbookThemeCommand struct {
+	Theme     workbook.Theme
+	prevTheme workbook.Theme
+	prevFont  string
+	captured  bool
+}
+
+// Label returns the undo caption.
+func (c *SetWorkbookThemeCommand) Label() string {
+	return "Тема оформления"
+}
+
+// Do applies the new theme and updates the workbook's default font family.
+func (c *SetWorkbookThemeCommand) Do(wb *workbook.Workbook) (ChangeSet, error) {
+	if !c.captured {
+		c.prevTheme = wb.Theme.Clone()
+		c.prevFont = wb.DefaultFont.Family
+		c.captured = true
+	}
+	wb.Theme = c.Theme.Clone()
+	if c.Theme.MinorFont != "" {
+		wb.DefaultFont.Family = c.Theme.MinorFont
+	}
+	return ChangeSet{SheetID: wb.ActiveSheetID, FullViewport: true}, nil
+}
+
+// Undo restores the previous theme and default font family.
+func (c *SetWorkbookThemeCommand) Undo(wb *workbook.Workbook) (ChangeSet, error) {
+	wb.Theme = c.prevTheme.Clone()
+	wb.DefaultFont.Family = c.prevFont
+	return ChangeSet{SheetID: wb.ActiveSheetID, FullViewport: true}, nil
+}
+
+// AddPopulatedSheetCommand adds a pre-built worksheet to the workbook in one undoable step.
+type AddPopulatedSheetCommand struct {
+	LabelText  string
+	Sheet      *workbook.Sheet
+	prevActive string
+	addedSheet *workbook.Sheet
+}
+
+// Label returns the undo caption.
+func (c *AddPopulatedSheetCommand) Label() string {
+	if c.LabelText != "" {
+		return c.LabelText
+	}
+	return "Добавить лист"
+}
+
+// Do appends Sheet, activates it, and recalculates formulas.
+func (c *AddPopulatedSheetCommand) Do(wb *workbook.Workbook) (ChangeSet, error) {
+	if c.addedSheet == nil {
+		c.prevActive = wb.ActiveSheetID
+		c.addedSheet = c.Sheet
+	}
+	wb.Sheets = append(wb.Sheets, c.addedSheet)
+	wb.ActiveSheetID = c.addedSheet.ID
+	if wb.Recalc != nil {
+		wb.Recalc.RecalcAll(wb)
+	}
+	return ChangeSet{SheetID: c.addedSheet.ID, FullViewport: true, SheetsModified: true}, nil
+}
+
+// Undo removes the added sheet and restores the previously active sheet.
+func (c *AddPopulatedSheetCommand) Undo(wb *workbook.Workbook) (ChangeSet, error) {
+	for i, s := range wb.Sheets {
+		if s.ID == c.addedSheet.ID {
+			wb.Sheets = append(wb.Sheets[:i], wb.Sheets[i+1:]...)
+			break
+		}
+	}
+	if c.prevActive != "" {
+		wb.ActiveSheetID = c.prevActive
+	} else if len(wb.Sheets) > 0 {
+		wb.ActiveSheetID = wb.Sheets[0].ID
+	}
+	if wb.Recalc != nil {
 		wb.Recalc.RecalcAll(wb)
 	}
 	return ChangeSet{SheetID: wb.ActiveSheetID, FullViewport: true, SheetsModified: true}, nil

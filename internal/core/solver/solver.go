@@ -10,6 +10,7 @@ import (
 // GoalKind specifies the optimization sense of the objective cell.
 type GoalKind string
 
+// Objective senses.
 const (
 	GoalMax   GoalKind = "max"
 	GoalMin   GoalKind = "min"
@@ -19,6 +20,7 @@ const (
 // MethodKind selects the optimization algorithm.
 type MethodKind string
 
+// Solving methods.
 const (
 	MethodAuto      MethodKind = "auto"
 	MethodSimplex   MethodKind = "simplex"
@@ -28,6 +30,7 @@ const (
 // ConstraintOp specifies a constraint relation.
 type ConstraintOp string
 
+// Constraint relations.
 const (
 	OpLE  ConstraintOp = "<="
 	OpGE  ConstraintOp = ">="
@@ -39,6 +42,7 @@ const (
 // Status describes the termination outcome of Solve.
 type Status string
 
+// Solve outcomes.
 const (
 	StatusOptimal    Status = "optimal"
 	StatusFeasible   Status = "feasible"

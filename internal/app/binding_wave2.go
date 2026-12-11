@@ -11,6 +11,7 @@ import (
 	"opengrid/internal/core/io/printio"
 	"opengrid/internal/core/style"
 	"opengrid/internal/core/value"
+	"opengrid/internal/core/workbook"
 )
 
 // GetCellStyle returns the resolved Style of (row, col) so the toolbar reflects active toggle states.
@@ -137,6 +138,9 @@ func (a *App) RecalcNow() dto.MutationResponse {
 func (a *App) DuplicateSheet(sheetID string) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if err := a.checkWorkbookStructureLocked(); err != nil {
+		return dto.MutationResponse{}, err
+	}
 	cs, err := a.history.Execute(a.wb, &command.DuplicateSheetCommand{SourceSheetID: sheetID})
 	if err != nil {
 		return dto.MutationResponse{}, err
@@ -148,6 +152,9 @@ func (a *App) DuplicateSheet(sheetID string) (dto.MutationResponse, error) {
 func (a *App) MoveSheet(sheetID string, delta int) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if err := a.checkWorkbookStructureLocked(); err != nil {
+		return dto.MutationResponse{}, err
+	}
 	cs, err := a.history.Execute(a.wb, &command.MoveSheetCommand{SheetID: sheetID, Delta: delta})
 	if err != nil {
 		return dto.MutationResponse{}, err
@@ -176,8 +183,29 @@ func (a *App) RefreshPivot(sheetID string) (dto.MutationResponse, error) {
 	if err != nil {
 		return dto.MutationResponse{}, err
 	}
+	if err := a.refreshPivotLocked(sh); err != nil {
+		return dto.MutationResponse{}, err
+	}
+	return a.mutationRespLocked(sheetID, true), nil
+}
+
+func (a *App) refreshPivotLocked(sh *workbook.Sheet) error {
 	if sh.Pivot == nil {
-		return dto.MutationResponse{}, fmt.Errorf("app: sheet %q is not a pivot table", sh.Name)
+		return fmt.Errorf("app: sheet %q is not a pivot table", sh.Name)
+	}
+	var sf map[int32]map[string]struct{}
+	if len(sh.Pivot.SlicerFilters) > 0 {
+		sf = make(map[int32]map[string]struct{}, len(sh.Pivot.SlicerFilters))
+		for colOff, vals := range sh.Pivot.SlicerFilters {
+			if len(vals) == 0 {
+				continue
+			}
+			m := make(map[string]struct{}, len(vals))
+			for _, v := range vals {
+				m[v] = struct{}{}
+			}
+			sf[colOff] = m
+		}
 	}
 	res, err := analysis.BuildPivot(a.wb, analysis.PivotSpec{
 		SourceSheetID:  sh.Pivot.SourceSheetID,
@@ -192,9 +220,10 @@ func (a *App) RefreshPivot(sheetID string) (dto.MutationResponse, error) {
 		Agg:            analysis.AggFunc(sh.Pivot.Agg),
 		ShowAs:         sh.Pivot.ShowAs,
 		DateGroup:      sh.Pivot.DateGroup,
+		SlicerFilters:  sf,
 	})
 	if err != nil {
-		return dto.MutationResponse{}, err
+		return err
 	}
 	// Clear previous pivot output and write fresh aggregation.
 	if b, ok := sh.Grid.UsedBounds(); ok {
@@ -208,7 +237,21 @@ func (a *App) RefreshPivot(sheetID string) (dto.MutationResponse, error) {
 	if res.IsPct {
 		a.applyPivotPctFormatLocked(sh, res)
 	}
-	return a.mutationRespLocked(sheetID, true), nil
+	// Keep any pivot chart anchored at A1 synchronized with the refreshed pivot row count (excluding Grand Total row).
+	if len(res.Headers) >= 2 && len(res.Rows) >= 1 {
+		lastDataRow := int32(len(res.Rows))
+		if len(res.Rows) >= 2 {
+			lastDataRow = int32(len(res.Rows) - 1)
+		}
+		lastCol := int32(len(res.Headers) - 1)
+		for i := range sh.Charts {
+			if sh.Charts[i].DataRange.Start.Row == 0 && sh.Charts[i].DataRange.Start.Col == 0 {
+				sh.Charts[i].DataRange.End = coord.CellRef{Row: lastDataRow, Col: lastCol}
+			}
+		}
+	}
+	sh.Touch()
+	return nil
 }
 
 // UpdateChartGeometry persists a chart's position and size after user drag/resize.

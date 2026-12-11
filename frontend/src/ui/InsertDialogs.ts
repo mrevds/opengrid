@@ -233,3 +233,49 @@ export function openSymbolModal(onPick: (sym: string) => void): void {
   body.appendChild(preview);
   footer.append(button("Закрыть", "og-btn og-btn-primary", close));
 }
+
+/** Field picker for Insert → Slicer / Timeline on a Pivot Table sheet. */
+export function openPivotSlicerModal(
+  fields: string[],
+  kind: "slicer" | "timeline",
+  onConfirm: (selectedFields: string[]) => void
+): void {
+  const { body, footer, close } = modalShell(
+    kind === "timeline" ? "Вставить временную шкалу для сводной" : "Вставить срезы для сводной таблицы"
+  );
+  const hint = document.createElement("div");
+  hint.className = "og-field-label";
+  hint.textContent =
+    kind === "timeline"
+      ? "Выберите поле с датами из источника сводной таблицы:"
+      : "Отметьте одно или несколько полей источника сводной таблицы:";
+  body.appendChild(hint);
+
+  const list = document.createElement("div");
+  list.style.cssText = "display:flex;flex-direction:column;gap:6px;max-height:260px;overflow:auto;padding:4px 0;";
+  const boxes: Array<{ field: string; input: HTMLInputElement }> = [];
+  for (let i = 0; i < fields.length; i++) {
+    const f = fields[i] ?? "";
+    const lbl = document.createElement("label");
+    lbl.style.cssText = "display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;";
+    const inp = document.createElement("input");
+    inp.type = kind === "timeline" ? "radio" : "checkbox";
+    inp.name = "og-pivot-slicer-field";
+    inp.checked = i === 0;
+    const span = document.createElement("span");
+    span.textContent = f;
+    lbl.append(inp, span);
+    list.appendChild(lbl);
+    boxes.push({ field: f, input: inp });
+  }
+  body.appendChild(list);
+
+  footer.append(
+    button("Отмена", "og-btn", close),
+    button("Вставить", "og-btn og-btn-primary", () => {
+      const picked = boxes.filter((b) => b.input.checked).map((b) => b.field);
+      close();
+      if (picked.length > 0) onConfirm(picked);
+    })
+  );
+}

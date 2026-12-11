@@ -1,9 +1,12 @@
+import { Icons } from "./Icons";
 import type { RecentFile, WorkbookInfo } from "../bridge/types";
 
 export interface BackstageHomeHandlers {
   onOpenRecent(path: string): void;
   onRemoveRecent(path: string): void;
   onClearRecent(): void;
+  onPinRecent(path: string, pinned: boolean): void;
+  onOpenInNewWindow(path: string): void;
 }
 
 const pad = (n: number): string => String(n).padStart(2, "0");
@@ -109,7 +112,21 @@ export function renderBackstageHome(
     remove.title = "Убрать из списка";
     remove.textContent = "×";
     remove.addEventListener("click", () => { h.onRemoveRecent(f.path); });
-    li.append(open, remove);
+    const pin = document.createElement("button");
+    pin.type = "button";
+    pin.className = "og-bs-recent-pin" + (f.pinned ? " pinned" : "");
+    pin.title = f.pinned ? "Открепить" : "Закрепить вверху списка";
+    pin.setAttribute("aria-pressed", String(f.pinned));
+    pin.innerHTML = Icons.pin;
+    pin.addEventListener("click", () => { h.onPinRecent(f.path, !f.pinned); });
+    const win = document.createElement("button");
+    win.type = "button";
+    win.className = "og-bs-recent-remove og-bs-recent-win";
+    win.title = "Открыть в новом окне";
+    win.textContent = "⧉";
+    win.disabled = f.missing;
+    win.addEventListener("click", () => { h.onOpenInNewWindow(f.path); });
+    li.append(pin, open, win, remove);
     list.appendChild(li);
   }
   host.appendChild(list);

@@ -121,34 +121,67 @@ func dataTableXMLPatches(wb *workbook.Workbook) map[int]map[string]string {
 
 var reCellAny = regexp.MustCompile(`<c\b[^>]*?(?:/>|>[\s\S]*?</c>)`)
 
-// patchSheetExtras writes what excelize cannot: data tables, scenarios and the default font size.
+// patchSheetExtras writes what excelize cannot: data tables, scenarios, default font size, and accounting underlines.
 func patchSheetExtras(zipBytes []byte, wb *workbook.Workbook) ([]byte, error) {
 	patches := dataTableXMLPatches(wb)
 	scenarios := scenarioXMLPatches(wb)
 	fontSize := defaultFontSizePatch(wb)
-	if len(patches) == 0 && len(scenarios) == 0 && fontSize == "" {
+	acctU := accountingUnderlineCells(wb)
+	hasTheme := wb.Theme.ID != "" || len(wb.Theme.Accents) > 0 || wb.Theme.MinorFont != ""
+	if len(patches) == 0 && len(scenarios) == 0 && fontSize == "" && len(acctU) == 0 && !hasTheme {
 		return zipBytes, nil
 	}
 	zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
 	if err != nil {
 		return nil, fmt.Errorf("xlsxio: read zip for data tables: %w", err)
 	}
+
+	// Pre-read styles.xml and worksheets needing accounting-underline style cloning so cross-file xf IDs align.
+	var stylesRaw []byte
+	sheetRaw := make(map[int][]byte)
+	if len(acctU) > 0 {
+		for _, f := range zr.File {
+			if f.Name == "xl/styles.xml" {
+				if rc, e := f.Open(); e == nil {
+					stylesRaw, _ = io.ReadAll(rc)
+					_ = rc.Close()
+				}
+			} else if idx, ok := worksheetIndexFromPath(f.Name); ok && len(acctU[idx]) > 0 {
+				if rc, e := f.Open(); e == nil {
+					sheetRaw[idx], _ = io.ReadAll(rc)
+					_ = rc.Close()
+				}
+			}
+		}
+		stylesRaw, sheetRaw = patchAccountingUnderlines(stylesRaw, sheetRaw, acctU)
+	}
+
 	var out bytes.Buffer
 	zw := zip.NewWriter(&out)
 	for _, f := range zr.File {
-		rc, err := f.Open()
-		if err != nil {
-			_ = zw.Close()
-			return nil, err
-		}
-		raw, err := io.ReadAll(rc)
-		_ = rc.Close()
-		if err != nil {
-			_ = zw.Close()
-			return nil, err
+		var raw []byte
+		if f.Name == "xl/styles.xml" && len(stylesRaw) > 0 {
+			raw = stylesRaw
+		} else if idx, ok := worksheetIndexFromPath(f.Name); ok && sheetRaw[idx] != nil {
+			raw = sheetRaw[idx]
+		} else {
+			rc, err := f.Open()
+			if err != nil {
+				_ = zw.Close()
+				return nil, err
+			}
+			raw, err = io.ReadAll(rc)
+			_ = rc.Close()
+			if err != nil {
+				_ = zw.Close()
+				return nil, err
+			}
 		}
 		if f.Name == "xl/styles.xml" && fontSize != "" {
 			raw = patchDefaultFontSize(raw, fontSize)
+		}
+		if f.Name == "xl/theme/theme1.xml" && hasTheme {
+			raw = patchThemeXML(raw, wb.Theme)
 		}
 		if idx, ok := worksheetIndexFromPath(f.Name); ok {
 			if len(patches[idx]) > 0 {

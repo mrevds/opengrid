@@ -175,11 +175,12 @@ func (a *App) ImportCSVWithOptions(sheetID string, opts dto.CSVWizardOptions) (d
 	for _, dc := range cells {
 		ref := coord.CellRef{Row: startRow + dc.Row, Col: startCol + dc.Col}
 		var raw string
-		if dc.IsFormula {
+		switch {
+		case dc.IsFormula:
 			raw = dc.FormulaRaw
-		} else if dc.Value.Kind == value.KindString {
+		case dc.Value.Kind == value.KindString:
 			raw = "'" + dc.Value.Str
-		} else {
+		default:
 			raw = valueRaw(dc.Value)
 		}
 		cmds = append(cmds, &command.SetCellInputCommand{

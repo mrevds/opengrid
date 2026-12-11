@@ -125,6 +125,17 @@ export class ViewportCache {
     this.loadedEndCol = endCol;
   }
 
+  /** Merges cells/styles from an extra pane viewport fetch without clearing already cached cells. */
+  mergeCellsResponse(resp: ViewportResponse): void {
+    if (resp.sheetId !== this.sheetId) return;
+    for (const cell of Array.isArray(resp.cells) ? resp.cells : []) {
+      this.cells.set(cellKey(cell.r, cell.c), cell);
+    }
+    for (const [idStr, st] of Object.entries(resp.styles)) {
+      this.styles.set(Number(idStr), st);
+    }
+  }
+
   clear(): void {
     this.cells.clear();
     this.colWidths.clear();

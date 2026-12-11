@@ -94,9 +94,10 @@ func (a *App) GetViewport(req dto.ViewportRequest) (dto.ViewportResponse, error)
 			seenCells[ref] = struct{}{}
 			v := sh.Grid.RecordToValue(rec)
 			var fmtCode string
-			if rec.StyleID != style.DefaultStyleID {
-				st := a.wb.Styles.Get(rec.StyleID)
-				styles[rec.StyleID] = st
+			sid := sh.EffectiveStyleID(ref, rec.StyleID)
+			if sid != style.DefaultStyleID {
+				st := a.wb.Styles.Get(sid)
+				styles[sid] = st
 				fmtCode = st.NumFmt
 			}
 			var cfPtr *analysis.CFOverlay
@@ -130,7 +131,7 @@ func (a *App) GetViewport(req dto.ViewportRequest) (dto.ViewportResponse, error)
 				Display:     displayStr,
 				Raw:         rawFormula,
 				Kind:        uint8(v.Kind),
-				StyleID:     rec.StyleID,
+				StyleID:     sid,
 				Formula:     rec.FormulaID != 0,
 				Comment:     sh.Comments[ref],
 				Hyperlink:   sh.Hyperlinks[ref],
@@ -140,6 +141,31 @@ func (a *App) GetViewport(req dto.ViewportRequest) (dto.ViewportResponse, error)
 			})
 			return true
 		})
+	}
+
+	// Empty cells of styled columns/rows show the line style (fill, borders).
+	if sh.HasLineStyles() {
+		for _, r := range rects {
+			if r.Area() > 400_000 {
+				continue
+			}
+			for row := r.Start.Row; row <= r.End.Row; row++ {
+				for col := r.Start.Col; col <= r.End.Col; col++ {
+					ref := coord.CellRef{Row: row, Col: col}
+					if _, ok := seenCells[ref]; ok {
+						continue
+					}
+					sid := sh.LineStyleID(ref)
+					if sid == style.DefaultStyleID {
+						continue
+					}
+					seenCells[ref] = struct{}{}
+					styles[sid] = a.wb.Styles.Get(sid)
+					cells = append(cells, dto.CellDTO{Row: row, Col: col, StyleID: sid,
+						Comment: sh.Comments[ref], Hyperlink: sh.Hyperlinks[ref]})
+				}
+			}
+		}
 	}
 
 	// Include empty cells carrying comments or sparklines inside the viewport or frozen strips.

@@ -39,6 +39,8 @@ type RowProps struct {
 	Height       float64 `json:"height,omitempty"` // 0 means DefaultRowHeight
 	Hidden       bool    `json:"hidden,omitempty"`
 	FilterHidden bool    `json:"filterHidden,omitempty"`
+	// StyleID is the whole-row style applied to empty cells of the row (0 = none).
+	StyleID uint32 `json:"styleId,omitempty"`
 }
 
 // EffectiveHidden reports whether the row is hidden manually or by AutoFilter.
@@ -50,6 +52,43 @@ func (p RowProps) EffectiveHidden() bool {
 type ColProps struct {
 	Width  float64 `json:"width,omitempty"` // 0 means DefaultColWidth
 	Hidden bool    `json:"hidden,omitempty"`
+	// StyleID is the whole-column style applied to empty cells of the column (0 = none).
+	StyleID uint32 `json:"styleId,omitempty"`
+}
+
+// LineStyleID returns the row or column style for ref (row wins, as in Excel), or 0.
+func (s *Sheet) LineStyleID(ref coord.CellRef) uint32 {
+	if p, ok := s.RowMeta[ref.Row]; ok && p.StyleID != 0 {
+		return p.StyleID
+	}
+	if p, ok := s.ColMeta[ref.Col]; ok && p.StyleID != 0 {
+		return p.StyleID
+	}
+	return 0
+}
+
+// EffectiveStyleID returns the style a cell with cellStyle actually shows:
+// its own style, or the row/column style when it has none.
+func (s *Sheet) EffectiveStyleID(ref coord.CellRef, cellStyle uint32) uint32 {
+	if cellStyle != 0 {
+		return cellStyle
+	}
+	return s.LineStyleID(ref)
+}
+
+// HasLineStyles reports whether any row or column carries a style.
+func (s *Sheet) HasLineStyles() bool {
+	for _, p := range s.ColMeta {
+		if p.StyleID != 0 {
+			return true
+		}
+	}
+	for _, p := range s.RowMeta {
+		if p.StyleID != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // FreezePanes describes the number of frozen header rows and columns.
@@ -84,6 +123,8 @@ type Sheet struct {
 	Slicers         []SlicerSpec
 	PageHF          PageHeaderFooter
 	PageSetup       PageSetup
+	Background      string // Optional tiled background image as data URL ("data:image/...;base64,...")
+	BackgroundExt   string // File extension of Background (e.g. ".png", ".jpg")
 	Pivot           *PivotMeta
 	Tables          []TableSpec
 	DataTables      []DataTable

@@ -156,6 +156,21 @@ export function chartThumbSVG(type: ChartType): string {
         .map(([x, y]) => `<circle cx="${String(x)}" cy="${String(y)}" r="2.2" fill="${C1}"/>`)
         .join("")}`;
       break;
+    case "combo":
+      body = `${axis}<rect x="10" y="22" width="7" height="18" fill="${C1}"/><rect x="23" y="14" width="7" height="26" fill="${C1}"/><rect x="36" y="19" width="7" height="21" fill="${C1}"/><rect x="49" y="11" width="7" height="29" fill="${C1}"/><polyline points="13.5,26 26.5,14 39.5,20 52.5,8" fill="none" stroke="${C3}" stroke-width="2.2"/>`;
+      break;
+    case "waterfall":
+      body = `${axis}<rect x="8" y="22" width="8" height="18" fill="${C2}"/><rect x="20" y="12" width="8" height="10" fill="${C2}"/><rect x="32" y="12" width="8" height="14" fill="#ef4444"/><rect x="44" y="26" width="10" height="14" fill="${C1}"/>`;
+      break;
+    case "pareto":
+      body = `${axis}<rect x="9" y="10" width="8" height="30" fill="${C1}"/><rect x="21" y="20" width="8" height="20" fill="${C1}"/><rect x="33" y="28" width="8" height="12" fill="${C1}"/><rect x="45" y="34" width="8" height="6" fill="${C1}"/><polyline points="13,24 25,14 37,9 49,6" fill="none" stroke="${C3}" stroke-width="2"/>`;
+      break;
+    case "histogram":
+      body = `${axis}<rect x="8" y="30" width="10" height="10" fill="${C1}" stroke="#fff"/><rect x="18" y="18" width="10" height="22" fill="${C1}" stroke="#fff"/><rect x="28" y="8" width="10" height="32" fill="${C1}" stroke="#fff"/><rect x="38" y="16" width="10" height="24" fill="${C1}" stroke="#fff"/><rect x="48" y="28" width="10" height="12" fill="${C1}" stroke="#fff"/>`;
+      break;
+    case "boxWhisker":
+      body = `${axis}<line x1="20" y1="8" x2="20" y2="36" stroke="${C1}" stroke-width="1.5"/><rect x="14" y="15" width="12" height="14" fill="${C1}" fill-opacity=".35" stroke="${C1}"/><line x1="14" y1="22" x2="26" y2="22" stroke="${C1}" stroke-width="2"/><line x1="44" y1="6" x2="44" y2="34" stroke="${C2}" stroke-width="1.5"/><rect x="38" y="13" width="12" height="14" fill="${C2}" fill-opacity=".35" stroke="${C2}"/><line x1="38" y1="19" x2="50" y2="19" stroke="${C2}" stroke-width="2"/>`;
+      break;
   }
   return `<svg viewBox="0 0 64 46" width="64" height="46" aria-hidden="true">${body}</svg>`;
 }
@@ -183,6 +198,16 @@ export const CHART_FAMILIES: Array<{ title: string; types: Array<[ChartType, str
     types: [
       ["pie", "Круговая"],
       ["doughnut", "Кольцевая"]
+    ]
+  },
+  {
+    title: "Статистические и комбинированные",
+    types: [
+      ["combo", "Комбинированная (2 оси)"],
+      ["waterfall", "Каскадная (водопад)"],
+      ["pareto", "Парето"],
+      ["histogram", "Гистограмма распределения"],
+      ["boxWhisker", "Ящик с усами"]
     ]
   }
 ];

@@ -54,15 +54,38 @@ type Borders struct {
 	Left   BorderSide `json:"left,omitempty"`
 }
 
+// Underline style constants matching OOXML / Excel font underline modes.
+const (
+	UnderlineNone             = ""
+	UnderlineSingle           = "single"
+	UnderlineDouble           = "double"
+	UnderlineSingleAccounting = "singleAccounting"
+	UnderlineDoubleAccounting = "doubleAccounting"
+)
+
 // Font describes typography attributes of a cell.
 type Font struct {
-	Family        string  `json:"family,omitempty"`
-	Size          float32 `json:"size,omitempty"`
-	Bold          bool    `json:"bold,omitempty"`
-	Italic        bool    `json:"italic,omitempty"`
-	Underline     bool    `json:"underline,omitempty"`
-	Strikethrough bool    `json:"strikethrough,omitempty"`
-	Color         string  `json:"color,omitempty"`
+	Family         string  `json:"family,omitempty"`
+	Size           float32 `json:"size,omitempty"`
+	Bold           bool    `json:"bold,omitempty"`
+	Italic         bool    `json:"italic,omitempty"`
+	Underline      bool    `json:"underline,omitempty"`
+	UnderlineStyle string  `json:"underlineStyle,omitempty"` // "", "single", "double", "singleAccounting", "doubleAccounting"
+	Strikethrough  bool    `json:"strikethrough,omitempty"`
+	Color          string  `json:"color,omitempty"`
+}
+
+// EffectiveUnderline returns the canonical OOXML underline mode ("", "single", "double",
+// "singleAccounting", "doubleAccounting"), honoring legacy Underline=true as "single".
+func (f Font) EffectiveUnderline() string {
+	switch f.UnderlineStyle {
+	case UnderlineSingle, UnderlineDouble, UnderlineSingleAccounting, UnderlineDoubleAccounting:
+		return f.UnderlineStyle
+	}
+	if f.Underline {
+		return UnderlineSingle
+	}
+	return UnderlineNone
 }
 
 // Alignment describes text placement, rotation, and wrapping inside a cell.

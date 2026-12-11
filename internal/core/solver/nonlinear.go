@@ -484,15 +484,15 @@ func polishDiscrete(p Problem, xRelax []float64, isInt, isBin []bool, clamp func
 		for mask := range total {
 			copy(cand, xRelax)
 			for bit, j := range discIdx {
-				if isBin[j] {
-					if (mask>>bit)&1 == 1 {
-						cand[j] = 1
-					} else {
-						cand[j] = 0
-					}
-				} else if (mask>>bit)&1 == 1 {
+				up := (mask>>bit)&1 == 1
+				switch {
+				case isBin[j] && up:
+					cand[j] = 1
+				case isBin[j]:
+					cand[j] = 0
+				case up:
 					cand[j] = math.Ceil(xRelax[j])
-				} else {
+				default:
 					cand[j] = math.Floor(xRelax[j])
 				}
 			}

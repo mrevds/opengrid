@@ -14,13 +14,27 @@ echo "==> Preparing OpenGrid.app bundle structure"
 rm -rf "${APP_DIR}"
 mkdir -p "${MACOS_DIR}" "${RES_DIR}"
 
-echo "==> Compiling native macOS Go binary"
+# OPENGRID_VERSION sets the version shown in the app and in Info.plist.
+# OPENGRID_UNIVERSAL=1 builds one binary for Apple Silicon and Intel.
+VERSION="${OPENGRID_VERSION:-0.1.0}"
+LDFLAGS="-s -w -X opengrid/internal/app.appVersion=${VERSION}"
+
+echo "==> Compiling native macOS Go binary (version ${VERSION})"
 (
   cd "${ROOT_DIR}"
-  CGO_ENABLED=1 go build -tags production -ldflags "-s -w" -o "${MACOS_DIR}/opengrid" ./cmd/opengrid
+  if [ "${OPENGRID_UNIVERSAL:-0}" = "1" ]; then
+    CGO_ENABLED=1 GOARCH=arm64 go build -tags production -ldflags "${LDFLAGS}" -o "${MACOS_DIR}/opengrid-arm64" ./cmd/opengrid
+    CGO_ENABLED=1 GOARCH=amd64 go build -tags production -ldflags "${LDFLAGS}" -o "${MACOS_DIR}/opengrid-amd64" ./cmd/opengrid
+    lipo -create -output "${MACOS_DIR}/opengrid" "${MACOS_DIR}/opengrid-arm64" "${MACOS_DIR}/opengrid-amd64"
+    rm -f "${MACOS_DIR}/opengrid-arm64" "${MACOS_DIR}/opengrid-amd64"
+  else
+    CGO_ENABLED=1 go build -tags production -ldflags "${LDFLAGS}" -o "${MACOS_DIR}/opengrid" ./cmd/opengrid
+  fi
 )
 
 cp "${ROOT_DIR}/packaging/macos/Info.plist" "${CONTENTS_DIR}/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION%%-*}" "${CONTENTS_DIR}/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${VERSION%%-*}" "${CONTENTS_DIR}/Info.plist"
 
 echo "==> Generating Retina AppIcon.icns"
 TMP_ICON_DIR="$(mktemp -d)"

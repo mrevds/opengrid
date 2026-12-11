@@ -29,16 +29,17 @@ const (
 type PivotSpec struct {
 	SourceSheetID  string
 	SourceRange    coord.RangeRef
-	RowFieldCol    int32   // relative column index in SourceRange (0-based)
-	HasSubRow      bool    // true to enable 2-level row grouping + subtotals
-	SubRowFieldCol int32   // relative column index for secondary row grouping
-	ColFieldCol    int32   // -1 when no column breakdown
-	ValueFieldCol  int32   // relative column index to aggregate
-	FilterFieldCol int32   // relative column index for report filter (active when FilterValue != "")
-	FilterValue    string  // non-empty string filters source rows where cell matches (case-insensitive)
-	Agg            AggFunc // SUM, COUNT, AVERAGE, MIN, MAX
-	ShowAs         string  // "", "pct_grand", "pct_row", "pct_col"
-	DateGroup      string  // "", "year", "quarter", "month"
+	RowFieldCol    int32                         // relative column index in SourceRange (0-based)
+	HasSubRow      bool                          // true to enable 2-level row grouping + subtotals
+	SubRowFieldCol int32                         // relative column index for secondary row grouping
+	ColFieldCol    int32                         // -1 when no column breakdown
+	ValueFieldCol  int32                         // relative column index to aggregate
+	FilterFieldCol int32                         // relative column index for report filter (active when FilterValue != "")
+	FilterValue    string                        // non-empty string filters source rows where cell matches (case-insensitive)
+	Agg            AggFunc                       // SUM, COUNT, AVERAGE, MIN, MAX
+	ShowAs         string                        // "", "pct_grand", "pct_row", "pct_col"
+	DateGroup      string                        // "", "year", "quarter", "month"
+	SlicerFilters  map[int32]map[string]struct{} // relative source col -> allowed display values (AND across fields)
 }
 
 // PivotResult is the materialized 2D table produced by BuildPivot.
@@ -237,6 +238,22 @@ func BuildPivot(wb *workbook.Workbook, spec PivotSpec) (PivotResult, error) {
 		if useFilter {
 			fv := strings.TrimSpace(sh.ValueAt(coord.CellRef{Row: r, Col: n.Start.Col + spec.FilterFieldCol}).DisplayString())
 			if !strings.EqualFold(fv, filterWant) {
+				continue
+			}
+		}
+		if len(spec.SlicerFilters) > 0 {
+			skip := false
+			for fCol, allowed := range spec.SlicerFilters {
+				if len(allowed) == 0 {
+					continue
+				}
+				v := sh.ValueAt(coord.CellRef{Row: r, Col: n.Start.Col + fCol}).DisplayString()
+				if _, ok := allowed[v]; !ok {
+					skip = true
+					break
+				}
+			}
+			if skip {
 				continue
 			}
 		}

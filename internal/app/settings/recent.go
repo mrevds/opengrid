@@ -18,6 +18,8 @@ const recentFileName = "recent.json"
 type RecentFile struct {
 	Path     string    `json:"path"`
 	OpenedAt time.Time `json:"openedAt"`
+	// Pinned files stay on top and are not removed by the limit or "Очистить".
+	Pinned bool `json:"pinned,omitempty"`
 }
 
 // Recent keeps the most recently opened or saved files in recent.json, newest first.
@@ -62,13 +64,28 @@ func (r *Recent) Touch(path string, limit int, now time.Time) error {
 	if err == nil {
 		path = abs
 	}
-	list := []RecentFile{{Path: path, OpenedAt: now}}
+	top := RecentFile{Path: path, OpenedAt: now}
+	list := []RecentFile{}
 	for _, e := range r.List() {
 		if e.Path != path {
 			list = append(list, e)
+		} else {
+			top.Pinned = e.Pinned
 		}
 	}
-	return r.write(list, limit)
+	return r.write(append([]RecentFile{top}, list...), limit)
+}
+
+// SetPinned pins or unpins path.
+func (r *Recent) SetPinned(path string, pinned bool) error {
+	list := r.List()
+	for i := range list {
+		if list[i].Path == path {
+			list[i].Pinned = pinned
+			return r.write(list, MaxRecentFiles)
+		}
+	}
+	return fmt.Errorf("файла нет в списке: %s", path)
 }
 
 // Remove drops path from the list.
@@ -82,18 +99,28 @@ func (r *Recent) Remove(path string) error {
 	return r.write(list, MaxRecentFiles)
 }
 
-// Trim keeps at most limit entries (0 clears the list).
+// Trim keeps pinned files and at most limit others (0 clears the unpinned ones).
 func (r *Recent) Trim(limit int) error {
 	return r.write(r.List(), limit)
 }
 
-func (r *Recent) write(list []RecentFile, limit int) error {
+func (r *Recent) write(all []RecentFile, limit int) error {
 	if limit < 0 {
 		limit = 0
 	}
-	if len(list) > limit {
-		list = list[:limit]
+	// Pinned first (in their order), then the newest unpinned up to limit.
+	var list, rest []RecentFile
+	for _, e := range all {
+		if e.Pinned {
+			list = append(list, e)
+		} else {
+			rest = append(rest, e)
+		}
 	}
+	if len(rest) > limit {
+		rest = rest[:limit]
+	}
+	list = append(list, rest...)
 	p, err := r.path()
 	if err != nil {
 		return err
