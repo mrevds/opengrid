@@ -299,6 +299,7 @@ func (a *App) ToggleAutoFilter(sheetID string, r1, c1, r2, c2 int32) (dto.Mutati
 	if sh.AutoFilterRange != nil {
 		sh.AutoFilterRange = nil
 		query.ClearAutoFilter(sh)
+		sh.SyncObjectPositions()
 		return a.mutationRespLocked(sheetID, true), nil
 	}
 	rg := coord.RangeRef{Start: coord.CellRef{Row: r1, Col: c1}, End: coord.CellRef{Row: r2, Col: c2}}.Normalize()
@@ -389,6 +390,7 @@ func (a *App) reapplyColumnFiltersLocked(sh *workbook.Sheet) {
 			sh.RowMeta[r] = props
 		}
 	}
+	sh.SyncObjectPositions()
 	sh.Touch()
 	a.engine.RecalcAll(a.wb)
 }
@@ -496,6 +498,7 @@ func (a *App) addChartLocked(spec analysis.ChartSpec) (analysis.ChartData, error
 		SheetID: spec.SheetID,
 		Name:    "Insert Chart",
 		Apply: func(sh *workbook.Sheet) error {
+			sh.SetChartAnchor(&spec)
 			sh.Charts = append(sh.Charts, spec)
 			return nil
 		},

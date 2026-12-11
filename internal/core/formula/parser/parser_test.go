@@ -44,6 +44,53 @@ func TestShiftRefsAndFormat(t *testing.T) {
 	}
 }
 
+func TestTrimRangeParsingAndFormat(t *testing.T) {
+	cases := []struct {
+		formula  string
+		wantMode uint8
+		wantFmt  string
+	}{
+		{"=A1.:B10", 1, "A1.:B10"},
+		{"=A1:.B10", 2, "A1:.B10"},
+		{"=A1.:.B10", 3, "A1.:.B10"},
+		{"=$A$1.:.$B$10", 3, "$A$1.:.$B$10"},
+		{"=A.:A", 1, "A.:A"},
+		{"=A:.A", 2, "A:.A"},
+		{"=A.:.A", 3, "A.:.A"},
+		{"=$A:.$C", 2, "$A:.$C"},
+		{"=1.:5", 1, "1.:5"},
+		{"=1:.5", 2, "1:.5"},
+		{"=1.:.5", 3, "1.:.5"},
+		{"=$1.:.$5", 3, "$1.:.$5"},
+		{"=Sheet2!A1:.B10", 2, "Sheet2!A1:.B10"},
+		{"='My Sheet'!A.:.C", 3, "'My Sheet'!A.:.C"},
+	}
+
+	for _, tc := range cases {
+		expr, err := Parse(tc.formula)
+		if err != nil {
+			t.Fatalf("Parse(%q) error: %v", tc.formula, err)
+		}
+		rg, ok := expr.(*ast.RangeExpr)
+		if !ok {
+			t.Fatalf("Parse(%q) got %T, want *ast.RangeExpr", tc.formula, expr)
+		}
+		if rg.TrimMode != tc.wantMode {
+			t.Errorf("Parse(%q) TrimMode = %d, want %d", tc.formula, rg.TrimMode, tc.wantMode)
+		}
+		if got := rg.Format(); got != tc.wantFmt {
+			t.Errorf("Parse(%q).Format() = %q, want %q", tc.formula, got, tc.wantFmt)
+		}
+	}
+
+	// Ensure dotted function names and decimals still parse properly.
+	for _, f := range []string{"=T.DIST(1.5, 10, TRUE)", "=STDEV.S(A1:.A10)", "=0.5+.25"} {
+		if _, err := Parse(f); err != nil {
+			t.Fatalf("Parse(%q) unexpected error: %v", f, err)
+		}
+	}
+}
+
 func FuzzParse(f *testing.F) {
 	seeds := []string{
 		"=SUM(A1:B10)",

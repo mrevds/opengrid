@@ -4,7 +4,10 @@ package printio
 import (
 	"fmt"
 	"html"
+	"math"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -38,28 +41,247 @@ func RenderSheetHTML(wb *workbook.Workbook, sh *workbook.Sheet) string {
 	return RenderSheetHTMLWithOptions(wb, sh, DefaultPrintOptions())
 }
 
-// RenderSheetHTMLWithOptions produces a styled print HTML document honoring opts.
-func RenderSheetHTMLWithOptions(wb *workbook.Workbook, sh *workbook.Sheet, opts PrintOptions) string {
-	orient := "portrait"
-	if opts.Landscape {
-		orient = "landscape"
+// Print geometry: sheet pixels are screen sizes (104px columns, 24px rows); printed cells use
+// Excel's proportions (64px columns, 20px rows) so an A4 page holds as many columns as in Excel.
+const (
+	printColScale = 64.0 / workbook.DefaultColWidth
+	printRowScale = 20.0 / workbook.DefaultRowHeight
+	headingColPx  = 34.0
+	cssPxPerInch  = 96.0
+	maxPrintRows  = 5000
+	maxPrintCols  = 200
+)
+
+// EffectivePageSetup merges the quick print options of the preview dialog into the sheet's page
+// setup: orientation, gridlines and "fit to width" from opts win; "repeat header" adds the first used
+// row as a print title when the sheet has none.
+func EffectivePageSetup(sh *workbook.Sheet, opts PrintOptions) workbook.PageSetup {
+	ps := sh.PageSetup.Clone()
+	ps.Landscape = opts.Landscape
+	ps.PrintGridlines = opts.ShowGridlines
+	switch {
+	case !opts.FitToPageWidth:
+		ps.FitToPage = false
+	case !ps.FitToPage:
+		ps.FitToPage, ps.FitWidth, ps.FitHeight = true, 1, 0
 	}
+	if !opts.RepeatHeaderRow {
+		ps.TitleRows = nil
+	} else if ps.TitleRows == nil {
+		if b, ok := sh.Grid.UsedBounds(); ok && b.End.Row > b.Start.Row && (ps.PrintArea == nil || ps.PrintArea.Normalize().Start.Row == b.Start.Row) {
+			ps.TitleRows = &[2]int32{b.Start.Row, b.Start.Row}
+		}
+	}
+	return ps
+}
+
+// RenderSheetHTMLWithOptions produces a styled print HTML document honoring the sheet's page setup
+// (paper, margins, print area, print titles, scale / fit to pages, manual row breaks, gridlines,
+// headings) with opts applied on top.
+func RenderSheetHTMLWithOptions(wb *workbook.Workbook, sh *workbook.Sheet, opts PrintOptions) string {
+	ps := EffectivePageSetup(sh, opts)
+	paper := ps.Paper
+	if _, ok := workbook.PaperSizes[paper]; !ok {
+		paper = "A4"
+	}
+	ppr := workbook.PaperSizes[paper]
+	pageW, pageH := ppr.Width, ppr.Height
+	orient := "portrait"
+	if ps.Landscape {
+		orient = "landscape"
+		pageW, pageH = pageH, pageW
+	}
+	m := ps.EffectiveMargins()
 	borderCSS := "none"
-	if opts.ShowGridlines {
+	if ps.PrintGridlines {
 		borderCSS = "1px solid #d1d5db"
 	}
-	tableWidth := "auto"
-	if opts.FitToPageWidth {
-		tableWidth = "100%"
+
+	// Rows and columns to print.
+	var area coord.RangeRef
+	hasArea := false
+	if ps.PrintArea != nil {
+		area, hasArea = ps.PrintArea.Normalize(), true
+	} else if b, ok := sh.Grid.UsedBounds(); ok {
+		area, hasArea = b, true
+	}
+	var rows, cols []int32
+	inTitles := func(t *[2]int32, i int32) bool { return t != nil && i >= t[0] && i <= t[1] }
+	rowHidden := func(r int32) bool { p, has := sh.RowMeta[r]; return has && p.EffectiveHidden() }
+	colHidden := func(c int32) bool { p, has := sh.ColMeta[c]; return has && p.Hidden }
+	var titleRows, titleCols []int32
+	if hasArea {
+		if ps.TitleCols != nil {
+			for c := ps.TitleCols[0]; c <= ps.TitleCols[1] && len(titleCols) < maxPrintCols; c++ {
+				if !colHidden(c) {
+					titleCols = append(titleCols, c)
+				}
+			}
+		}
+		for c := area.Start.Col; c <= area.End.Col && len(cols)+len(titleCols) < maxPrintCols; c++ {
+			if !colHidden(c) && !inTitles(ps.TitleCols, c) {
+				cols = append(cols, c)
+			}
+		}
+		if ps.TitleRows != nil {
+			for r := ps.TitleRows[0]; r <= ps.TitleRows[1]; r++ {
+				if !rowHidden(r) {
+					titleRows = append(titleRows, r)
+				}
+			}
+		}
+		for r := area.Start.Row; r <= area.End.Row && len(rows) < maxPrintRows; r++ {
+			if !rowHidden(r) && !inTitles(ps.TitleRows, r) {
+				rows = append(rows, r)
+			}
+		}
 	}
 
+	colPx := func(c int32) float64 {
+		w := workbook.DefaultColWidth
+		if p, has := sh.ColMeta[c]; has && p.Width > 0 {
+			w = p.Width
+		}
+		return w * printColScale
+	}
+	rowPx := func(r int32) float64 {
+		h := workbook.DefaultRowHeight
+		if p, has := sh.RowMeta[r]; has && p.Height > 0 {
+			h = p.Height
+		}
+		return h * printRowScale
+	}
+	// Manual column breaks split non-title columns into horizontal page chunks, repeating titleCols.
+	var colChunks [][]int32
+	if hasArea {
+		curC := make([]int32, 0, len(cols))
+		for _, c := range cols {
+			if len(curC) > 0 && slices.Contains(ps.ColBreaks, c) {
+				colChunks = append(colChunks, curC)
+				curC = make([]int32, 0, len(cols))
+			}
+			curC = append(curC, c)
+		}
+		if len(curC) > 0 || len(titleCols) > 0 {
+			colChunks = append(colChunks, curC)
+		}
+	}
+	chunkColsFor := func(cc []int32) []int32 {
+		return append(append([]int32(nil), titleCols...), cc...)
+	}
+	tableWidthFor := func(cs []int32) float64 {
+		w := 0.0
+		if ps.PrintHeadings {
+			w += headingColPx
+		}
+		for _, c := range cs {
+			w += colPx(c)
+		}
+		return w
+	}
+	maxTableW := 0.0
+	for _, cc := range colChunks {
+		if w := tableWidthFor(chunkColsFor(cc)); w > maxTableW {
+			maxTableW = w
+		}
+	}
+
+	// Manual row breaks split the body into vertical chunks, each printed as its own page table.
+	var chunks [][]int32
+	cur := make([]int32, 0, len(rows))
+	for _, r := range rows {
+		if len(cur) > 0 && slices.Contains(ps.RowBreaks, r) {
+			chunks = append(chunks, cur)
+			cur = make([]int32, 0, len(rows))
+		}
+		cur = append(cur, r)
+	}
+	chunks = append(chunks, cur)
+
+	usableW := (pageW - m.Left - m.Right) * cssPxPerInch
+	usableH := (pageH - m.Top - m.Bottom) * cssPxPerInch
+
+	zoom := 1.0
+	if ps.FitToPage {
+		if ps.FitWidth > 0 && maxTableW > 0 {
+			zoom = min(zoom, usableW*float64(ps.FitWidth)/maxTableW)
+		}
+		if ps.FitHeight > 0 {
+			titleH := 0.0
+			for _, r := range titleRows {
+				titleH += rowPx(r)
+			}
+			pages := 0.0
+			for _, ch := range chunks {
+				h := titleH
+				for _, r := range ch {
+					h += rowPx(r)
+				}
+				pages += math.Ceil(h * zoom / usableH)
+			}
+			if pages > float64(ps.FitHeight) {
+				total := 0.0
+				for _, ch := range chunks {
+					total += titleH
+					for _, r := range ch {
+						total += rowPx(r)
+					}
+				}
+				if total > 0 {
+					zoom = min(zoom, usableH*float64(ps.FitHeight)/total*0.97)
+				}
+			}
+		}
+		zoom = max(zoom, 0.1)
+	} else if ps.Scale > 0 {
+		zoom = float64(ps.Scale) / 100
+	}
+
+	now := time.Now()
+	headerHasPageNums := hasPageNumCode(sh.PageHF.Header)
+	footerHasPageNums := hasPageNumCode(sh.PageHF.Footer)
+	pageCSSMargins := buildPageMarginBoxes(sh.PageHF.Header, sh.PageHF.Footer, sh.Name, wb.FilePath, now)
+
+	// Build ordered list of printed pages (row chunks down, then column chunks across, matching Excel).
+	type pageSlice struct {
+		rows []int32
+		cols []int32
+	}
+	var pages []pageSlice
+	if hasArea {
+		for _, cc := range colChunks {
+			cs := chunkColsFor(cc)
+			for _, rc := range chunks {
+				pages = append(pages, pageSlice{rows: rc, cols: cs})
+			}
+		}
+	}
+	totalPages := max(1, len(pages))
+
 	var b strings.Builder
+	tableMargin := "0"
+	if ps.CenterH {
+		tableMargin = "0 auto"
+	}
+	centerVCSS := ""
+	if ps.CenterV {
+		printableHIn := max(1.0, pageH-m.Top-m.Bottom-0.35)
+		centerVCSS = fmt.Sprintf(
+			"\n.og-page.og-center-v { min-height: %.2fin; display: flex; flex-direction: column; justify-content: center; }",
+			printableHIn,
+		)
+	}
 	fmt.Fprintf(&b, `<!doctype html><html><head><meta charset="utf-8"><title>%s</title><style>
-@page { size: %s; margin: 12mm; }
+@page { size: %s %s; margin: %.2fin %.2fin %.2fin %.2fin;%s }
 body { font-family: "Liberation Sans", "Ubuntu", sans-serif; font-size: 11px; color: #111; margin: 0; }
+.og-print { zoom: %.3f; }
+.og-page + .og-page { break-before: page; page-break-before: always; }%s
 h2 { font-size: 14px; margin: 0 0 8px 0; }
-table { border-collapse: collapse; width: %s; table-layout: auto; }
-th, td { border: %s; padding: 3px 6px; vertical-align: middle; }
+table { border-collapse: collapse; table-layout: fixed; margin: %s; }
+table + table { break-before: page; page-break-before: always; }
+th, td { border: %s; padding: 2px 4px; vertical-align: middle; overflow: hidden; white-space: nowrap; box-sizing: border-box; }
+th { font-weight: 400; }
+th.og-hd { background: #f3f4f6; color: #555; font-size: 9px; text-align: center; border: 1px solid #d1d5db; }
 thead { display: table-header-group; }
 tr { page-break-inside: avoid; }
 .og-hf { display: flex; justify-content: space-between; gap: 12px; font-size: 10px; color: #333; }
@@ -69,16 +291,13 @@ tr { page-break-inside: avoid; }
 .og-hf-top { margin-bottom: 8px; }
 .og-hf-bottom { margin-top: 8px; }
 @media print {
-  .og-hf-top { position: fixed; top: 0; left: 0; right: 0; }
-  .og-hf-bottom { position: fixed; bottom: 0; left: 0; right: 0; }
-  body.og-has-header { padding-top: 22px; }
-  body.og-has-footer { padding-bottom: 22px; }
+  .og-hf-screen { display: none; }
 }
 </style></head>`,
-		html.EscapeString(sh.Name), orient, tableWidth, borderCSS)
-	now := time.Now()
-	header := RenderHeaderFooter(sh.PageHF.Header, sh.Name, wb.FilePath, now)
-	footer := RenderHeaderFooter(sh.PageHF.Footer, sh.Name, wb.FilePath, now)
+		html.EscapeString(sh.Name), paperCSS(paper), orient, m.Top, m.Right, m.Bottom, m.Left, pageCSSMargins,
+		zoom, centerVCSS, tableMargin, borderCSS)
+	header := RenderHeaderFooterForPage(sh.PageHF.Header, sh.Name, wb.FilePath, now, 1, totalPages)
+	footer := RenderHeaderFooterForPage(sh.PageHF.Footer, sh.Name, wb.FilePath, now, 1, totalPages)
 	var bodyClass []string
 	if header != nil {
 		bodyClass = append(bodyClass, "og-has-header")
@@ -87,86 +306,121 @@ tr { page-break-inside: avoid; }
 		bodyClass = append(bodyClass, "og-has-footer")
 	}
 	fmt.Fprintf(&b, `<body class="%s">`, strings.Join(bodyClass, " "))
-	if header != nil {
-		writeHF(&b, "og-hf og-hf-top", header)
-	} else {
+	if header != nil && !headerHasPageNums {
+		writeHF(&b, "og-hf og-hf-top og-hf-screen", header)
+	} else if header == nil {
 		fmt.Fprintf(&b, `<h2>%s</h2>`, html.EscapeString(sh.Name))
 	}
-	b.WriteString("<table>")
+	b.WriteString(`<div class="og-print">`)
 
-	bounds, ok := sh.Grid.UsedBounds()
-	if ok {
-		maxR := min(bounds.End.Row, bounds.Start.Row+5000)
-		maxC := min(bounds.End.Col, bounds.Start.Col+200)
-
-		writeRow := func(r int32, tag string) {
-			b.WriteString("<tr>")
-			for c := bounds.Start.Col; c <= maxC; c++ {
-				if props, has := sh.ColMeta[c]; has && props.Hidden {
-					continue
-				}
-				ref := coord.CellRef{Row: r, Col: c}
-				rec := sh.Grid.GetRecord(ref)
-				v := sh.Grid.RecordToValue(rec)
-				st := wb.Styles.Get(rec.StyleID)
-				text := numfmt.Format(v, st.NumFmt)
-
-				var css []string
-				if st.Font.Bold {
-					css = append(css, "font-weight:700")
-				}
-				if st.Font.Italic {
-					css = append(css, "font-style:italic")
-				}
-				if st.Font.Color != "" {
-					css = append(css, "color:"+st.Font.Color)
-				}
-				if st.FillColor != "" {
-					css = append(css, "background:"+st.FillColor)
-				}
-				switch st.Align.Horizontal {
-				case style.HAlignLeft:
-					css = append(css, "text-align:left")
-				case style.HAlignCenter:
-					css = append(css, "text-align:center")
-				case style.HAlignRight:
+	writeRow := func(r int32, tag string, pageCols []int32) {
+		fmt.Fprintf(&b, `<tr style="height:%.0fpx">`, rowPx(r))
+		if ps.PrintHeadings {
+			fmt.Fprintf(&b, `<th class="og-hd">%d</th>`, r+1)
+		}
+		for _, c := range pageCols {
+			ref := coord.CellRef{Row: r, Col: c}
+			rec := sh.Grid.GetRecord(ref)
+			v := sh.Grid.RecordToValue(rec)
+			st := wb.Styles.Get(rec.StyleID)
+			text := numfmt.Format(v, st.NumFmt)
+			var css []string
+			if st.Font.Bold {
+				css = append(css, "font-weight:700")
+			}
+			if st.Font.Italic {
+				css = append(css, "font-style:italic")
+			}
+			if st.Font.Color != "" {
+				css = append(css, "color:"+st.Font.Color)
+			}
+			if st.FillColor != "" {
+				css = append(css, "background:"+st.FillColor)
+			}
+			switch st.Align.Horizontal {
+			case style.HAlignLeft:
+				css = append(css, "text-align:left")
+			case style.HAlignCenter:
+				css = append(css, "text-align:center")
+			case style.HAlignRight:
+				css = append(css, "text-align:right")
+			default:
+				if v.Kind == 1 {
 					css = append(css, "text-align:right")
-				default:
-					if v.Kind == 1 {
-						css = append(css, "text-align:right")
-					}
-				}
-				if len(css) > 0 {
-					fmt.Fprintf(&b, `<%s style="%s">%s</%s>`, tag, strings.Join(css, ";"), html.EscapeString(text), tag)
-				} else {
-					fmt.Fprintf(&b, `<%s>%s</%s>`, tag, html.EscapeString(text), tag)
+				} else if tag == "th" {
+					css = append(css, "text-align:left")
 				}
 			}
-			b.WriteString("</tr>")
+			if len(css) > 0 {
+				fmt.Fprintf(&b, `<%s style="%s">%s</%s>`, tag, strings.Join(css, ";"), html.EscapeString(text), tag)
+			} else {
+				fmt.Fprintf(&b, `<%s>%s</%s>`, tag, html.EscapeString(text), tag)
+			}
 		}
+		b.WriteString("</tr>")
+	}
 
-		bodyStart := bounds.Start.Row
-		if opts.RepeatHeaderRow && bounds.End.Row > bounds.Start.Row {
+	pageClass := "og-page"
+	if ps.CenterV {
+		pageClass = "og-page og-center-v"
+	}
+	for pageIdx, pg := range pages {
+		fmt.Fprintf(&b, `<section class="%s">`, pageClass)
+		if headerHasPageNums {
+			if ph := RenderHeaderFooterForPage(sh.PageHF.Header, sh.Name, wb.FilePath, now, pageIdx+1, totalPages); ph != nil {
+				writeHF(&b, "og-hf og-hf-top og-hf-screen", ph)
+			}
+		}
+		b.WriteString("<table><colgroup>")
+		if ps.PrintHeadings {
+			fmt.Fprintf(&b, `<col style="width:%.0fpx">`, headingColPx)
+		}
+		for _, c := range pg.cols {
+			fmt.Fprintf(&b, `<col style="width:%.0fpx">`, colPx(c))
+		}
+		b.WriteString("</colgroup>")
+		if ps.PrintHeadings || len(titleRows) > 0 {
 			b.WriteString("<thead>")
-			writeRow(bounds.Start.Row, "th")
+			if ps.PrintHeadings {
+				b.WriteString(`<tr><th class="og-hd"></th>`)
+				for _, c := range pg.cols {
+					fmt.Fprintf(&b, `<th class="og-hd">%s</th>`, coord.ColToName(c))
+				}
+				b.WriteString("</tr>")
+			}
+			for _, r := range titleRows {
+				writeRow(r, "th", pg.cols)
+			}
 			b.WriteString("</thead>")
-			bodyStart++
 		}
 		b.WriteString("<tbody>")
-		for r := bodyStart; r <= maxR; r++ {
-			if props, has := sh.RowMeta[r]; has && props.EffectiveHidden() {
-				continue
-			}
-			writeRow(r, "td")
+		for _, r := range pg.rows {
+			writeRow(r, "td", pg.cols)
 		}
-		b.WriteString("</tbody>")
+		b.WriteString("</tbody></table>")
+		if footerHasPageNums {
+			if pf := RenderHeaderFooterForPage(sh.PageHF.Footer, sh.Name, wb.FilePath, now, pageIdx+1, totalPages); pf != nil {
+				writeHF(&b, "og-hf og-hf-bottom og-hf-screen", pf)
+			}
+		}
+		b.WriteString("</section>")
 	}
-	b.WriteString("</table>")
-	if footer != nil {
-		writeHF(&b, "og-hf og-hf-bottom", footer)
+	b.WriteString("</div>")
+	if footer != nil && !footerHasPageNums {
+		writeHF(&b, "og-hf og-hf-bottom og-hf-screen", footer)
 	}
 	b.WriteString("</body></html>")
 	return b.String()
+}
+
+func paperCSS(paper string) string {
+	switch paper {
+	case "Letter":
+		return "letter"
+	case "Legal":
+		return "legal"
+	}
+	return paper
 }
 
 func writeHF(b *strings.Builder, class string, sec *[3]string) {
@@ -176,9 +430,15 @@ func writeHF(b *strings.Builder, class string, sec *[3]string) {
 
 // RenderHeaderFooter expands an Excel header/footer code (&L/&C/&R sections, &D date, &T time,
 // &A sheet, &F file, &Z folder, && ampersand) into left/center/right text. Font codes are dropped.
-// Page numbers (&P, &N, &P+1) need the page layout, which the browser owns, so they render empty.
-// It returns nil when the code is empty.
+// Page numbers (&P, &N, &P+1) are rendered empty when pageNum <= 0; use RenderHeaderFooterForPage
+// when concrete page numbers are known. Returns nil when the code is empty.
 func RenderHeaderFooter(code, sheetName, filePath string, now time.Time) *[3]string {
+	return RenderHeaderFooterForPage(code, sheetName, filePath, now, 0, 0)
+}
+
+// RenderHeaderFooterForPage expands Excel header/footer codes including &P (current page, with
+// optional +N/-N offset) and &N (total pages) when pageNum > 0.
+func RenderHeaderFooterForPage(code, sheetName, filePath string, now time.Time, pageNum, totalPages int) *[3]string {
 	if strings.TrimSpace(code) == "" {
 		return nil
 	}
@@ -214,9 +474,31 @@ func RenderHeaderFooter(code, sheetName, filePath string, now time.Time) *[3]str
 			if filePath != "" {
 				out[sec] += filepath.Dir(filePath) + string(filepath.Separator)
 			}
-		case 'P', 'p', 'N', 'n':
-			for i+1 < len(rs) && (rs[i+1] == '+' || rs[i+1] == '-' || unicode.IsDigit(rs[i+1])) {
-				i++
+		case 'P', 'p':
+			offset := 0
+			if i+1 < len(rs) && (rs[i+1] == '+' || rs[i+1] == '-') {
+				sign := 1
+				if rs[i+1] == '-' {
+					sign = -1
+				}
+				j := i + 2
+				start := j
+				for j < len(rs) && unicode.IsDigit(rs[j]) {
+					j++
+				}
+				if j > start {
+					if n, err := strconv.Atoi(string(rs[start:j])); err == nil {
+						offset = sign * n
+					}
+					i = j - 1
+				}
+			}
+			if pageNum > 0 {
+				out[sec] += strconv.Itoa(max(1, pageNum+offset))
+			}
+		case 'N', 'n':
+			if totalPages > 0 {
+				out[sec] += strconv.Itoa(totalPages)
 			}
 		case '"': // &"Font,Style"
 			for i+1 < len(rs) && rs[i+1] != '"' {
@@ -233,4 +515,117 @@ func RenderHeaderFooter(code, sheetName, filePath string, now time.Time) *[3]str
 		}
 	}
 	return &out
+}
+
+func hasPageNumCode(code string) bool {
+	rs := []rune(code)
+	for i := 0; i+1 < len(rs); i++ {
+		if rs[i] == '&' {
+			switch rs[i+1] {
+			case '&':
+				i++
+			case 'P', 'p', 'N', 'n':
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// buildPageMarginBoxes emits CSS Paged Media margin boxes (@top-left..@bottom-right) using
+// counter(page) and counter(pages) so printed PDFs display accurate running page numbers.
+func buildPageMarginBoxes(headerCode, footerCode, sheetName, filePath string, now time.Time) string {
+	var out strings.Builder
+	emit := func(pos [3]string, code string) {
+		if strings.TrimSpace(code) == "" {
+			return
+		}
+		exprs := headerFooterCSSContent(code, sheetName, filePath, now)
+		for i, expr := range exprs {
+			if expr == "" {
+				continue
+			}
+			fmt.Fprintf(&out, " @%s { content: %s; font-size: 9pt; color: #333; }", pos[i], expr)
+		}
+	}
+	emit([3]string{"top-left", "top-center", "top-right"}, headerCode)
+	emit([3]string{"bottom-left", "bottom-center", "bottom-right"}, footerCode)
+	return out.String()
+}
+
+func headerFooterCSSContent(code, sheetName, filePath string, now time.Time) [3]string {
+	var parts [3][]string
+	flushLit := func(sec int, lit *strings.Builder) {
+		if lit.Len() == 0 {
+			return
+		}
+		s := strings.ReplaceAll(lit.String(), `\`, `\\`)
+		s = strings.ReplaceAll(s, `"`, `\"`)
+		s = strings.ReplaceAll(s, "\n", `\A `)
+		parts[sec] = append(parts[sec], `"`+s+`"`)
+		lit.Reset()
+	}
+	sec := 1
+	var lit strings.Builder
+	rs := []rune(code)
+	for i := 0; i < len(rs); i++ {
+		if rs[i] != '&' || i+1 >= len(rs) {
+			lit.WriteRune(rs[i])
+			continue
+		}
+		i++
+		switch c := rs[i]; c {
+		case '&':
+			lit.WriteByte('&')
+		case 'L', 'l':
+			flushLit(sec, &lit)
+			sec = 0
+		case 'C', 'c':
+			flushLit(sec, &lit)
+			sec = 1
+		case 'R', 'r':
+			flushLit(sec, &lit)
+			sec = 2
+		case 'D', 'd':
+			lit.WriteString(now.Format("02.01.2006"))
+		case 'T', 't':
+			lit.WriteString(now.Format("15:04"))
+		case 'A', 'a':
+			lit.WriteString(sheetName)
+		case 'F', 'f':
+			if filePath != "" {
+				lit.WriteString(filepath.Base(filePath))
+			}
+		case 'Z', 'z':
+			if filePath != "" {
+				lit.WriteString(filepath.Dir(filePath) + string(filepath.Separator))
+			}
+		case 'P', 'p':
+			flushLit(sec, &lit)
+			for i+1 < len(rs) && (rs[i+1] == '+' || rs[i+1] == '-' || unicode.IsDigit(rs[i+1])) {
+				i++
+			}
+			parts[sec] = append(parts[sec], "counter(page)")
+		case 'N', 'n':
+			flushLit(sec, &lit)
+			parts[sec] = append(parts[sec], "counter(pages)")
+		case '"':
+			for i+1 < len(rs) && rs[i+1] != '"' {
+				i++
+			}
+			i++
+		case 'K', 'k':
+			i = min(len(rs)-1, i+6)
+		default:
+			for unicode.IsDigit(c) && i+1 < len(rs) && unicode.IsDigit(rs[i+1]) {
+				i++
+			}
+		}
+	}
+	flushLit(sec, &lit)
+	var res [3]string
+	for i := range parts {
+		res[i] = strings.Join(parts[i], " ")
+	}
+	return res
 }

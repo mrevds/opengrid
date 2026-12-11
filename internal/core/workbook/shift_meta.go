@@ -22,11 +22,14 @@ type SheetMetadataSnapshot struct {
 	Shapes          []ShapeSpec
 	Slicers         []SlicerSpec
 	Tables          []TableSpec
+	DataTables      []DataTable
+	Scenarios       []Scenario
 	RowGroups       []OutlineGroup
 	ColGroups       []OutlineGroup
 	Sparklines      map[coord.CellRef]SparklineSpec
 	UnlockedCells   map[coord.CellRef]bool
 	WorkbookNames   map[string]string
+	PageSetup       PageSetup
 }
 
 // ClearSpilledValues removes all secondary spilled cell values (Spilled==true) and clears sh.Spills.
@@ -63,11 +66,14 @@ func (wb *Workbook) SnapshotSheetMeta(sh *Sheet) SheetMetadataSnapshot {
 		Shapes:        append([]ShapeSpec(nil), sh.Shapes...),
 		Slicers:       append([]SlicerSpec(nil), sh.Slicers...),
 		Tables:        append([]TableSpec(nil), sh.Tables...),
+		DataTables:    CloneDataTables(sh.DataTables),
+		Scenarios:     CloneScenarios(sh.Scenarios),
 		RowGroups:     append([]OutlineGroup(nil), sh.RowGroups...),
 		ColGroups:     append([]OutlineGroup(nil), sh.ColGroups...),
 		Sparklines:    maps.Clone(sh.Sparklines),
 		UnlockedCells: maps.Clone(sh.UnlockedCells),
 		WorkbookNames: maps.Clone(wb.Names),
+		PageSetup:     sh.PageSetup.Clone(),
 	}
 	if sh.AutoFilterRange != nil {
 		cp := *sh.AutoFilterRange
@@ -94,6 +100,8 @@ func (wb *Workbook) RestoreSheetMeta(sh *Sheet, snap SheetMetadataSnapshot) {
 	sh.Shapes = append([]ShapeSpec(nil), snap.Shapes...)
 	sh.Slicers = append([]SlicerSpec(nil), snap.Slicers...)
 	sh.Tables = append([]TableSpec(nil), snap.Tables...)
+	sh.DataTables = CloneDataTables(snap.DataTables)
+	sh.Scenarios = CloneScenarios(snap.Scenarios)
 	sh.RowGroups = append([]OutlineGroup(nil), snap.RowGroups...)
 	sh.ColGroups = append([]OutlineGroup(nil), snap.ColGroups...)
 	sh.Sparklines = nonNilMap(snap.Sparklines)
@@ -111,6 +119,7 @@ func (wb *Workbook) RestoreSheetMeta(sh *Sheet, snap SheetMetadataSnapshot) {
 	if snap.WorkbookNames != nil {
 		wb.Names = maps.Clone(snap.WorkbookNames)
 	}
+	sh.PageSetup = snap.PageSetup.Clone()
 }
 
 func nonNilMap[K comparable, V any](src map[K]V) map[K]V {
@@ -273,18 +282,116 @@ func (s *Sheet) ShiftMetadataBand(isCol bool, atIndex, delta, bandLo, bandHi int
 		s.Tables = next
 	}
 
-	// Charts
+	// What-If data tables: the table moves with its range; an input cell deleted with its row or
+	// column drops the table (Excel shows #REF! there).
+	if len(s.DataTables) > 0 {
+		next := make([]DataTable, 0, len(s.DataTables))
+	dtLoop:
+		for _, dt := range s.DataTables {
+			shifted, ok := bandRange(dt.Ref, isCol, atIndex, delta)
+			if !ok {
+				continue
+			}
+			dt.Ref = shifted
+			for _, in := range []**coord.CellRef{&dt.RowInput, &dt.ColInput} {
+				if *in == nil {
+					continue
+				}
+				moved, ok := bandCell(**in, isCol, atIndex, delta)
+				if !ok {
+					continue dtLoop
+				}
+				*in = &moved
+			}
+			next = append(next, dt)
+		}
+		s.DataTables = next
+	}
+
+	// Scenarios: changing cells move; a cell whose row or column is deleted leaves the scenario.
+	for i := range s.Scenarios {
+		cells := s.Scenarios[i].Cells[:0:0]
+		for _, sc := range s.Scenarios[i].Cells {
+			if moved, ok := bandCell(sc.Ref, isCol, atIndex, delta); ok {
+				sc.Ref = moved
+				cells = append(cells, sc)
+			}
+		}
+		s.Scenarios[i].Cells = cells
+	}
+
+	// Charts (both data range and cell anchor)
 	for i := range s.Charts {
 		if shifted, ok := bandRange(s.Charts[i].DataRange, isCol, atIndex, delta); ok {
 			s.Charts[i].DataRange = shifted
 		}
+		if s.Charts[i].Anchor == nil {
+			s.SetChartAnchor(&s.Charts[i])
+		}
+		if shifted, ok := bandCell(*s.Charts[i].Anchor, isCol, atIndex, delta); ok {
+			s.Charts[i].Anchor = &shifted
+		} else {
+			clamped := coord.CellRef{Row: max(0, s.Charts[i].Anchor.Row), Col: max(0, s.Charts[i].Anchor.Col)}
+			if isCol {
+				clamped.Col = max(0, atIndex)
+			} else {
+				clamped.Row = max(0, atIndex)
+			}
+			s.Charts[i].Anchor = &clamped
+		}
+		s.Charts[i].X, s.Charts[i].Y = s.AnchorToPixel(*s.Charts[i].Anchor, s.Charts[i].OffX, s.Charts[i].OffY)
 	}
 
-	// Images
+	// Shapes (cell anchor)
+	for i := range s.Shapes {
+		if s.Shapes[i].Anchor == nil {
+			s.SetShapeAnchor(&s.Shapes[i])
+		}
+		if shifted, ok := bandCell(*s.Shapes[i].Anchor, isCol, atIndex, delta); ok {
+			s.Shapes[i].Anchor = &shifted
+		} else {
+			clamped := *s.Shapes[i].Anchor
+			if isCol {
+				clamped.Col = max(0, atIndex)
+			} else {
+				clamped.Row = max(0, atIndex)
+			}
+			s.Shapes[i].Anchor = &clamped
+		}
+		s.Shapes[i].X, s.Shapes[i].Y = s.AnchorToPixel(*s.Shapes[i].Anchor, s.Shapes[i].OffX, s.Shapes[i].OffY)
+	}
+
+	// Slicers (cell anchor)
+	for i := range s.Slicers {
+		if s.Slicers[i].Anchor == nil {
+			s.SetSlicerAnchor(&s.Slicers[i])
+		}
+		if shifted, ok := bandCell(*s.Slicers[i].Anchor, isCol, atIndex, delta); ok {
+			s.Slicers[i].Anchor = &shifted
+		} else {
+			clamped := *s.Slicers[i].Anchor
+			if isCol {
+				clamped.Col = max(0, atIndex)
+			} else {
+				clamped.Row = max(0, atIndex)
+			}
+			s.Slicers[i].Anchor = &clamped
+		}
+		s.Slicers[i].X, s.Slicers[i].Y = s.AnchorToPixel(*s.Slicers[i].Anchor, s.Slicers[i].OffX, s.Slicers[i].OffY)
+	}
+
+	// Images (cell anchor)
 	for i := range s.Images {
 		if shifted, ok := bandCell(s.Images[i].Anchor, isCol, atIndex, delta); ok {
 			s.Images[i].Anchor = shifted
+		} else {
+			if isCol {
+				s.Images[i].Anchor.Col = max(0, atIndex)
+			} else {
+				s.Images[i].Anchor.Row = max(0, atIndex)
+			}
 		}
+		s.Images[i].X, s.Images[i].Y = s.AnchorToPixel(s.Images[i].Anchor, s.Images[i].OffX, s.Images[i].OffY)
 	}
 
 	// Outline Groups
@@ -307,6 +414,43 @@ func (s *Sheet) ShiftMetadataBand(isCol bool, atIndex, delta, bandLo, bandHi int
 			}
 		}
 		s.ColGroups = next
+	}
+	if fullBand {
+		s.PageSetup.shift(isCol, atIndex, delta)
+	}
+}
+
+// shift keeps print area, print titles and manual page breaks on the same cells after a full
+// row/column insert or delete.
+func (p *PageSetup) shift(isCol bool, atIndex, delta int32) {
+	if p.PrintArea != nil {
+		if rg, ok := shiftRange(*p.PrintArea, isCol, atIndex, delta); ok {
+			p.PrintArea = &rg
+		} else {
+			p.PrintArea = nil
+		}
+	}
+	limit := coord.MaxRows
+	titles, breaks := &p.TitleRows, &p.RowBreaks
+	if isCol {
+		limit = coord.MaxCols
+		titles, breaks = &p.TitleCols, &p.ColBreaks
+	}
+	if *titles != nil {
+		if a, b, ok := shiftSpan((*titles)[0], (*titles)[1], atIndex, delta, limit); ok {
+			*titles = &[2]int32{a, b}
+		} else {
+			*titles = nil
+		}
+	}
+	if len(*breaks) > 0 {
+		next := (*breaks)[:0:0]
+		for _, br := range *breaks {
+			if nb, ok := shiftCoord(br, atIndex, delta, limit); ok && nb > 0 {
+				next = append(next, nb)
+			}
+		}
+		*breaks = next
 	}
 }
 

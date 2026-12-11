@@ -14,34 +14,37 @@ const (
 	TokenEOF Kind = iota
 	TokenNumber
 	TokenString
-	TokenIdent       // function name, TRUE/FALSE, A1, $A$1, Sheet1
-	TokenQuotedSheet // 'Sheet Name' (quotes stripped in Text)
-	TokenError       // #DIV/0!, #REF!, #N/A, etc.
-	TokenPlus        // +
-	TokenMinus       // -
-	TokenStar        // *
-	TokenSlash       // /
-	TokenCaret       // ^
-	TokenAmp         // &
-	TokenPercent     // %
-	TokenEq          // =
-	TokenNeq         // <>
-	TokenLt          // <
-	TokenLte         // <=
-	TokenGt          // >
-	TokenGte         // >=
-	TokenLParen      // (
-	TokenRParen      // )
-	TokenLBrace      // {
-	TokenRBrace      // }
-	TokenLBracket    // [
-	TokenRBracket    // ]
-	TokenAt          // @ (structured table this-row operator)
-	TokenComma       // ,
-	TokenSemicolon   // ; (array row separator or EU arg separator)
-	TokenColon       // :
-	TokenBang        // !
-	TokenHash        // # (spill range operator, e.g. D2#)
+	TokenIdent        // function name, TRUE/FALSE, A1, $A$1, Sheet1
+	TokenQuotedSheet  // 'Sheet Name' (quotes stripped in Text)
+	TokenError        // #DIV/0!, #REF!, #N/A, etc.
+	TokenPlus         // +
+	TokenMinus        // -
+	TokenStar         // *
+	TokenSlash        // /
+	TokenCaret        // ^
+	TokenAmp          // &
+	TokenPercent      // %
+	TokenEq           // =
+	TokenNeq          // <>
+	TokenLt           // <
+	TokenLte          // <=
+	TokenGt           // >
+	TokenGte          // >=
+	TokenLParen       // (
+	TokenRParen       // )
+	TokenLBrace       // {
+	TokenRBrace       // }
+	TokenLBracket     // [
+	TokenRBracket     // ]
+	TokenAt           // @ (structured table this-row operator)
+	TokenComma        // ,
+	TokenSemicolon    // ; (array row separator or EU arg separator)
+	TokenColon        // :
+	TokenTrimLeading  // .: (Excel 365 trim leading blanks)
+	TokenTrimTrailing // :. (Excel 365 trim trailing blanks)
+	TokenTrimBoth     // .:. (Excel 365 trim leading and trailing blanks)
+	TokenBang         // !
+	TokenHash         // # (spill range operator, e.g. D2#)
 )
 
 // Token represents a single lexical unit in a formula.
@@ -181,8 +184,13 @@ func Tokenize(input string) ([]Token, error) {
 			tokens = append(tokens, Token{Kind: TokenSemicolon, Text: ";", Start: offset + start, End: offset + i + 1})
 			i++
 		case ':':
-			tokens = append(tokens, Token{Kind: TokenColon, Text: ":", Start: offset + start, End: offset + i + 1})
-			i++
+			if i+1 < n && s[i+1] == '.' {
+				tokens = append(tokens, Token{Kind: TokenTrimTrailing, Text: ":.", Start: offset + start, End: offset + i + 2})
+				i += 2
+			} else {
+				tokens = append(tokens, Token{Kind: TokenColon, Text: ":", Start: offset + start, End: offset + i + 1})
+				i++
+			}
 		case '!':
 			tokens = append(tokens, Token{Kind: TokenBang, Text: "!", Start: offset + start, End: offset + i + 1})
 			i++
@@ -272,11 +280,19 @@ func Tokenize(input string) ([]Token, error) {
 			}
 		default:
 			switch {
+			case ch == '.' && i+1 < n && s[i+1] == ':':
+				if i+2 < n && s[i+2] == '.' {
+					tokens = append(tokens, Token{Kind: TokenTrimBoth, Text: ".:.", Start: offset + start, End: offset + i + 3})
+					i += 3
+				} else {
+					tokens = append(tokens, Token{Kind: TokenTrimLeading, Text: ".:", Start: offset + start, End: offset + i + 2})
+					i += 2
+				}
 			case isDigit(ch) || (ch == '.' && i+1 < n && isDigit(s[i+1])):
 				for i < n && isDigit(s[i]) {
 					i++
 				}
-				if i < n && s[i] == '.' {
+				if i < n && s[i] == '.' && (i+1 >= n || s[i+1] != ':') {
 					i++
 					for i < n && isDigit(s[i]) {
 						i++
@@ -306,6 +322,10 @@ func Tokenize(input string) ([]Token, error) {
 				tokens = append(tokens, Token{Kind: TokenNumber, Text: numText, Start: offset + start, End: offset + i})
 			case isIdentStart(ch):
 				for i < n && isIdentPart(s[i]) {
+					// Do not consume the dot of a trim-range operator (.: or .:.) into a cell/column ref.
+					if s[i] == '.' && i+1 < n && s[i+1] == ':' {
+						break
+					}
 					i++
 				}
 				tokens = append(tokens, Token{Kind: TokenIdent, Text: s[start:i], Start: offset + start, End: offset + i})

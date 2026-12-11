@@ -97,6 +97,11 @@ func NewDefaultRegistry() *Registry {
 	registerOfficeComplete(r)
 	registerExcel365Wave5(r)
 	registerExcelPopular(r)
+	registerExcelGaps(r)
+	registerExcelGaps2(r)
+	registerExcelGaps2Stats(r)
+	registerExcelGaps2Info(r)
+	registerExcelGaps2RU(r)
 	return r
 }
 

@@ -1,4 +1,12 @@
 import type { ImageSpec } from "../bridge/types";
+import {
+  DEFAULT_OVERLAY_VIEWPORT,
+  overlayClipInset,
+  type OverlayViewport,
+  type Rect,
+  screenToSheet,
+  sheetToScreen
+} from "../grid/ViewportCache";
 
 export interface ImageOverlayCallbacks {
   onDelete(imageId: string): void;
@@ -9,24 +17,47 @@ export class ImageOverlay {
   private readonly host: HTMLElement;
   private readonly cb: ImageOverlayCallbacks;
   private readonly layer: HTMLDivElement;
+  private vp: OverlayViewport = DEFAULT_OVERLAY_VIEWPORT;
+  private mounted: Array<{ el: HTMLDivElement; sheet: Rect }> = [];
 
   constructor(host: HTMLElement, cb: ImageOverlayCallbacks) {
     this.host = host;
     this.cb = cb;
     this.layer = document.createElement("div");
     this.layer.className = "og-image-layer";
+    this.layer.style.clipPath = overlayClipInset(this.vp);
     this.host.appendChild(this.layer);
+  }
+
+  setViewport(vp: OverlayViewport): void {
+    this.vp = vp;
+    this.layer.style.clipPath = overlayClipInset(vp);
+    for (const item of this.mounted) {
+      const s = sheetToScreen(vp, item.sheet);
+      item.el.style.left = `${String(s.x)}px`;
+      item.el.style.top = `${String(s.y)}px`;
+      item.el.style.width = `${String(s.w)}px`;
+      item.el.style.height = `${String(s.h)}px`;
+    }
   }
 
   renderImages(images: ImageSpec[]): void {
     this.layer.innerHTML = "";
+    this.mounted = [];
     for (const imgSpec of images) {
       const card = document.createElement("div");
       card.className = "og-image-card";
-      card.style.left = `${String(imgSpec.x)}px`;
-      card.style.top = `${String(imgSpec.y)}px`;
-      card.style.width = `${String(imgSpec.width)}px`;
-      card.style.height = `${String(imgSpec.height)}px`;
+      const sheet: Rect = { x: imgSpec.x, y: imgSpec.y, w: imgSpec.width, h: imgSpec.height };
+      this.mounted.push({ el: card, sheet });
+
+      const applyScreen = (): void => {
+        const s = sheetToScreen(this.vp, sheet);
+        card.style.left = `${String(s.x)}px`;
+        card.style.top = `${String(s.y)}px`;
+        card.style.width = `${String(s.w)}px`;
+        card.style.height = `${String(s.h)}px`;
+      };
+      applyScreen();
 
       const bar = document.createElement("div");
       bar.className = "og-image-bar";
@@ -58,22 +89,26 @@ export class ImageOverlay {
         e.preventDefault();
         const startX = e.clientX;
         const startY = e.clientY;
-        const origLeft = parseFloat(card.style.left) || imgSpec.x;
-        const origTop = parseFloat(card.style.top) || imgSpec.y;
+        const orig = sheetToScreen(this.vp, sheet);
         const onMove = (ev: MouseEvent): void => {
-          card.style.left = `${String(Math.max(56, origLeft + (ev.clientX - startX)))}px`;
-          card.style.top = `${String(Math.max(28, origTop + (ev.clientY - startY)))}px`;
+          card.style.left = `${String(orig.x + (ev.clientX - startX))}px`;
+          card.style.top = `${String(orig.y + (ev.clientY - startY))}px`;
         };
         const onUp = (): void => {
           window.removeEventListener("mousemove", onMove);
           window.removeEventListener("mouseup", onUp);
-          this.cb.onGeometryChange(
-            imgSpec.id,
-            parseFloat(card.style.left) || origLeft,
-            parseFloat(card.style.top) || origTop,
-            parseFloat(card.style.width) || imgSpec.width,
-            parseFloat(card.style.height) || imgSpec.height
-          );
+          const next = screenToSheet(this.vp, {
+            x: parseFloat(card.style.left) || orig.x,
+            y: parseFloat(card.style.top) || orig.y,
+            w: parseFloat(card.style.width) || orig.w,
+            h: parseFloat(card.style.height) || orig.h
+          });
+          sheet.x = next.x;
+          sheet.y = next.y;
+          sheet.w = Math.max(48, next.w);
+          sheet.h = Math.max(48, next.h);
+          applyScreen();
+          this.cb.onGeometryChange(imgSpec.id, sheet.x, sheet.y, sheet.w, sheet.h);
         };
         window.addEventListener("mousemove", onMove);
         window.addEventListener("mouseup", onUp);
@@ -86,22 +121,28 @@ export class ImageOverlay {
         e.stopPropagation();
         const startX = e.clientX;
         const startY = e.clientY;
-        const origW = parseFloat(card.style.width) || imgSpec.width;
-        const origH = parseFloat(card.style.height) || imgSpec.height;
+        const orig = sheetToScreen(this.vp, sheet);
+        const minW = 60 * (this.vp.zoom || 1);
+        const minH = 48 * (this.vp.zoom || 1);
         const onMove = (ev: MouseEvent): void => {
-          card.style.width = `${String(Math.max(60, origW + (ev.clientX - startX)))}px`;
-          card.style.height = `${String(Math.max(48, origH + (ev.clientY - startY)))}px`;
+          card.style.width = `${String(Math.max(minW, orig.w + (ev.clientX - startX)))}px`;
+          card.style.height = `${String(Math.max(minH, orig.h + (ev.clientY - startY)))}px`;
         };
         const onUp = (): void => {
           window.removeEventListener("mousemove", onMove);
           window.removeEventListener("mouseup", onUp);
-          this.cb.onGeometryChange(
-            imgSpec.id,
-            parseFloat(card.style.left) || imgSpec.x,
-            parseFloat(card.style.top) || imgSpec.y,
-            parseFloat(card.style.width) || origW,
-            parseFloat(card.style.height) || origH
-          );
+          const next = screenToSheet(this.vp, {
+            x: parseFloat(card.style.left) || orig.x,
+            y: parseFloat(card.style.top) || orig.y,
+            w: parseFloat(card.style.width) || orig.w,
+            h: parseFloat(card.style.height) || orig.h
+          });
+          sheet.x = next.x;
+          sheet.y = next.y;
+          sheet.w = Math.max(48, next.w);
+          sheet.h = Math.max(48, next.h);
+          applyScreen();
+          this.cb.onGeometryChange(imgSpec.id, sheet.x, sheet.y, sheet.w, sheet.h);
         };
         window.addEventListener("mousemove", onMove);
         window.addEventListener("mouseup", onUp);

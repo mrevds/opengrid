@@ -23,6 +23,7 @@ func (a *App) NewWorkbook() dto.MutationResponse {
 	a.wb = workbook.New()
 	a.engine = dag.NewEngine(nil)
 	a.wb.Recalc = a.engine
+	a.applyNewWorkbookSettingsLocked()
 	a.history.Reset()
 	return a.mutationRespLocked(a.wb.ActiveSheetID, true)
 }
@@ -78,6 +79,7 @@ func (a *App) OpenFile(path string) (dto.MutationResponse, error) {
 	a.wb = loaded
 	a.engine = eng
 	a.history.Reset()
+	a.onWorkbookLoadedLocked()
 	return a.mutationRespLocked(a.wb.ActiveSheetID, true), nil
 }
 
@@ -120,6 +122,7 @@ func (a *App) SaveFile(path string) (dto.MutationResponse, error) {
 		if ext != ".xlsx" {
 			target += ".xlsx"
 		}
+		a.wb.Author = a.settings.UserName
 		if err := xlsxio.WriteFileAtomic(target, a.wb); err != nil {
 			return dto.MutationResponse{}, err
 		}
@@ -133,6 +136,7 @@ func (a *App) SaveFile(path string) (dto.MutationResponse, error) {
 	}
 
 	a.wb.FilePath = target
+	a.touchRecentLocked(target)
 	a.history.MarkSaved()
 	_ = a.autosave.ClearSnapshot(target)
 	if prevPath != target {
@@ -147,7 +151,8 @@ func (a *App) OpenFileDialog() (dto.MutationResponse, error) {
 		return dto.MutationResponse{}, fmt.Errorf("app: desktop runtime not initialized")
 	}
 	selected, err := wailsruntime.OpenFileDialog(a.ctx, wailsruntime.OpenDialogOptions{
-		Title: "Открыть таблицу",
+		DefaultDirectory: a.dialogDir(),
+		Title:            "Открыть таблицу",
 		Filters: []wailsruntime.FileFilter{
 			{DisplayName: "Таблицы (*.xlsx, *.csv, *.tsv)", Pattern: "*.xlsx;*.csv;*.tsv"},
 			{DisplayName: "Книга Excel (*.xlsx)", Pattern: "*.xlsx"},
@@ -175,8 +180,9 @@ func (a *App) SaveFileDialog() (dto.MutationResponse, error) {
 	a.mu.RUnlock()
 
 	selected, err := wailsruntime.SaveFileDialog(a.ctx, wailsruntime.SaveDialogOptions{
-		Title:           "Сохранить таблицу",
-		DefaultFilename: defaultName,
+		DefaultDirectory: a.dialogDir(),
+		Title:            "Сохранить таблицу",
+		DefaultFilename:  defaultName,
 		Filters: []wailsruntime.FileFilter{
 			{DisplayName: "Книга Excel (*.xlsx)", Pattern: "*.xlsx"},
 			{DisplayName: "CSV UTF-8 (*.csv)", Pattern: "*.csv"},
@@ -213,5 +219,5 @@ func (a *App) SaveFileDialog() (dto.MutationResponse, error) {
 func (a *App) GetWorkbookMetaAsMutation() dto.MutationResponse {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	return a.mutationRespLocked(a.wb.ActiveSheetID, false)
+	return a.mutationRespNoRecalcLocked(a.wb.ActiveSheetID, false)
 }

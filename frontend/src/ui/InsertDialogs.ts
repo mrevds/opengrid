@@ -1,6 +1,6 @@
 // Dialogs of the Insert tab: header & footer editor and the symbol picker.
 
-function modalShell(titleText: string): {
+export function modalShell(titleText: string): {
   backdrop: HTMLDivElement;
   body: HTMLDivElement;
   footer: HTMLDivElement;
@@ -44,7 +44,7 @@ function modalShell(titleText: string): {
   return { backdrop, body, footer, close };
 }
 
-function button(label: string, cls: string, onClick: () => void): HTMLButtonElement {
+export function button(label: string, cls: string, onClick: () => void): HTMLButtonElement {
   const b = document.createElement("button");
   b.type = "button";
   b.className = cls;

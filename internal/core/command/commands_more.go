@@ -16,8 +16,10 @@ type SortRangeCommand struct {
 	Specs     []query.SortSpec
 	HasHeader bool
 
-	before   []storage.CellSnapshot
-	captured bool
+	before           []storage.CellSnapshot
+	beforeComments   map[coord.CellRef]string
+	beforeHyperlinks map[coord.CellRef]string
+	captured         bool
 }
 
 // Label describes the sort step.
@@ -31,10 +33,18 @@ func (c *SortRangeCommand) Do(wb *workbook.Workbook) (ChangeSet, error) {
 	}
 	norm := c.Range.Normalize()
 	if !c.captured {
+		c.beforeComments = make(map[coord.CellRef]string)
+		c.beforeHyperlinks = make(map[coord.CellRef]string)
 		for r := norm.Start.Row; r <= norm.End.Row; r++ {
 			for col := norm.Start.Col; col <= norm.End.Col; col++ {
 				ref := coord.CellRef{Row: r, Col: col}
 				c.before = append(c.before, storage.CellSnapshot{Ref: ref, Rec: sh.Grid.GetRecord(ref)})
+				if cm, ok := sh.Comments[ref]; ok {
+					c.beforeComments[ref] = cm
+				}
+				if hl, ok := sh.Hyperlinks[ref]; ok {
+					c.beforeHyperlinks[ref] = hl
+				}
 			}
 		}
 		c.captured = true
@@ -46,7 +56,7 @@ func (c *SortRangeCommand) Do(wb *workbook.Workbook) (ChangeSet, error) {
 	return ChangeSet{SheetID: c.SheetID, FullViewport: true}, nil
 }
 
-// Undo restores the exact pre-sort cell order.
+// Undo restores the exact pre-sort cell order, comments, and hyperlinks.
 func (c *SortRangeCommand) Undo(wb *workbook.Workbook) (ChangeSet, error) {
 	sh, err := wb.SheetByID(c.SheetID)
 	if err != nil {
@@ -54,6 +64,16 @@ func (c *SortRangeCommand) Undo(wb *workbook.Workbook) (ChangeSet, error) {
 	}
 	for _, snap := range c.before {
 		sh.Grid.SetRecord(snap.Ref, snap.Rec)
+		if cm, ok := c.beforeComments[snap.Ref]; ok {
+			sh.Comments[snap.Ref] = cm
+		} else {
+			delete(sh.Comments, snap.Ref)
+		}
+		if hl, ok := c.beforeHyperlinks[snap.Ref]; ok {
+			sh.Hyperlinks[snap.Ref] = hl
+		} else {
+			delete(sh.Hyperlinks, snap.Ref)
+		}
 	}
 	sh.Touch()
 	if wb.Recalc != nil {
@@ -209,6 +229,7 @@ func (c *DuplicateSheetCommand) Do(wb *workbook.Workbook) (ChangeSet, error) {
 	dst.Images = append([]workbook.ImageSpec(nil), src.Images...)
 	dst.Shapes = append([]workbook.ShapeSpec(nil), src.Shapes...)
 	dst.PageHF = src.PageHF
+	dst.PageSetup = src.PageSetup.Clone()
 	for ref, sp := range src.Sparklines {
 		dst.Sparklines[ref] = sp
 	}

@@ -30,6 +30,9 @@ type WorkbookMeta struct {
 	RedoLabel     string     `json:"redoLabel"`
 	AutoRecalc    bool       `json:"autoRecalc"`
 	IterativeCalc bool       `json:"iterativeCalc"`
+	// Workbook default ("Normal") font, used for cells without their own font.
+	DefaultFontFamily string  `json:"defaultFontFamily"`
+	DefaultFontSize   float32 `json:"defaultFontSize"`
 }
 
 // ViewportRequest requests visible cells and layout geometry for a rectangular viewport.
@@ -202,6 +205,58 @@ type SQLQueryResponse struct {
 	Meta       WorkbookMeta `json:"meta"`
 }
 
+// FlashFillResponse reports how many cells Flash Fill wrote.
+type FlashFillResponse struct {
+	Mutation MutationResponse `json:"mutation"`
+	Filled   int              `json:"filled"`
+}
+
+// AdvancedFilterRequest describes Data → Advanced filter. Ranges are A1 references; CopyTo empty
+// filters the list in place.
+type AdvancedFilterRequest struct {
+	ListRange     string `json:"listRange"`
+	CriteriaRange string `json:"criteriaRange"`
+	CopyTo        string `json:"copyTo"`
+	Unique        bool   `json:"unique"`
+}
+
+// AdvancedFilterResponse reports how many records passed the filter.
+type AdvancedFilterResponse struct {
+	Mutation MutationResponse `json:"mutation"`
+	Matched  int              `json:"matched"`
+}
+
+// ConsolidateRequest describes Data → Consolidate. Func is SUM, AVERAGE, COUNT, MAX or MIN.
+type ConsolidateRequest struct {
+	Sources []string `json:"sources"`
+	Dest    string   `json:"dest"`
+	Func    string   `json:"func"`
+	TopRow  bool     `json:"topRow"`
+	LeftCol bool     `json:"leftCol"`
+	Links   bool     `json:"links"`
+}
+
+// ScenarioCellDTO is one changing cell of a scenario (A1 address and input text).
+type ScenarioCellDTO struct {
+	Ref   string `json:"ref"`
+	Value string `json:"value"`
+}
+
+// ScenarioDTO is a scenario shown in the Scenario Manager.
+type ScenarioDTO struct {
+	Name    string            `json:"name"`
+	Comment string            `json:"comment"`
+	Cells   []ScenarioCellDTO `json:"cells"`
+}
+
+// ScenarioInput adds or edits a scenario. Values may be empty to take the cells' current values.
+type ScenarioInput struct {
+	Name          string   `json:"name"`
+	Comment       string   `json:"comment"`
+	ChangingCells string   `json:"changingCells"`
+	Values        []string `json:"values"`
+}
+
 // MacroResponse returns execution summary and updated workbook metadata.
 type MacroResponse struct {
 	CommandsApplied int          `json:"commandsApplied"`
@@ -229,4 +284,211 @@ type SlicerView struct {
 type SheetObjects struct {
 	Shapes  []workbook.ShapeSpec `json:"shapes"`
 	Slicers []SlicerView         `json:"slicers"`
+}
+
+// PivotPreview is a pivot table computed but not inserted, for the "Recommended PivotTables" dialog.
+type PivotPreview struct {
+	Headers   []string   `json:"headers"`
+	Rows      [][]string `json:"rows"`
+	TotalRows int        `json:"totalRows"`
+	// What a pivot chart of it would plot: body rows without Grand Total.
+	Categories []string        `json:"categories"`
+	Series     []PreviewSeries `json:"series"`
+}
+
+// PreviewSeries is one plotted series of a PivotPreview.
+type PreviewSeries struct {
+	Name   string    `json:"name"`
+	Values []float64 `json:"values"`
+}
+
+// FormulaPreview is the non-mutating evaluation result shown in the Insert Function Wizard.
+type FormulaPreview struct {
+	Value    string `json:"value"`
+	IsError  bool   `json:"isError"`
+	ErrorMsg string `json:"errorMsg,omitempty"`
+}
+
+// WatchItemDTO represents one live-evaluated row inside the Watch Window ("Окно контрольного значения").
+type WatchItemDTO struct {
+	ID        string `json:"id"`
+	SheetID   string `json:"sheetId"`
+	SheetName string `json:"sheetName"`
+	Row       int32  `json:"row"`
+	Col       int32  `json:"col"`
+	Addr      string `json:"addr"`
+	Name      string `json:"name,omitempty"`
+	Value     string `json:"value"`
+	Formula   string `json:"formula,omitempty"`
+}
+
+// AboutInfo is shown in File → About.
+type AboutInfo struct {
+	Name      string `json:"name"`
+	Version   string `json:"version"`
+	Developer string `json:"developer"`
+	RepoURL   string `json:"repoUrl"`
+}
+
+// RecentFileDTO is one entry of the File page's recent list.
+type RecentFileDTO struct {
+	Path     string `json:"path"`
+	Name     string `json:"name"`
+	Folder   string `json:"folder"`
+	OpenedAt string `json:"openedAt"` // RFC 3339
+	Missing  bool   `json:"missing"`  // the file no longer exists
+}
+
+// WorkbookInfo describes the open workbook on the File page.
+type WorkbookInfo struct {
+	Name           string `json:"name"`
+	Path           string `json:"path"`
+	Sheets         int    `json:"sheets"`
+	Cells          int64  `json:"cells"`
+	SizeBytes      int64  `json:"sizeBytes"`
+	ModifiedAt     string `json:"modifiedAt"`
+	Creator        string `json:"creator"`
+	LastModifiedBy string `json:"lastModifiedBy"`
+	Dirty          bool   `json:"dirty"`
+}
+
+// ForecastRequest configures Data → Forecast Sheet.
+type ForecastRequest struct {
+	TimelineRange   string  `json:"timelineRange"`
+	ValuesRange     string  `json:"valuesRange"`
+	Horizon         int     `json:"horizon"`         // Number of future periods (>= 1, default 6)
+	IncludeConfInt  bool    `json:"includeConfInt"`  // Add lower & upper confidence interval columns
+	ConfidenceLevel float64 `json:"confidenceLevel"` // In (0, 1), default 0.95
+	Seasonality     int     `json:"seasonality"`     // 1 = auto, 0 = none, >= 2 = manual period
+	DataCompletion  int     `json:"dataCompletion"`  // 1 = interpolate, 0 = fill missing with zeros
+	Aggregation     int     `json:"aggregation"`     // 1..7 (AVERAGE, COUNT, COUNTA, MAX, MEDIAN, MIN, SUM)
+	ChartType       string  `json:"chartType"`       // "line" (default) or "column"
+	IncludeStats    bool    `json:"includeStats"`    // Add FORECAST.ETS.STAT table
+}
+
+// ForecastPreview returns a live chart preview and detected timeline metadata without mutating the workbook.
+type ForecastPreview struct {
+	Chart        analysis.ChartData `json:"chart"`
+	HistoryCount int                `json:"historyCount"`
+	StepLabel    string             `json:"stepLabel"`
+	EndLabel     string             `json:"endLabel"`
+	Seasonality  int                `json:"seasonality"`
+}
+
+// SolverConstraintDTO defines one constraint row in Data → Solver.
+type SolverConstraintDTO struct {
+	CellRef string `json:"cellRef"` // LHS cell or range (e.g. "C5" or "B2:B4")
+	Op      string `json:"op"`      // "<=", ">=", "=", "int", "bin"
+	RHS     string `json:"rhs"`     // Constant ("100") or cell/range ref ("D5"); ignored for int/bin
+}
+
+// SolverRequest configures Data → Solver (Поиск решения).
+type SolverRequest struct {
+	ObjectiveCell string                `json:"objectiveCell"`
+	Goal          string                `json:"goal"` // "max", "min", "value"
+	TargetValue   float64               `json:"targetValue"`
+	ChangingCells string                `json:"changingCells"`
+	Constraints   []SolverConstraintDTO `json:"constraints"`
+	NonNegative   bool                  `json:"nonNegative"`
+	Method        string                `json:"method"` // "auto", "simplex", "nonlinear"
+	MaxIter       int                   `json:"maxIter"`
+	CreateReport  bool                  `json:"createReport"`
+}
+
+// SolverVarResultDTO summarizes one decision variable before and after solving.
+type SolverVarResultDTO struct {
+	Ref      string  `json:"ref"`
+	Original float64 `json:"original"`
+	Final    float64 `json:"final"`
+	VarType  string  `json:"varType"` // "Непрерывная", "Целая", "Бинарная"
+}
+
+// SolverConstraintResultDTO summarizes one expanded constraint at the final point.
+type SolverConstraintResultDTO struct {
+	CellRef   string  `json:"cellRef"`
+	Op        string  `json:"op"`
+	RHS       string  `json:"rhs"`
+	Value     float64 `json:"value"`
+	RHSValue  float64 `json:"rhsValue"`
+	Status    string  `json:"status"` // "Связанное", "Не связанное", "Нарушено"
+	Slack     float64 `json:"slack"`
+	Satisfied bool    `json:"satisfied"`
+}
+
+// SolverResponse returns the outcome of RunSolver and the workbook mutation (when committed).
+type SolverResponse struct {
+	Mutation        MutationResponse            `json:"mutation"`
+	Status          string                      `json:"status"`
+	Message         string                      `json:"message"`
+	MethodUsed      string                      `json:"methodUsed"`
+	Iterations      int                         `json:"iterations"`
+	OriginalObj     float64                     `json:"originalObj"`
+	FinalObj        float64                     `json:"finalObj"`
+	Variables       []SolverVarResultDTO        `json:"variables"`
+	Constraints     []SolverConstraintResultDTO `json:"constraints"`
+	ReportSheetID   string                      `json:"reportSheetId,omitempty"`
+	ReportSheetName string                      `json:"reportSheetName,omitempty"`
+}
+
+// CSVWizardOptions configures Data → Import CSV Wizard.
+type CSVWizardOptions struct {
+	Path        string   `json:"path"`
+	Encoding    string   `json:"encoding"`    // "auto", "utf-8", "windows-1251", "cp866"
+	Delimiter   string   `json:"delimiter"`   // "auto", ",", ";", "\t", "|", or single char
+	SkipRows    int      `json:"skipRows"`    // initial raw lines to skip
+	DecimalSep  string   `json:"decimalSep"`  // "auto", ",", "."
+	HasHeader   bool     `json:"hasHeader"`   // first row after SkipRows is headers
+	ColumnTypes []string `json:"columnTypes"` // per-column: "auto", "text", "number", "date", "skip"
+	Destination string   `json:"destination"` // "newSheet" (default) or "activeCell"
+	StartRow    int32    `json:"startRow"`
+	StartCol    int32    `json:"startCol"`
+	SheetName   string   `json:"sheetName,omitempty"`
+}
+
+// CSVPreviewResponse returns a live decoded preview for the CSV Import Wizard.
+type CSVPreviewResponse struct {
+	Path              string     `json:"path"`
+	FileName          string     `json:"fileName"`
+	DetectedEncoding  string     `json:"detectedEncoding"`
+	DetectedDelimiter string     `json:"detectedDelimiter"`
+	TotalRows         int        `json:"totalRows"`
+	NumCols           int        `json:"numCols"`
+	SuggestedTypes    []string   `json:"suggestedTypes"`
+	Rows              [][]string `json:"rows"`
+	RawRows           [][]string `json:"rawRows"`
+}
+
+// CSVImportResponse returns the workbook mutation and imported dimensions.
+type CSVImportResponse struct {
+	Mutation     MutationResponse `json:"mutation"`
+	RowsImported int              `json:"rowsImported"`
+	ColsImported int              `json:"colsImported"`
+	SheetName    string           `json:"sheetName"`
+}
+
+// FuzzyDedupRequest configures fuzzy duplicate removal on a range.
+type FuzzyDedupRequest struct {
+	R1           int32   `json:"r1"`
+	C1           int32   `json:"c1"`
+	R2           int32   `json:"r2"`
+	C2           int32   `json:"c2"`
+	HasHeader    bool    `json:"hasHeader"`
+	Threshold    float64 `json:"threshold"`    // 0..1 (e.g. 0.85)
+	NormalizeOrg bool    `json:"normalizeOrg"` // strip ООО/АО/ИП, quotes, ё→е
+}
+
+// FuzzyDedupResponse returns the workbook mutation and count of removed duplicate rows.
+type FuzzyDedupResponse struct {
+	Mutation MutationResponse `json:"mutation"`
+	Removed  int              `json:"removed"`
+}
+
+// FuzzyJoinRequest configures a fuzzy INNER/LEFT JOIN between two sheets.
+type FuzzyJoinRequest struct {
+	RightSheetID string  `json:"rightSheetId"`
+	LeftKey      string  `json:"leftKey"`
+	RightKey     string  `json:"rightKey"`
+	JoinType     string  `json:"joinType"`     // "inner" or "left"
+	Threshold    float64 `json:"threshold"`    // 0..1 (e.g. 0.85)
+	NormalizeOrg bool    `json:"normalizeOrg"` // strip ООО/АО/ИП, quotes, ё→е
 }

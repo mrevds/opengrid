@@ -29,6 +29,8 @@ export interface WorkbookMeta {
   redoLabel: string;
   autoRecalc: boolean;
   iterativeCalc?: boolean;
+  defaultFontFamily?: string;
+  defaultFontSize?: number;
 }
 
 export interface ViewportRequest {
@@ -180,6 +182,180 @@ export interface MutationResponse {
   fullViewport: boolean;
 }
 
+export interface AdvancedFilterRequest {
+  listRange: string;
+  criteriaRange: string;
+  copyTo: string;
+  unique: boolean;
+}
+
+export interface ScenarioCellDTO {
+  ref: string;
+  value: string;
+}
+
+export interface ScenarioDTO {
+  name: string;
+  comment: string;
+  cells: ScenarioCellDTO[] | null;
+}
+
+export interface ScenarioInput {
+  name: string;
+  comment: string;
+  changingCells: string;
+  values: string[];
+}
+
+export interface ConsolidateRequest {
+  sources: string[];
+  dest: string;
+  func: string;
+  topRow: boolean;
+  leftCol: boolean;
+  links: boolean;
+}
+
+export interface ForecastRequest {
+  timelineRange: string;
+  valuesRange: string;
+  horizon: number;
+  includeConfInt: boolean;
+  confidenceLevel: number;
+  seasonality: number;
+  dataCompletion: number;
+  aggregation: number;
+  chartType: "line" | "column";
+  includeStats: boolean;
+}
+
+export interface ForecastPreview {
+  chart: ChartData;
+  historyCount: number;
+  stepLabel: string;
+  endLabel: string;
+  seasonality: number;
+}
+
+export interface SolverConstraintDTO {
+  cellRef: string;
+  op: "<=" | ">=" | "=" | "int" | "bin";
+  rhs: string;
+}
+
+export interface SolverRequest {
+  objectiveCell: string;
+  goal: "max" | "min" | "value";
+  targetValue: number;
+  changingCells: string;
+  constraints: SolverConstraintDTO[];
+  nonNegative: boolean;
+  method: "auto" | "simplex" | "nonlinear";
+  maxIter?: number;
+  createReport: boolean;
+}
+
+export interface SolverVarResultDTO {
+  ref: string;
+  original: number;
+  final: number;
+  varType: string;
+}
+
+export interface SolverConstraintResultDTO {
+  cellRef: string;
+  op: string;
+  rhs: string;
+  value: number;
+  rhsValue: number;
+  status: string;
+  slack: number;
+  satisfied: boolean;
+}
+
+export interface SolverResponse {
+  mutation: MutationResponse;
+  status: "optimal" | "feasible" | "infeasible" | "unbounded" | "nonlinear" | "error";
+  message: string;
+  methodUsed: string;
+  iterations: number;
+  originalObj: number;
+  finalObj: number;
+  variables: SolverVarResultDTO[];
+  constraints: SolverConstraintResultDTO[];
+  reportSheetId?: string;
+  reportSheetName?: string;
+}
+
+export type CSVColumnType = "auto" | "text" | "number" | "date" | "skip";
+
+export interface CSVWizardOptions {
+  path: string;
+  encoding: "auto" | "utf-8" | "windows-1251" | "cp866";
+  delimiter: string;
+  skipRows: number;
+  decimalSep: "auto" | "," | ".";
+  hasHeader: boolean;
+  columnTypes: CSVColumnType[];
+  destination: "newSheet" | "activeCell";
+  startRow: number;
+  startCol: number;
+  sheetName?: string;
+}
+
+export interface CSVPreviewResponse {
+  path: string;
+  fileName: string;
+  detectedEncoding: string;
+  detectedDelimiter: string;
+  totalRows: number;
+  numCols: number;
+  suggestedTypes: CSVColumnType[];
+  rows: string[][];
+  rawRows: string[][];
+}
+
+export interface CSVImportResponse {
+  mutation: MutationResponse;
+  rowsImported: number;
+  colsImported: number;
+  sheetName: string;
+}
+
+export interface FuzzyDedupRequest {
+  r1: number;
+  c1: number;
+  r2: number;
+  c2: number;
+  hasHeader: boolean;
+  threshold: number;
+  normalizeOrg: boolean;
+}
+
+export interface FuzzyDedupResponse {
+  mutation: MutationResponse;
+  removed: number;
+}
+
+export interface FuzzyJoinRequest {
+  rightSheetId: string;
+  leftKey: string;
+  rightKey: string;
+  joinType: string;
+  threshold: number;
+  normalizeOrg: boolean;
+}
+
+export interface AdvancedFilterResponse {
+  mutation: MutationResponse;
+  matched: number;
+}
+
+export interface FlashFillResponse {
+  mutation: MutationResponse;
+  filled: number;
+}
+
 export interface SelectionStats {
   count: number;
   numCount: number;
@@ -303,6 +479,7 @@ export interface ChartSpec {
 export interface ChartSeries {
   name: string;
   values: number[];
+  missing?: boolean[];
 }
 
 export interface ChartData {
@@ -359,7 +536,34 @@ export interface PivotSuggestion {
   dateGroup: string;
 }
 
-export type ShapeKind = "textbox" | "rect" | "roundRect" | "ellipse" | "rightArrow" | "line";
+export type ShapeKind =
+  | "textbox"
+  | "rect"
+  | "roundRect"
+  | "ellipse"
+  | "rightArrow"
+  | "line"
+  | "triangle"
+  | "rtTriangle"
+  | "diamond"
+  | "pentagon"
+  | "hexagon"
+  | "octagon"
+  | "parallelogram"
+  | "trapezoid"
+  | "star5"
+  | "plus"
+  | "can"
+  | "frame"
+  | "leftArrow"
+  | "upArrow"
+  | "downArrow"
+  | "leftRightArrow"
+  | "chevron"
+  | "homePlate"
+  | "wedgeRectCallout"
+  | "wedgeRoundRectCallout"
+  | "wedgeEllipseCallout";
 
 export interface ShapeSpec {
   id: string;
@@ -415,4 +619,148 @@ export interface SheetObjects {
 export interface PageHeaderFooter {
   header?: string;
   footer?: string;
+}
+
+export interface PivotPreview {
+  headers: string[];
+  rows: string[][];
+  totalRows: number;
+  categories: string[];
+  series: ChartSeries[];
+}
+
+export interface PageMargins {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+  header: number;
+  footer: number;
+}
+
+/** Print layout of a sheet (Page Layout tab). Margins are in inches, as in .xlsx. */
+export interface PageSetup {
+  custom: boolean;
+  landscape: boolean;
+  paper: string;
+  margins: PageMargins;
+  scale: number;
+  fitToPage: boolean;
+  fitWidth: number;
+  fitHeight: number;
+  printArea?: RangeRefJSON | null;
+  titleRows?: [number, number] | null;
+  titleCols?: [number, number] | null;
+  printGridlines: boolean;
+  printHeadings: boolean;
+  centerH: boolean;
+  centerV: boolean;
+  rowBreaks: number[];
+  colBreaks: number[];
+}
+
+export interface SubtotalField {
+  offset: number;
+  header: string;
+  numeric: boolean;
+}
+
+export interface FormulaPreview {
+  value: string;
+  isError: boolean;
+  errorMsg?: string;
+}
+
+export interface EvalStep {
+  formula: string;
+  highlightStart: number;
+  highlightEnd: number;
+  subExpr: string;
+  result: string;
+  isError: boolean;
+}
+
+export type FormulaIssueKind = "error" | "number_as_text" | "inconsistent_formula" | "empty_ref";
+
+export interface FormulaIssue {
+  sheetId: string;
+  row: number;
+  col: number;
+  addr: string;
+  kind: FormulaIssueKind;
+  title: string;
+  detail: string;
+  formula?: string;
+  value: string;
+}
+
+export interface WatchItemDTO {
+  id: string;
+  sheetId: string;
+  sheetName: string;
+  row: number;
+  col: number;
+  addr: string;
+  name?: string;
+  value: string;
+  formula?: string;
+}
+
+export type EnterMove = "down" | "right" | "up" | "left" | "none";
+
+export type ThemeMode = "light" | "dark" | "system";
+
+export interface UserSettings {
+  // General
+  userName: string;
+  theme: ThemeMode;
+  palette: string;
+  fontFamily: string;
+  fontSize: number;
+  newSheetCount: number;
+  // Formulas
+  manualCalc: boolean;
+  iterative: boolean;
+  maxIterations: number;
+  maxChange: number;
+  formulaAutocomplete: boolean;
+  // Editing
+  enterMove: EnterMove;
+  // View
+  showFormulaBar: boolean;
+  showStatusBar: boolean;
+  showGridlines: boolean;
+  defaultZoom: number;
+  // Saving
+  autoSave: boolean;
+  autoSaveMinutes: number;
+  defaultFolder: string;
+  recentLimit: number;
+}
+
+export interface RecentFile {
+  path: string;
+  name: string;
+  folder: string;
+  openedAt: string;
+  missing: boolean;
+}
+
+export interface WorkbookInfo {
+  name: string;
+  path: string;
+  sheets: number;
+  cells: number;
+  sizeBytes: number;
+  modifiedAt: string;
+  creator: string;
+  lastModifiedBy: string;
+  dirty: boolean;
+}
+
+export interface AboutInfo {
+  name: string;
+  version: string;
+  developer: string;
+  repoUrl: string;
 }

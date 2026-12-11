@@ -6,16 +6,39 @@ import type {
   ChartSpec,
   ChartSuggestion,
   PageHeaderFooter,
+  PageSetup,
+  SubtotalField,
   PivotSuggestion,
   SheetObjects,
   ShapeSpec,
   ClipboardPayload,
   DefinedNameDTO,
+  EvalStep,
   FindMatchDTO,
+  FormulaIssue,
+  FormulaPreview,
   GoalSeekResult,
   MacroResponse,
   MergeDTO,
   MutationResponse,
+  FlashFillResponse,
+  AdvancedFilterRequest,
+  AdvancedFilterResponse,
+  ConsolidateRequest,
+  ScenarioDTO,
+  ScenarioCellDTO,
+  ScenarioInput,
+  ForecastRequest,
+  ForecastPreview,
+  SolverRequest,
+  SolverResponse,
+  CSVWizardOptions,
+  CSVPreviewResponse,
+  CSVImportResponse,
+  FuzzyDedupRequest,
+  FuzzyDedupResponse,
+  FuzzyJoinRequest,
+  PivotPreview,
   PivotRequest,
   PlatformInfo,
   PrintOptions,
@@ -27,11 +50,27 @@ import type {
   ValidationRule,
   ViewportRequest,
   ViewportResponse,
-  WorkbookMeta
+  WatchItemDTO,
+  WorkbookMeta,
+  UserSettings,
+  AboutInfo,
+  RecentFile,
+  WorkbookInfo
 } from "./types";
 
 interface WailsAppBinding {
   GetPlatformInfo(): Promise<PlatformInfo>;
+  GetSettings(): Promise<UserSettings>;
+  SaveSettings(s: UserSettings): Promise<UserSettings>;
+  GetAbout(): Promise<AboutInfo>;
+  OpenRepoPage(): Promise<void>;
+  ChooseFolder(): Promise<string>;
+  RefreshWorkbookView(): Promise<MutationResponse>;
+  OpenFile(path: string): Promise<MutationResponse>;
+  ListRecentFiles(): Promise<RecentFile[] | null>;
+  RemoveRecentFile(path: string): Promise<void>;
+  ClearRecentFiles(): Promise<void>;
+  GetWorkbookInfo(): Promise<WorkbookInfo>;
   GetFunctionNames(): Promise<string[]>;
   GetFontFamilies(): Promise<string[]>;
   GetWorkbookMeta(): Promise<WorkbookMeta>;
@@ -64,8 +103,25 @@ interface WailsAppBinding {
   AutoSum(sheetId: string, row: number, col: number): Promise<MutationResponse>;
   FillDown(sheetId: string, r1: number, c1: number, r2: number, c2: number): Promise<MutationResponse>;
   FillRight(sheetId: string, r1: number, c1: number, r2: number, c2: number): Promise<MutationResponse>;
+  FlashFill(sheetId: string, row: number, col: number): Promise<FlashFillResponse>;
+  AdvancedFilter(sheetId: string, req: AdvancedFilterRequest): Promise<AdvancedFilterResponse>;
+  Consolidate(sheetId: string, req: ConsolidateRequest): Promise<MutationResponse>;
+  ListScenarios(sheetId: string): Promise<ScenarioDTO[]>;
+  ResolveScenarioCells(sheetId: string, changing: string): Promise<ScenarioCellDTO[]>;
+  SaveScenario(sheetId: string, oldName: string, input: ScenarioInput): Promise<MutationResponse>;
+  DeleteScenario(sheetId: string, name: string): Promise<MutationResponse>;
+  ShowScenario(sheetId: string, name: string): Promise<MutationResponse>;
+  ScenarioSummary(sheetId: string, resultCells: string): Promise<MutationResponse>;
+  PreviewForecastSheet(sheetId: string, req: ForecastRequest): Promise<ForecastPreview>;
+  CreateForecastSheet(sheetId: string, req: ForecastRequest): Promise<MutationResponse>;
+  RunSolver(sheetId: string, req: SolverRequest): Promise<SolverResponse>;
+  ChooseCSVFile(): Promise<string>;
+  PreviewCSVFile(opts: CSVWizardOptions): Promise<CSVPreviewResponse>;
+  ImportCSVWithOptions(sheetId: string, opts: CSVWizardOptions): Promise<CSVImportResponse>;
+  CreateDataTable(sheetId: string, r1: number, c1: number, r2: number, c2: number, rowInput: string, colInput: string): Promise<MutationResponse>;
   GetCurrentRegion(sheetId: string, row: number, col: number): Promise<MergeDTO>;
   RemoveDuplicates(sheetId: string, r1: number, c1: number, r2: number, c2: number, hasHeader: boolean): Promise<number>;
+  RemoveDuplicatesFuzzy(sheetId: string, req: FuzzyDedupRequest): Promise<FuzzyDedupResponse>;
   TextToColumns(sheetId: string, r1: number, c1: number, r2: number, c2: number, delimiter: string): Promise<number>;
   GoalSeek(sheetId: string, targetA1: string, changingA1: string, goalVal: number): Promise<GoalSeekResult>;
   AddRowGroup(sheetId: string, r1: number, r2: number): Promise<MutationResponse>;
@@ -85,6 +141,7 @@ interface WailsAppBinding {
   SetIterativeCalc(enabled: boolean, maxIter: number, maxChange: number): Promise<MutationResponse>;
   UnpivotToNewSheet(sheetId: string, r1: number, c1: number, r2: number, c2: number, idCols: number): Promise<MutationResponse>;
   JoinSheetsToNew(leftSheetId: string, rightSheetId: string, leftKey: string, rightKey: string, joinType: string): Promise<MutationResponse>;
+  JoinSheetsFuzzyToNew(leftSheetId: string, req: FuzzyJoinRequest): Promise<MutationResponse>;
   DiffWithSheet(sheetA: string, sheetB: string): Promise<CellDiffDTO[]>;
   SaveEncryptedDialog(password: string): Promise<MutationResponse>;
   OpenEncryptedDialog(password: string): Promise<MutationResponse>;
@@ -158,6 +215,8 @@ interface WailsAppBinding {
   RecommendCharts(sheetId: string, r1: number, c1: number, r2: number, c2: number): Promise<ChartSuggestion[]>;
   RecommendPivots(sheetId: string, r1: number, c1: number, r2: number, c2: number): Promise<PivotSuggestion[]>;
   CreatePivotChart(req: PivotRequest, chartType: string): Promise<MutationResponse>;
+  PreviewChart(spec: ChartSpec): Promise<ChartData>;
+  PreviewPivot(req: PivotRequest, maxRows: number): Promise<PivotPreview>;
   AddShape(sheetId: string, spec: ShapeSpec): Promise<MutationResponse>;
   UpdateShape(sheetId: string, spec: ShapeSpec): Promise<MutationResponse>;
   UpdateShapeGeometry(sheetId: string, shapeId: string, x: number, y: number, w: number, h: number): Promise<void>;
@@ -170,6 +229,44 @@ interface WailsAppBinding {
   GetSheetObjects(sheetId: string): Promise<SheetObjects>;
   SetPageHeaderFooter(sheetId: string, header: string, footer: string): Promise<MutationResponse>;
   GetPageHeaderFooter(sheetId: string): Promise<PageHeaderFooter>;
+
+  // Page Layout tab
+  GetPageSetup(sheetId: string): Promise<PageSetup>;
+  SetPageSetup(sheetId: string, ps: PageSetup): Promise<MutationResponse>;
+
+  // Data → Subtotal
+  SubtotalFields(sheetId: string, r1: number, c1: number, r2: number, c2: number): Promise<SubtotalField[]>;
+  ApplySubtotals(
+    sheetId: string,
+    r1: number,
+    c1: number,
+    r2: number,
+    c2: number,
+    groupCol: number,
+    fn: string,
+    totalCols: number[]
+  ): Promise<MutationResponse>;
+  RemoveSubtotals(sheetId: string, r1: number, c1: number, r2: number, c2: number): Promise<MutationResponse>;
+
+  // Formulas tab (Wave 3)
+  PreviewFormula(sheetId: string, row: number, col: number, formula: string): Promise<FormulaPreview>;
+  EvaluateFormulaSteps(sheetId: string, row: number, col: number): Promise<EvalStep[]>;
+  CheckSheetErrors(sheetId: string): Promise<FormulaIssue[]>;
+  ConvertTextToNumber(sheetId: string, row: number, col: number): Promise<MutationResponse>;
+  AddWatch(sheetId: string, row: number, col: number): Promise<WatchItemDTO[]>;
+  RemoveWatch(watchId: string): Promise<WatchItemDTO[]>;
+  ListWatches(): Promise<WatchItemDTO[]>;
+  CreateNamesFromSelection(
+    sheetId: string,
+    r1: number,
+    c1: number,
+    r2: number,
+    c2: number,
+    topRow: boolean,
+    leftCol: boolean,
+    bottomRow: boolean,
+    rightCol: boolean
+  ): Promise<MutationResponse>;
 }
 
 declare global {

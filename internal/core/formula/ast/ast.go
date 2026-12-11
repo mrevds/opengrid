@@ -80,10 +80,12 @@ func (c *CellRefExpr) Format() string {
 }
 
 // RangeExpr references a rectangular range (e.g. A1:B10 or Sheet2!$A$1:C5).
+// TrimMode encodes Excel 365 trim-range dot operators: 0=none, 1=leading (.:), 2=trailing (:.), 3=both (.:.).
 type RangeExpr struct {
-	Sheet string
-	Start coord.AbsCellRef
-	End   coord.AbsCellRef
+	Sheet    string
+	Start    coord.AbsCellRef
+	End      coord.AbsCellRef
+	TrimMode uint8
 }
 
 func (*RangeExpr) exprNode() {}
@@ -94,6 +96,15 @@ func (r *RangeExpr) Format() string {
 	end := r.End
 	start.Sheet = ""
 	end.Sheet = ""
+	sep := ":"
+	switch r.TrimMode {
+	case 1:
+		sep = ".:"
+	case 2:
+		sep = ":."
+	case 3:
+		sep = ".:."
+	}
 	var b strings.Builder
 	if r.Sheet != "" {
 		b.WriteString(coord.QuoteSheetName(r.Sheet))
@@ -105,7 +116,7 @@ func (r *RangeExpr) Format() string {
 			b.WriteByte('$')
 		}
 		b.WriteString(coord.ColToName(start.Ref.Col))
-		b.WriteByte(':')
+		b.WriteString(sep)
 		if end.AbsCol {
 			b.WriteByte('$')
 		}
@@ -117,7 +128,7 @@ func (r *RangeExpr) Format() string {
 			b.WriteByte('$')
 		}
 		b.WriteString(strconv.Itoa(int(start.Ref.Row) + 1))
-		b.WriteByte(':')
+		b.WriteString(sep)
 		if end.AbsRow {
 			b.WriteByte('$')
 		}
@@ -125,7 +136,7 @@ func (r *RangeExpr) Format() string {
 		return b.String()
 	}
 	b.WriteString(start.String())
-	b.WriteByte(':')
+	b.WriteString(sep)
 	b.WriteString(end.String())
 	return b.String()
 }
@@ -280,7 +291,7 @@ func ShiftRefs(expr Expr, dRow, dCol int32) Expr {
 		if !ok1 || !ok2 {
 			return &ErrorLit{Code: value.ErrRef}
 		}
-		return &RangeExpr{Sheet: e.Sheet, Start: s, End: en}
+		return &RangeExpr{Sheet: e.Sheet, Start: s, End: en, TrimMode: e.TrimMode}
 	case *UnaryExpr:
 		return &UnaryExpr{Op: e.Op, Postfix: e.Postfix, Operand: ShiftRefs(e.Operand, dRow, dCol)}
 	case *BinaryExpr:

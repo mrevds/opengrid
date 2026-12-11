@@ -17,6 +17,7 @@ import (
 
 	"opengrid/internal/app/autosave"
 	"opengrid/internal/app/dto"
+	"opengrid/internal/app/settings"
 	"opengrid/internal/core/command"
 	"opengrid/internal/core/coord"
 	"opengrid/internal/core/formula/dag"
@@ -35,9 +36,15 @@ type App struct {
 	history      *command.History
 	engine       *dag.Engine
 	autosave     *autosave.Manager
+	settings     settings.Settings
+	settingsSt   *settings.Store
+	recent       *settings.Recent
 	initialFile  string
 	stopAutosave chan struct{}
 	nextID       int
+	// closeConfirmed is set when the user answered the unsaved-changes prompt on window close, so the
+	// recovery snapshot of edits they chose to throw away is not offered again on the next launch.
+	closeConfirmed bool
 }
 
 // New constructs an App ready for Wails binding or headless unit testing.
@@ -52,15 +59,25 @@ func New(env platform.Environment, logger *slog.Logger, initialFile string) *App
 	eng := dag.NewEngine(nil)
 	wb.Recalc = eng
 
-	return &App{
+	st := settings.NewStore(env)
+	prefs, err := st.Load()
+	if err != nil {
+		logger.Warn("settings: using defaults", "err", err)
+	}
+	a := &App{
 		env:         env,
 		logger:      logger,
 		wb:          wb,
 		history:     command.NewHistory(300),
 		engine:      eng,
 		autosave:    autosave.NewManager(env),
+		settings:    prefs,
+		settingsSt:  st,
+		recent:      settings.NewRecent(env),
 		initialFile: initialFile,
 	}
+	a.applyNewWorkbookSettingsLocked()
+	return a
 }
 
 // Startup is invoked by Wails once the desktop runtime is initialized.
@@ -78,7 +95,7 @@ func (a *App) Startup(ctx context.Context) {
 		}
 	}
 
-	// Periodic background autosave every 30s when workbook has unsaved edits.
+	// Periodic background autosave of unsaved edits, at the interval set in Settings.
 	go a.autosaveLoop(stopCh)
 }
 
@@ -189,7 +206,13 @@ func (a *App) BeforeClose(ctx context.Context) (prevent bool) {
 	if !dirty {
 		return false
 	}
-	return !a.confirmUnsavedChangesDialog(ctx, "закрыть окно")
+	if !a.confirmUnsavedChangesDialog(ctx, "закрыть окно") {
+		return true
+	}
+	a.mu.Lock()
+	a.closeConfirmed = true
+	a.mu.Unlock()
+	return false
 }
 
 // Shutdown cleans up background workers and removes temporary recovery snapshots when clean.
@@ -199,11 +222,11 @@ func (a *App) Shutdown(_ context.Context) {
 		close(a.stopAutosave)
 		a.stopAutosave = nil
 	}
-	dirty := a.history.Dirty()
+	clean := !a.history.Dirty() || a.closeConfirmed
 	key := a.wb.FilePath
 	a.mu.Unlock()
 
-	if !dirty {
+	if clean {
 		_ = a.autosave.ClearSnapshot(key)
 		if key != "" {
 			_ = a.autosave.ClearSnapshot("")
@@ -226,9 +249,21 @@ func (a *App) workbookRevisionLocked() uint64 {
 	return h.Sum64()
 }
 
+// autosaveInterval returns the snapshot period from Settings, or 0 when autosave is off.
+func (a *App) autosaveInterval() time.Duration {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if !a.settings.AutoSave {
+		return 0
+	}
+	return time.Duration(a.settings.AutoSaveMinutes) * time.Minute
+}
+
 func (a *App) autosaveLoop(stopCh <-chan struct{}) {
-	ticker := time.NewTicker(30 * time.Second)
-	defer ticker.Stop()
+	// Settings are re-read on every tick, so a change applies from the next period.
+	const idleCheck = 30 * time.Second
+	timer := time.NewTimer(idleCheck)
+	defer timer.Stop()
 
 	var (
 		lastSaved    bool
@@ -239,7 +274,13 @@ func (a *App) autosaveLoop(stopCh <-chan struct{}) {
 		select {
 		case <-stopCh:
 			return
-		case <-ticker.C:
+		case <-timer.C:
+			interval := a.autosaveInterval()
+			if interval == 0 {
+				timer.Reset(idleCheck)
+				continue
+			}
+			timer.Reset(interval)
 			var (
 				buf     bytes.Buffer
 				docKey  string
@@ -367,10 +408,19 @@ func (a *App) workbookMetaLocked() dto.WorkbookMeta {
 		RedoLabel:     a.history.RedoLabel(),
 		AutoRecalc:    a.engine.AutoRecalc,
 		IterativeCalc: a.engine.Iterative,
+
+		DefaultFontFamily: a.wb.DefaultFont.Family,
+		DefaultFontSize:   a.wb.DefaultFont.Size,
 	}
 }
 
 func (a *App) mutationRespLocked(sheetID string, fullViewport bool) dto.MutationResponse {
+	a.recomputeDataTablesLocked()
+	return a.mutationRespNoRecalcLocked(sheetID, fullViewport)
+}
+
+// mutationRespNoRecalcLocked builds the response without refreshing data tables (read-lock safe).
+func (a *App) mutationRespNoRecalcLocked(sheetID string, fullViewport bool) dto.MutationResponse {
 	var rev uint64
 	if sh, err := a.wb.SheetByID(sheetID); err == nil {
 		rev = sh.Revision

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/xuri/excelize/v2"
 
@@ -45,9 +46,11 @@ func ReadFileWithProgress(path, password string, onProgress ProgressFunc) (*work
 		onProgress("Распаковка архива .xlsx...", 10)
 	}
 	var xmlMeta map[int]worksheetXMLMeta
-	if password == "" {
-		if rawBytes, rErr := os.ReadFile(path); rErr == nil {
+	if rawBytes, rErr := os.ReadFile(path); rErr == nil {
+		if password == "" {
 			xmlMeta = extractWorksheetXMLMeta(rawBytes)
+		} else if decrypted, dErr := excelize.Decrypt(rawBytes, &excelize.Options{Password: password}); dErr == nil {
+			xmlMeta = extractWorksheetXMLMeta(decrypted)
 		}
 	}
 	var opts []excelize.Options
@@ -95,22 +98,31 @@ func WriteFileAtomicWithPassword(path string, wb *workbook.Workbook, password st
 	}
 	defer func() { _ = f.Close() }()
 
-	var opts []excelize.Options
-	if password != "" {
-		opts = append(opts, excelize.Options{Password: password})
-	}
-
+	// Serialize unencrypted first so XML patches (formula caches, printOptions, outline collapsed)
+	// apply identically to password-protected and plain .xlsx files, then encrypt if requested.
 	var buf bytes.Buffer
-	if err := f.Write(&buf, opts...); err != nil {
+	if err := f.Write(&buf); err != nil {
 		return fmt.Errorf("xlsxio: serialize xlsx: %w", err)
 	}
 	outBytes := buf.Bytes()
-	if password == "" && len(formulaCaches) > 0 {
-		patched, pErr := patchXLSXFormulaCaches(outBytes, formulaCaches)
+	printFlags := printOptionsPatch(wb)
+	outlines := outlineCollapsedPatches(wb)
+	if len(formulaCaches) > 0 || len(printFlags) > 0 || len(outlines) > 0 {
+		patched, pErr := patchXLSXFormulaCaches(outBytes, formulaCaches, printFlags, outlines)
 		if pErr != nil {
 			return pErr
 		}
 		outBytes = patched
+	}
+	if outBytes, err = patchSheetExtras(outBytes, wb); err != nil {
+		return err
+	}
+	if password != "" {
+		enc, encErr := excelize.Encrypt(outBytes, &excelize.Options{Password: password})
+		if encErr != nil {
+			return fmt.Errorf("xlsxio: encrypt xlsx: %w", encErr)
+		}
+		outBytes = enc
 	}
 
 	// Preserve existing file permissions or default to 0644 instead of 0600 from os.CreateTemp.
@@ -163,12 +175,17 @@ func Write(w io.Writer, wb *workbook.Workbook) error {
 		return fmt.Errorf("xlsxio: serialize stream: %w", err)
 	}
 	outBytes := buf.Bytes()
-	if len(formulaCaches) > 0 {
-		patched, pErr := patchXLSXFormulaCaches(outBytes, formulaCaches)
+	printFlags := printOptionsPatch(wb)
+	outlines := outlineCollapsedPatches(wb)
+	if len(formulaCaches) > 0 || len(printFlags) > 0 || len(outlines) > 0 {
+		patched, pErr := patchXLSXFormulaCaches(outBytes, formulaCaches, printFlags, outlines)
 		if pErr != nil {
 			return pErr
 		}
 		outBytes = patched
+	}
+	if outBytes, err = patchSheetExtras(outBytes, wb); err != nil {
+		return err
 	}
 	if _, err := w.Write(outBytes); err != nil {
 		return fmt.Errorf("xlsxio: write stream: %w", err)
@@ -184,6 +201,14 @@ func fromExcelize(f *excelize.File, xmlMeta map[int]worksheetXMLMeta, onProgress
 
 	wb := &workbook.Workbook{
 		Styles: style.NewTable(),
+	}
+	if props, err := f.GetDocProps(); err == nil && props != nil {
+		wb.Creator = props.Creator
+		wb.LastModifiedBy = props.LastModifiedBy
+	}
+	// Style 0 carries the workbook's default ("Normal") font.
+	if st, err := f.GetStyle(0); err == nil && st != nil && st.Font != nil {
+		wb.DefaultFont = style.Font{Family: st.Font.Family, Size: float32(st.Font.Size)}
 	}
 	styleCache := make(map[int]uint32)
 	totalSheets := len(sheetNames)
@@ -208,12 +233,18 @@ func fromExcelize(f *excelize.File, xmlMeta map[int]worksheetXMLMeta, onProgress
 			return nil, fmt.Errorf("xlsxio: sheet %q: %w", sName, err)
 		}
 		readSheetGeometry(f, sh, sheetMeta, rowsSeen)
+		importOutlineGroups(f, sh, sheetMeta, rowsSeen)
+		importDataTables(sh, sheetMeta)
+		importScenarios(sh, sheetMeta)
 		importXMLObjects(sh, sheetMeta, &objSeq)
 		importShapes(f, sh, &objSeq)
 		importSlicers(f, sh, &objSeq)
 		importHeaderFooter(f, sh)
+		importPageSetup(f, sh, sheetMeta)
+		sh.EnsureObjectAnchors()
 	}
 	importTimelines(f, wb)
+	importWatches(f, wb)
 
 	activeIdx := f.GetActiveSheetIndex()
 	if activeIdx >= 0 && activeIdx < len(wb.Sheets) {
@@ -653,8 +684,34 @@ func readSheetGeometry(f *excelize.File, sh *workbook.Sheet, sheetMeta worksheet
 	}
 }
 
+// defaultAuthor is used when the user has not set a name in Settings.
+const defaultAuthor = "OpenGrid"
+
+func authorOf(wb *workbook.Workbook) string {
+	if a := strings.TrimSpace(wb.Author); a != "" {
+		return a
+	}
+	return defaultAuthor
+}
+
 func toExcelize(wb *workbook.Workbook) (*excelize.File, map[int]map[string]value.Value, error) {
 	f := excelize.NewFile()
+	creator := wb.Creator
+	if creator == "" {
+		creator = authorOf(wb)
+	}
+	if err := f.SetDocProps(&excelize.DocProperties{
+		Creator:        creator,
+		LastModifiedBy: authorOf(wb),
+		Modified:       time.Now().UTC().Format(time.RFC3339),
+	}); err != nil {
+		return nil, nil, fmt.Errorf("xlsxio: document properties: %w", err)
+	}
+	if fam := strings.TrimSpace(wb.DefaultFont.Family); fam != "" {
+		if err := f.SetDefaultFont(fam); err != nil {
+			return nil, nil, fmt.Errorf("xlsxio: default font: %w", err)
+		}
+	}
 	styleExportCache := make(map[uint32]int)
 	formulaCaches := make(map[int]map[string]value.Value)
 
@@ -743,7 +800,7 @@ func toExcelize(wb *workbook.Workbook) (*excelize.File, map[int]map[string]value
 		for ref, text := range sh.Comments {
 			_ = f.AddComment(sh.Name, excelize.Comment{
 				Cell:   ref.String(),
-				Author: "OpenGrid",
+				Author: authorOf(wb),
 				Text:   text,
 			})
 		}
@@ -865,6 +922,9 @@ func toExcelize(wb *workbook.Workbook) (*excelize.File, map[int]map[string]value
 			}
 		}
 
+		// Export row & column outline groups (levels 1..7 + collapsed visibility).
+		exportOutlineGroups(f, sh)
+
 		// Export Freeze Panes.
 		if sh.Freeze.Rows > 0 || sh.Freeze.Cols > 0 {
 			topLeft := coord.CellRef{Row: sh.Freeze.Rows, Col: sh.Freeze.Cols}.String()
@@ -902,6 +962,10 @@ func toExcelize(wb *workbook.Workbook) (*excelize.File, map[int]map[string]value
 	}
 
 	exportTimelines(f, wb)
+	exportWatches(f, wb)
+	for _, sh := range wb.Sheets {
+		exportPageSetup(f, sh)
+	}
 
 	// Export workbook-level defined names (Named Ranges).
 	for name, refersTo := range wb.Names {

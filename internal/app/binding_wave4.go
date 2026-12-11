@@ -37,15 +37,23 @@ func (a *App) applyPivotPctFormatLocked(sh *workbook.Sheet, res analysis.PivotRe
 func (a *App) CreateTable(sheetID, name string, r1, c1, r2, c2 int32, hasTotalRow bool) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	sh, err := a.wb.SheetByID(sheetID)
-	if err != nil {
+	if err := a.checkSheetEditableLocked(sheetID); err != nil {
 		return dto.MutationResponse{}, err
 	}
 	rg := coord.RangeRef{Start: coord.CellRef{Row: r1, Col: c1}, End: coord.CellRef{Row: r2, Col: c2}}.Normalize()
-	if _, err := a.createTableLocked(sh, name, rg, hasTotalRow); err != nil {
+	cs, err := a.history.Execute(a.wb, &command.ObjectsCommand{
+		SheetID: sheetID,
+		Name:    "Create Table",
+		Recalc:  true,
+		Apply: func(sh *workbook.Sheet) error {
+			_, err := a.createTableLocked(sh, name, rg, hasTotalRow)
+			return err
+		},
+	})
+	if err != nil {
 		return dto.MutationResponse{}, err
 	}
-	return a.mutationRespLocked(sheetID, true), nil
+	return a.mutationRespLocked(cs.SheetID, true), nil
 }
 
 // createTableLocked registers a structured table over rg (header in the first row) and returns its name.
@@ -114,20 +122,28 @@ func (a *App) tableNameTakenLocked(name string) bool {
 func (a *App) DeleteTable(sheetID, name string) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	sh, err := a.wb.SheetByID(sheetID)
+	if err := a.checkSheetEditableLocked(sheetID); err != nil {
+		return dto.MutationResponse{}, err
+	}
+	cs, err := a.history.Execute(a.wb, &command.ObjectsCommand{
+		SheetID: sheetID,
+		Name:    "Delete Table",
+		Recalc:  true,
+		Apply: func(sh *workbook.Sheet) error {
+			kept := make([]workbook.TableSpec, 0, len(sh.Tables))
+			for _, t := range sh.Tables {
+				if !strings.EqualFold(t.Name, strings.TrimSpace(name)) {
+					kept = append(kept, t)
+				}
+			}
+			sh.Tables = kept
+			return nil
+		},
+	})
 	if err != nil {
 		return dto.MutationResponse{}, err
 	}
-	kept := sh.Tables[:0]
-	for _, t := range sh.Tables {
-		if !strings.EqualFold(t.Name, strings.TrimSpace(name)) {
-			kept = append(kept, t)
-		}
-	}
-	sh.Tables = kept
-	sh.Touch()
-	a.engine.RecalcAll(a.wb)
-	return a.mutationRespLocked(sheetID, true), nil
+	return a.mutationRespLocked(cs.SheetID, true), nil
 }
 
 // AddColGroup creates a collapsible column outline group (+/- in column header margin).
@@ -177,6 +193,7 @@ func (a *App) ToggleColGroup(sheetID, groupID string) (dto.MutationResponse, err
 					sh.ColMeta[c] = props
 				}
 			}
+			sh.SyncObjectPositions()
 			sh.Touch()
 			return a.mutationRespLocked(sheetID, true), nil
 		}
@@ -234,6 +251,7 @@ func (a *App) AddImage(sheetID string, anchorRow, anchorCol int32, dataURL, ext 
 		SheetID: sheetID,
 		Name:    "Insert Picture",
 		Apply: func(sh *workbook.Sheet) error {
+			sh.SetImageAnchor(&spec)
 			sh.Images = append(sh.Images, spec)
 			return nil
 		},
@@ -253,10 +271,11 @@ func (a *App) UpdateImageGeometry(sheetID, imageID string, x, y, w, h float64) {
 	}
 	for i := range sh.Images {
 		if sh.Images[i].ID == imageID {
-			sh.Images[i].X = x
-			sh.Images[i].Y = y
+			sh.Images[i].X = max(0, x)
+			sh.Images[i].Y = max(0, y)
 			sh.Images[i].Width = max(48, w)
 			sh.Images[i].Height = max(48, h)
+			sh.SetImageAnchor(&sh.Images[i])
 			sh.Touch()
 			return
 		}
@@ -389,8 +408,9 @@ func (a *App) SaveEncryptedDialog(password string) (dto.MutationResponse, error)
 		return dto.MutationResponse{}, fmt.Errorf("app: runtime context not ready")
 	}
 	path, err := wailsruntime.SaveFileDialog(a.ctx, wailsruntime.SaveDialogOptions{
-		Title:           "Save Encrypted Workbook",
-		DefaultFilename: "protected.xlsx",
+		DefaultDirectory: a.dialogDir(),
+		Title:            "Save Encrypted Workbook",
+		DefaultFilename:  "protected.xlsx",
 		Filters: []wailsruntime.FileFilter{
 			{DisplayName: "Excel Workbook (*.xlsx)", Pattern: "*.xlsx"},
 		},
@@ -403,10 +423,12 @@ func (a *App) SaveEncryptedDialog(password string) (dto.MutationResponse, error)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.wb.Author = a.settings.UserName
 	if err := xlsxio.WriteFileAtomicWithPassword(path, a.wb, password); err != nil {
 		return dto.MutationResponse{}, err
 	}
 	a.wb.FilePath = path
+	a.touchRecentLocked(path)
 	a.history.MarkSaved()
 	return a.mutationRespLocked(a.wb.ActiveSheetID, false), nil
 }
@@ -417,7 +439,8 @@ func (a *App) OpenEncryptedDialog(password string) (dto.MutationResponse, error)
 		return dto.MutationResponse{}, fmt.Errorf("app: runtime context not ready")
 	}
 	path, err := wailsruntime.OpenFileDialog(a.ctx, wailsruntime.OpenDialogOptions{
-		Title: "Open Encrypted Workbook",
+		DefaultDirectory: a.dialogDir(),
+		Title:            "Open Encrypted Workbook",
 		Filters: []wailsruntime.FileFilter{
 			{DisplayName: "Excel Workbook (*.xlsx)", Pattern: "*.xlsx"},
 		},
@@ -443,5 +466,6 @@ func (a *App) OpenEncryptedDialog(password string) (dto.MutationResponse, error)
 	a.wb = loaded
 	a.engine = eng
 	a.history.Reset()
+	a.onWorkbookLoadedLocked()
 	return a.mutationRespLocked(a.wb.ActiveSheetID, true), nil
 }

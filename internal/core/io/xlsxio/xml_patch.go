@@ -12,6 +12,7 @@ import (
 
 	"opengrid/internal/core/coord"
 	"opengrid/internal/core/value"
+	"opengrid/internal/core/workbook"
 )
 
 type worksheetXMLMeta struct {
@@ -22,18 +23,35 @@ type worksheetXMLMeta struct {
 	// styledBlanks maps cells that carry a style (s="N") but no value or formula to that style index.
 	// excelize's row iterator drops such cells at the end of a row (borders of a blank form).
 	styledBlanks map[coord.CellRef]int
-	// rows holds height (points, 0 = default) and hidden flags of every <row> element, by 0-based row.
+	// rows holds height (points, 0 = default), hidden, and outline metadata by 0-based row.
 	rows map[int32]xmlRowProps
+	// cols holds hidden and outline metadata by 0-based column.
+	cols map[int32]xmlColProps
 	// scanned is true when the worksheet XML was actually read (rows is authoritative).
 	scanned bool
 	// charts and sparklines are read from raw XML because excelize has no reader for them.
 	charts     []xmlChart
 	sparklines []xmlSparkline
+	// Page Layout bits excelize cannot read: <printOptions> flags and manual page breaks (0-based).
+	printGridlines, printHeadings bool
+	rowBreaks, colBreaks          []int32
+	// What-If data tables (<f t="dataTable">), which excelize ignores.
+	dataTables []xmlDataTable
+	// Scenario Manager scenarios (<scenarios>), which excelize ignores.
+	scenarios []workbook.Scenario
 }
 
 type xmlRowProps struct {
-	height float64
-	hidden bool
+	height       float64
+	hidden       bool
+	outlineLevel uint8
+	collapsed    bool
+}
+
+type xmlColProps struct {
+	hidden       bool
+	outlineLevel uint8
+	collapsed    bool
 }
 
 // extractWorksheetXMLMeta reads raw worksheet XML entries inside an .xlsx archive
@@ -64,6 +82,7 @@ func extractWorksheetXMLMeta(zipBytes []byte) map[int]worksheetXMLMeta {
 			arraySpills:  make(map[coord.CellRef]coord.RangeRef),
 			styledBlanks: make(map[coord.CellRef]int),
 			rows:         make(map[int32]xmlRowProps),
+			cols:         make(map[int32]xmlColProps),
 			scanned:      true,
 		}
 		if bytes.Contains(data, []byte("<sheetProtection")) {
@@ -74,6 +93,7 @@ func extractWorksheetXMLMeta(zipBytes []byte) map[int]worksheetXMLMeta {
 		var curCellRef string
 		curStyle, cellHasContent := 0, false
 		lastRowNum := 0
+		breaksOf := ""
 		for {
 			tok, err := dec.Token()
 			if err != nil {
@@ -87,6 +107,62 @@ func extractWorksheetXMLMeta(zipBytes []byte) map[int]worksheetXMLMeta {
 					continue
 				}
 				switch el.Name.Local {
+				case "printOptions":
+					for _, a := range el.Attr {
+						on := a.Value == "1" || a.Value == "true"
+						switch a.Name.Local {
+						case "gridLines":
+							meta.printGridlines = on
+						case "headings":
+							meta.printHeadings = on
+						}
+					}
+				case "rowBreaks", "colBreaks":
+					breaksOf = el.Name.Local
+				case "brk":
+					for _, a := range el.Attr {
+						if a.Name.Local != "id" {
+							continue
+						}
+						if n, aErr := strconv.Atoi(a.Value); aErr == nil && n > 0 {
+							if breaksOf == "rowBreaks" && n < int(coord.MaxRows) {
+								meta.rowBreaks = append(meta.rowBreaks, int32(n))
+							} else if breaksOf == "colBreaks" && n < int(coord.MaxCols) {
+								meta.colBreaks = append(meta.colBreaks, int32(n))
+							}
+						}
+					}
+				case "col":
+					var cMin, cMax int
+					var cp xmlColProps
+					for _, a := range el.Attr {
+						switch a.Name.Local {
+						case "min":
+							cMin, _ = strconv.Atoi(a.Value)
+						case "max":
+							cMax, _ = strconv.Atoi(a.Value)
+						case "hidden":
+							cp.hidden = a.Value == "1" || a.Value == "true"
+						case "outlineLevel":
+							if n, aErr := strconv.Atoi(a.Value); aErr == nil && n > 0 {
+								cp.outlineLevel = uint8(min(n, maxOutlineLevel))
+							}
+						case "collapsed":
+							cp.collapsed = a.Value == "1" || a.Value == "true"
+						}
+					}
+					if (cp.hidden || cp.outlineLevel > 0 || cp.collapsed) && cMin >= 1 && cMax >= cMin && cMax-cMin < 2048 {
+						for c := cMin; c <= cMax && c <= int(coord.MaxCols); c++ {
+							colIdx := int32(c - 1)
+							cur := meta.cols[colIdx]
+							cur.hidden = cur.hidden || cp.hidden
+							if cp.outlineLevel > cur.outlineLevel {
+								cur.outlineLevel = cp.outlineLevel
+							}
+							cur.collapsed = cur.collapsed || cp.collapsed
+							meta.cols[colIdx] = cur
+						}
+					}
 				case "row":
 					rowNum := lastRowNum + 1
 					var props xmlRowProps
@@ -100,11 +176,46 @@ func extractWorksheetXMLMeta(zipBytes []byte) map[int]worksheetXMLMeta {
 							props.hidden = a.Value == "1" || a.Value == "true"
 						case "ht":
 							props.height, _ = strconv.ParseFloat(a.Value, 64)
+						case "outlineLevel":
+							if n, aErr := strconv.Atoi(a.Value); aErr == nil && n > 0 {
+								props.outlineLevel = uint8(min(n, maxOutlineLevel))
+							}
+						case "collapsed":
+							props.collapsed = a.Value == "1" || a.Value == "true"
 						}
 					}
 					lastRowNum = rowNum
-					if (props.hidden || props.height > 0) && rowNum >= 1 && rowNum <= int(coord.MaxRows) {
+					if (props.hidden || props.height > 0 || props.outlineLevel > 0 || props.collapsed) && rowNum >= 1 && rowNum <= int(coord.MaxRows) {
 						meta.rows[int32(rowNum-1)] = props
+					}
+				case "scenario":
+					var sc workbook.Scenario
+					for _, a := range el.Attr {
+						switch a.Name.Local {
+						case "name":
+							sc.Name = a.Value
+						case "comment":
+							sc.Comment = a.Value
+						}
+					}
+					meta.scenarios = append(meta.scenarios, sc)
+				case "inputCells":
+					if n := len(meta.scenarios); n > 0 {
+						var sc workbook.ScenarioCell
+						ok := false
+						for _, a := range el.Attr {
+							switch a.Name.Local {
+							case "r":
+								if ref, rErr := coord.ParseA1(strings.ReplaceAll(a.Value, "$", "")); rErr == nil {
+									sc.Ref, ok = ref, true
+								}
+							case "val":
+								sc.Value = a.Value
+							}
+						}
+						if ok {
+							meta.scenarios[n-1].Cells = append(meta.scenarios[n-1].Cells, sc)
+						}
 					}
 				case "c":
 					curCellRef, curStyle, cellHasContent = "", 0, false
@@ -129,6 +240,13 @@ func extractWorksheetXMLMeta(zipBytes []byte) map[int]worksheetXMLMeta {
 							fRef = a.Value
 						}
 					}
+					if fType == "dataTable" {
+						attrs := map[string]string{}
+						for _, a := range el.Attr {
+							attrs[a.Name.Local] = a.Value
+						}
+						meta.dataTables = append(meta.dataTables, parseXMLDataTable(curCellRef, attrs))
+					}
 					if fType == "array" && fRef != "" && strings.Contains(fRef, ":") {
 						if rg, pErr := coord.ParseRangeA1(fRef); pErr == nil {
 							n := rg.Normalize()
@@ -146,6 +264,9 @@ func extractWorksheetXMLMeta(zipBytes []byte) map[int]worksheetXMLMeta {
 				}
 			case xml.EndElement:
 				spark.end(el)
+				if el.Name.Local == "rowBreaks" || el.Name.Local == "colBreaks" {
+					breaksOf = ""
+				}
 				if el.Name.Local == "c" {
 					if curStyle > 0 && !cellHasContent && curCellRef != "" {
 						if cr, cErr := coord.ParseA1(curCellRef); cErr == nil {
@@ -237,8 +358,13 @@ func worksheetIndexFromPath(name string) (int, bool) {
 // inside xl/worksheets/sheet{N}.xml so string formula results store literal strings with t="str"
 // (never sharedStrings SST indices), numbers store numeric <v> without t="str", booleans store
 // t="b" with 1/0, and errors store t="e" with the canonical Excel error token.
-func patchXLSXFormulaCaches(zipBytes []byte, caches map[int]map[string]value.Value) ([]byte, error) {
-	if len(caches) == 0 {
+func patchXLSXFormulaCaches(
+	zipBytes []byte,
+	caches map[int]map[string]value.Value,
+	printFlags map[int][2]bool,
+	outlines map[int]outlinePatch,
+) ([]byte, error) {
+	if len(caches) == 0 && len(printFlags) == 0 && len(outlines) == 0 {
 		return zipBytes, nil
 	}
 	zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
@@ -262,6 +388,12 @@ func patchXLSXFormulaCaches(zipBytes []byte, caches map[int]map[string]value.Val
 		if idx, ok := worksheetIndexFromPath(f.Name); ok {
 			if sheetCache := caches[idx]; len(sheetCache) > 0 {
 				raw = patchWorksheetXMLFormulaCaches(raw, sheetCache)
+			}
+			if flags, ok := printFlags[idx]; ok {
+				raw = patchPrintOptions(raw, flags)
+			}
+			if op, ok := outlines[idx]; ok {
+				raw = patchOutlineCollapsed(raw, op)
 			}
 		}
 		hdr := f.FileHeader

@@ -10,6 +10,7 @@ import (
 	"opengrid/internal/core/analysis"
 	"opengrid/internal/core/command"
 	"opengrid/internal/core/coord"
+	"opengrid/internal/core/numfmt"
 	"opengrid/internal/core/value"
 	"opengrid/internal/core/workbook"
 )
@@ -39,48 +40,139 @@ func (a *App) RecommendPivots(sheetID string, r1, c1, r2, c2 int32) ([]analysis.
 	return analysis.RecommendPivots(a.wb, sh, rangeOf(r1, c1, r2, c2))
 }
 
-// CreatePivotChart builds a pivot table on a new sheet and places a live chart of it next to the table
-// (the chart covers the pivot body, without the Grand Total row and column).
-func (a *App) CreatePivotChart(req dto.PivotRequest, chartType string) (dto.MutationResponse, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	sh, res, err := a.createPivotLocked(req)
+// PreviewChart evaluates a chart spec without inserting it (live thumbnails in the Insert tab dialogs).
+func (a *App) PreviewChart(spec analysis.ChartSpec) (analysis.ChartData, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if spec.Type == "" {
+		spec.Type = analysis.ChartColumn
+	}
+	if !workbook.ValidChartType(spec.Type) {
+		return analysis.ChartData{}, fmt.Errorf("неизвестный тип диаграммы %q", spec.Type)
+	}
+	return analysis.BuildChartData(a.wb, spec)
+}
+
+// PreviewPivot computes a pivot table without creating a sheet and returns its first rows as display text.
+func (a *App) PreviewPivot(req dto.PivotRequest, maxRows int) (dto.PivotPreview, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	res, err := analysis.BuildPivot(a.wb, pivotSpecOf(req))
 	if err != nil {
-		return dto.MutationResponse{}, err
+		return dto.PivotPreview{}, err
 	}
-	lastCol := int32(len(res.Headers) - 1)
-	if req.ColFieldCol >= 0 {
-		lastCol-- // trailing Grand Total column
+	if maxRows <= 0 {
+		maxRows = 12
 	}
-	lastRow := int32(len(res.Rows) - 1) // the last pivot row is Grand Total
-	firstSeries := int32(1)
+	out := dto.PivotPreview{Headers: res.Headers, TotalRows: len(res.Rows), Rows: [][]string{}}
+	for i, row := range res.Rows {
+		// Keep the Grand Total row visible even when the body is cut.
+		if i >= maxRows-1 && i != len(res.Rows)-1 {
+			continue
+		}
+		cells := make([]string, len(row))
+		for c, v := range row {
+			switch {
+			case v.Kind == value.KindNumber && res.IsPct:
+				cells[c] = numfmt.Format(v, "0.0%")
+			case v.Kind == value.KindNumber:
+				cells[c] = numfmt.Format(v, "#,##0.##")
+			default:
+				cells[c] = v.DisplayString()
+			}
+		}
+		out.Rows = append(out.Rows, cells)
+	}
+	// Chart preview: same cut as CreatePivotChart (no Grand Total row/column, sub-row label skipped).
+	firstSeries := 1
 	if req.SubRowFieldCol >= 0 {
 		firstSeries = 2
 	}
-	if lastRow < 1 || lastCol < firstSeries {
-		return a.mutationRespLocked(sh.ID, true), nil
+	lastCol := len(res.Headers) - 1
+	if req.ColFieldCol >= 0 {
+		lastCol--
 	}
-	ct := workbook.ChartType(chartType)
-	if !workbook.ValidChartType(ct) {
-		ct = workbook.ChartColumn
+	body := res.Rows
+	if len(body) > 0 {
+		body = body[:len(body)-1]
 	}
-	title := res.Headers[0]
-	if len(res.Headers) > 1 && req.ColFieldCol < 0 {
-		title = res.Headers[1]
+	out.Categories = []string{}
+	out.Series = []dto.PreviewSeries{}
+	for c := firstSeries; c <= lastCol; c++ {
+		out.Series = append(out.Series, dto.PreviewSeries{Name: res.Headers[c], Values: make([]float64, 0, len(body))})
 	}
-	if _, err := a.addChartLocked(workbook.ChartSpec{
-		SheetID:   sh.ID,
-		Title:     title,
-		Type:      ct,
-		DataRange: coord.RangeRef{Start: coord.CellRef{Row: 0, Col: 0}, End: coord.CellRef{Row: lastRow, Col: lastCol}},
-		X:         float64(lastCol+2)*workbook.DefaultColWidth + 70,
-		Y:         60,
-		Width:     460,
-		Height:    290,
-	}); err != nil {
+	for _, row := range body {
+		if len(row) == 0 {
+			continue
+		}
+		out.Categories = append(out.Categories, row[0].DisplayString())
+		for i := range out.Series {
+			v := 0.0
+			if c := firstSeries + i; c < len(row) && row[c].Kind == value.KindNumber {
+				v = row[c].Num
+			}
+			out.Series[i].Values = append(out.Series[i].Values, v)
+		}
+	}
+	return out, nil
+}
+
+// CreatePivotChart builds a pivot table on a new sheet and places a live chart of it next to the table
+// (the chart covers the pivot body, without the Grand Total row and column). Reversible as one Undo step.
+func (a *App) CreatePivotChart(req dto.PivotRequest, chartType string) (dto.MutationResponse, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	res, err := analysis.BuildPivot(a.wb, pivotSpecOf(req))
+	if err != nil {
 		return dto.MutationResponse{}, err
 	}
-	return a.mutationRespLocked(sh.ID, true), nil
+	pivotName := fmt.Sprintf("Pivot_%d", len(a.wb.Sheets)+1)
+	cs, err := a.history.Execute(a.wb, &command.CreateSheetCommand{
+		LabelText: "Create Pivot Chart",
+		SheetName: pivotName,
+		Populate: func(sh *workbook.Sheet) error {
+			a.populatePivotSheetLocked(sh, req, res)
+			lastCol := int32(len(res.Headers) - 1)
+			if req.ColFieldCol >= 0 {
+				lastCol-- // trailing Grand Total column
+			}
+			lastRow := int32(len(res.Rows) - 1) // the last pivot row is Grand Total
+			firstSeries := int32(1)
+			if req.SubRowFieldCol >= 0 {
+				firstSeries = 2
+			}
+			if lastRow < 1 || lastCol < firstSeries {
+				return nil
+			}
+			ct := workbook.ChartType(chartType)
+			if !workbook.ValidChartType(ct) {
+				ct = workbook.ChartColumn
+			}
+			title := res.Headers[0]
+			if len(res.Headers) > 1 && req.ColFieldCol < 0 {
+				title = res.Headers[1]
+			}
+			a.nextID++
+			chSpec := workbook.ChartSpec{
+				ID:        fmt.Sprintf("ch-%d", a.nextID),
+				SheetID:   sh.ID,
+				Title:     title,
+				Type:      ct,
+				DataRange: coord.RangeRef{Start: coord.CellRef{Row: 0, Col: 0}, End: coord.CellRef{Row: lastRow, Col: lastCol}},
+				X:         float64(lastCol+2)*workbook.DefaultColWidth + 70,
+				Y:         60,
+				Width:     460,
+				Height:    290,
+			}
+			sh.SetChartAnchor(&chSpec)
+			sh.Charts = append(sh.Charts, chSpec)
+			return nil
+		},
+	})
+	if err != nil {
+		return dto.MutationResponse{}, err
+	}
+	return a.mutationRespLocked(cs.SheetID, true), nil
 }
 
 // --- Shapes and text boxes ---
@@ -116,6 +208,7 @@ func (a *App) AddShape(sheetID string, spec workbook.ShapeSpec) (dto.MutationRes
 		SheetID: sheetID,
 		Name:    "Insert Shape",
 		Apply: func(sh *workbook.Sheet) error {
+			sh.SetShapeAnchor(&spec)
 			sh.Shapes = append(sh.Shapes, spec)
 			return nil
 		},
@@ -143,6 +236,7 @@ func (a *App) UpdateShape(sheetID string, spec workbook.ShapeSpec) (dto.Mutation
 			if i < 0 {
 				return fmt.Errorf("фигура не найдена")
 			}
+			sh.SetShapeAnchor(&spec)
 			sh.Shapes[i] = spec
 			return nil
 		},
@@ -164,6 +258,7 @@ func (a *App) UpdateShapeGeometry(sheetID, shapeID string, x, y, w, h float64) {
 		if sh.Shapes[i].ID == shapeID {
 			sh.Shapes[i].X, sh.Shapes[i].Y = max(0, x), max(0, y)
 			sh.Shapes[i].Width, sh.Shapes[i].Height = max(16, w), max(2, h)
+			sh.SetShapeAnchor(&sh.Shapes[i])
 			sh.Touch()
 			return
 		}
@@ -301,6 +396,7 @@ func (a *App) AddSlicer(sheetID string, row, col, r1, c1, r2, c2 int32, kind str
 		SheetID: sheetID,
 		Name:    "Insert Slicer",
 		Apply: func(sh *workbook.Sheet) error {
+			sh.SetSlicerAnchor(&spec)
 			sh.Slicers = append(sh.Slicers, spec)
 			return nil
 		},
@@ -443,6 +539,7 @@ func (a *App) UpdateSlicerGeometry(sheetID, slicerID string, x, y, w, h float64)
 	if i := findSlicer(sh, slicerID); i >= 0 {
 		sh.Slicers[i].X, sh.Slicers[i].Y = max(0, x), max(0, y)
 		sh.Slicers[i].Width, sh.Slicers[i].Height = max(140, w), max(90, h)
+		sh.SetSlicerAnchor(&sh.Slicers[i])
 		sh.Touch()
 	}
 }

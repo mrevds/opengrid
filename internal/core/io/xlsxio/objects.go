@@ -23,6 +23,7 @@ const (
 	// timelinesProp is the custom document property that carries OpenGrid timelines, which have
 	// no table-based equivalent in the .xlsx format (Excel timelines only filter pivot tables).
 	timelinesProp = "OpenGrid.Timelines"
+	watchesProp   = "OpenGrid.Watches"
 )
 
 func colLeftPx(sh *workbook.Sheet, col int32) float64 {
@@ -293,6 +294,36 @@ func exportTimelines(f *excelize.File, wb *workbook.Workbook) {
 	}
 }
 
+type watchRecord struct {
+	ID    string `json:"id"`
+	Sheet string `json:"sheet"`
+	Cell  string `json:"cell"`
+}
+
+func exportWatches(f *excelize.File, wb *workbook.Workbook) {
+	if len(wb.Watches) == 0 {
+		return
+	}
+	recs := make([]watchRecord, 0, len(wb.Watches))
+	for _, w := range wb.Watches {
+		sh, err := wb.SheetByID(w.SheetID)
+		if err != nil {
+			continue
+		}
+		recs = append(recs, watchRecord{
+			ID:    w.ID,
+			Sheet: sh.Name,
+			Cell:  coord.CellRef{Row: w.Row, Col: w.Col}.String(),
+		})
+	}
+	if len(recs) == 0 {
+		return
+	}
+	if raw, err := json.Marshal(recs); err == nil {
+		_ = f.SetCustomProps(excelize.CustomProperty{Name: watchesProp, Value: string(raw)})
+	}
+}
+
 // exportSheetObjects writes every floating object of sh. Tables must already be exported (slicers bind to them).
 func exportSheetObjects(f *excelize.File, sh *workbook.Sheet) {
 	exportCharts(f, sh)
@@ -414,6 +445,43 @@ func importTimelines(f *excelize.File, wb *workbook.Workbook) {
 			if sh, err := wb.SheetByName(rec.Sheet); err == nil && rec.Spec.Kind == workbook.SlicerTimeline {
 				sh.Slicers = append(sh.Slicers, rec.Spec)
 			}
+		}
+	}
+}
+
+func importWatches(f *excelize.File, wb *workbook.Workbook) {
+	props, err := f.GetCustomProps()
+	if err != nil {
+		return
+	}
+	for _, p := range props {
+		raw, ok := p.Value.(string)
+		if p.Name != watchesProp || !ok {
+			continue
+		}
+		var recs []watchRecord
+		if json.Unmarshal([]byte(raw), &recs) != nil {
+			return
+		}
+		for idx, rec := range recs {
+			sh, err := wb.SheetByName(rec.Sheet)
+			if err != nil {
+				continue
+			}
+			ref, err := coord.ParseA1(rec.Cell)
+			if err != nil {
+				continue
+			}
+			id := rec.ID
+			if id == "" {
+				id = fmt.Sprintf("watch-%d", idx+1)
+			}
+			wb.Watches = append(wb.Watches, workbook.WatchEntry{
+				ID:      id,
+				SheetID: sh.ID,
+				Row:     ref.Row,
+				Col:     ref.Col,
+			})
 		}
 	}
 }

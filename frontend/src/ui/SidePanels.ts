@@ -2,7 +2,7 @@ import type { BackendAPI } from "../bridge/api";
 import type { CFRule, MutationResponse, SheetTab } from "../bridge/types";
 import type { CellRange } from "../grid/coords";
 
-export type SidePanelKind = "pivot" | "cf" | "validation" | "names" | "sql" | "macro" | "tools" | "etl";
+export type SidePanelKind = "pivot" | "cf" | "validation" | "names" | "sql" | "macro" | "tools" | "etl" | "errors" | "watch";
 
 export interface SidePanelHostCallbacks {
   getActiveSheetId(): string;
@@ -10,6 +10,7 @@ export interface SidePanelHostCallbacks {
   isIterativeCalc(): boolean;
   getSelection(): CellRange;
   jumpToCell(r: number, c: number): void;
+  switchSheetAndJump(sheetId: string, r: number, c: number): void;
   onMutation(resp: MutationResponse): void;
   onMetaAndReload(): void;
   onPrintWithOptions(opts: { landscape: boolean; fitToPageWidth: boolean; showGridlines: boolean; repeatHeaderRow: boolean }): void;
@@ -24,6 +25,7 @@ export class SidePanels {
   private readonly api: BackendAPI;
   private readonly cb: SidePanelHostCallbacks;
   private current: SidePanelKind | null = null;
+  private readonly ignoredIssues = new Set<string>();
 
   constructor(parent: HTMLElement, api: BackendAPI, cb: SidePanelHostCallbacks) {
     this.api = api;
@@ -91,7 +93,21 @@ export class SidePanels {
         this.titleEl.textContent = "ETL, сравнение и защита";
         this.renderETLAndDiff();
         break;
+      case "errors":
+        this.titleEl.textContent = "Проверка ошибок";
+        void this.renderErrorCheck();
+        break;
+      case "watch":
+        this.titleEl.textContent = "Окно контрольного значения";
+        void this.renderWatchWindow();
+        break;
     }
+  }
+
+  refreshIfOpen(): void {
+    if (this.drawer.style.display === "none") return;
+    if (this.current === "watch") void this.renderWatchWindow();
+    else if (this.current === "errors") void this.renderErrorCheck();
   }
 
   close(): void {
@@ -109,6 +125,13 @@ export class SidePanels {
     }
     const rawHeaders = await this.api.GetRangeHeaders(this.cb.getActiveSheetId(), sel.r1, sel.c1, sel.r2, sel.c2);
     const headers = Array.isArray(rawHeaders) && rawHeaders.length > 0 ? rawHeaders : ["Столбец A"];
+    const recs = await this.api
+      .RecommendPivots(this.cb.getActiveSheetId(), sel.r1, sel.c1, sel.r2, sel.c2)
+      .catch(() => []);
+    const firstRec = Array.isArray(recs) && recs.length > 0 ? recs[0] : undefined;
+    const defRowIdx = firstRec && firstRec.rowFieldCol >= 0 && firstRec.rowFieldCol < headers.length ? firstRec.rowFieldCol : 0;
+    const defColIdx = firstRec && firstRec.colFieldCol >= -1 && firstRec.colFieldCol < headers.length ? firstRec.colFieldCol : -1;
+    const defValIdx = firstRec && firstRec.valueFieldCol >= 0 && firstRec.valueFieldCol < headers.length ? firstRec.valueFieldCol : headers.length - 1;
 
     const mkColSelect = (label: string, includeNone: boolean, defaultIdx: number): { wrap: HTMLDivElement; sel: HTMLSelectElement } => {
       const wrap = document.createElement("div");
@@ -135,10 +158,10 @@ export class SidePanels {
       return { wrap, sel: selEl };
     };
 
-    const rowCol = mkColSelect("Строки (основная группа):", false, 0);
+    const rowCol = mkColSelect("Строки (основная группа):", false, defRowIdx);
     const subRowCol = mkColSelect("Подстроки (добавляет подытоги):", true, -1);
-    const colCol = mkColSelect("Столбцы (разбивка):", true, headers.length >= 3 ? 1 : -1);
-    const valCol = mkColSelect("Значения (агрегация):", false, headers.length - 1);
+    const colCol = mkColSelect("Столбцы (разбивка):", true, defColIdx);
+    const valCol = mkColSelect("Значения (агрегация):", false, defValIdx);
     const filtCol = mkColSelect("Фильтр отчёта (поле):", true, -1);
 
     const filtVal = document.createElement("input");
@@ -516,14 +539,55 @@ export class SidePanels {
     const dataTitle = document.createElement("div");
     dataTitle.className = "og-section-title";
     dataTitle.textContent = "Очистка и разбиение текста";
+    const dupHasHdrLabel = document.createElement("label");
+    dupHasHdrLabel.className = "og-fp-item";
+    const dupHasHdrCb = document.createElement("input");
+    dupHasHdrCb.type = "checkbox";
+    dupHasHdrCb.checked = true;
+    dupHasHdrLabel.append(dupHasHdrCb, document.createTextNode(" Первая строка — заголовки"));
+
+    const dupFuzzyLabel = document.createElement("label");
+    dupFuzzyLabel.className = "og-fp-item";
+    const dupFuzzyCb = document.createElement("input");
+    dupFuzzyCb.type = "checkbox";
+    dupFuzzyCb.checked = false;
+    dupFuzzyLabel.append(dupFuzzyCb, document.createTextNode(" Нечёткое совпадение (ООО, кавычки, опечатки)"));
+    const dupThreshField = this.numField("Порог совпадения, %:", 85);
+    dupThreshField.input.min = "50";
+    dupThreshField.input.max = "100";
+    dupThreshField.input.disabled = true;
+    dupFuzzyCb.addEventListener("change", () => {
+      dupThreshField.input.disabled = !dupFuzzyCb.checked;
+    });
+
     const dupBtn = document.createElement("button");
     dupBtn.type = "button";
     dupBtn.className = "og-btn";
     dupBtn.textContent = "Удалить дубликаты в выделении";
     dupBtn.addEventListener("click", () => {
       const s = this.cb.getSelection();
+      if (dupFuzzyCb.checked) {
+        const pct = Number.parseFloat(dupThreshField.input.value);
+        const threshold = Number.isFinite(pct) ? pct / 100 : 0.85;
+        void this.api
+          .RemoveDuplicatesFuzzy(sid(), {
+            r1: s.r1,
+            c1: s.c1,
+            r2: s.r2,
+            c2: s.c2,
+            hasHeader: dupHasHdrCb.checked,
+            threshold,
+            normalizeOrg: true
+          })
+          .then((res) => {
+            this.cb.onMutation(res.mutation);
+            this.cb.onInfo(`Нечётких дубликатов удалено: ${String(res.removed)}`);
+          })
+          .catch((e: unknown) => { this.cb.onError(String(e)); });
+        return;
+      }
       void this.api
-        .RemoveDuplicates(sid(), s.r1, s.c1, s.r2, s.c2, true)
+        .RemoveDuplicates(sid(), s.r1, s.c1, s.r2, s.c2, dupHasHdrCb.checked)
         .then((removed) => {
           this.cb.onMetaAndReload();
           this.cb.onInfo(`Удалено дубликатов: ${String(removed)}`);
@@ -577,7 +641,7 @@ export class SidePanels {
 
     this.bodyEl.append(
       gsTitle, gsTarget, gsGoal, gsChange, gsBtn,
-      dataTitle, dupBtn, delimIn, ttcBtn,
+      dataTitle, dupHasHdrLabel, dupFuzzyLabel, dupThreshField.wrap, dupBtn, delimIn, ttcBtn,
       prTitle, pLand.el, pFit.el, pGrid.el, pHdr.el, pBtn
     );
   }
@@ -624,7 +688,37 @@ export class SidePanels {
       o.textContent = lbl;
       joinTypeSel.appendChild(o);
     }
+    const joinFuzzyLabel = document.createElement("label");
+    joinFuzzyLabel.className = "og-fp-item";
+    const joinFuzzyCb = document.createElement("input");
+    joinFuzzyCb.type = "checkbox";
+    joinFuzzyCb.checked = false;
+    joinFuzzyLabel.append(joinFuzzyCb, document.createTextNode(" Нечёткое совпадение (ООО, кавычки, опечатки)"));
+    const joinThreshField = this.numField("Порог совпадения, %:", 85);
+    joinThreshField.input.min = "50";
+    joinThreshField.input.max = "100";
+    joinThreshField.input.disabled = true;
+    joinFuzzyCb.addEventListener("change", () => {
+      joinThreshField.input.disabled = !joinFuzzyCb.checked;
+    });
+
     const joinBtn = this.primaryBtn("Объединить → Новый лист", () => {
+      if (joinFuzzyCb.checked) {
+        const pct = Number.parseFloat(joinThreshField.input.value);
+        const threshold = Number.isFinite(pct) ? pct / 100 : 0.85;
+        void this.api
+          .JoinSheetsFuzzyToNew(sid(), {
+            rightSheetId: rightSheetSel.value,
+            leftKey: leftKeyIn.value,
+            rightKey: rightKeyIn.value,
+            joinType: joinTypeSel.value,
+            threshold,
+            normalizeOrg: true
+          })
+          .then((r) => { this.cb.onMutation(r); })
+          .catch((e: unknown) => { this.cb.onError(String(e)); });
+        return;
+      }
       void this.api
         .JoinSheetsToNew(sid(), rightSheetSel.value, leftKeyIn.value, rightKeyIn.value, joinTypeSel.value)
         .then((r) => { this.cb.onMutation(r); })
@@ -720,11 +814,163 @@ export class SidePanels {
 
     this.bodyEl.append(
       upTitle, idColsField.wrap, unpivotBtn,
-      joinTitle, rightSheetSel, leftKeyIn, rightKeyIn, joinTypeSel, joinBtn,
+      joinTitle, rightSheetSel, leftKeyIn, rightKeyIn, joinTypeSel, joinFuzzyLabel, joinThreshField.wrap, joinBtn,
       diffTitle, diffSheetSel, diffBtn, diffList,
       advTitle, iterLabel,
       secTitle, pwdIn, saveEncBtn, openEncBtn
     );
+  }
+
+  private async renderErrorCheck(): Promise<void> {
+    this.bodyEl.innerHTML = "";
+    const sid = this.cb.getActiveSheetId();
+    const topBar = document.createElement("div");
+    topBar.className = "og-drawer-actions";
+    const refreshBtn = this.primaryBtn("Проверить лист", () => { void this.renderErrorCheck(); });
+    const resetIgnored = document.createElement("button");
+    resetIgnored.type = "button";
+    resetIgnored.className = "og-btn og-btn-sm";
+    resetIgnored.textContent = "Показать пропущенные";
+    resetIgnored.addEventListener("click", () => {
+      this.ignoredIssues.clear();
+      void this.renderErrorCheck();
+    });
+    topBar.append(refreshBtn, resetIgnored);
+    this.bodyEl.appendChild(topBar);
+
+    const issues = await this.api.CheckSheetErrors(sid).catch((e: unknown) => {
+      this.cb.onError(String(e));
+      return [];
+    });
+    const visible = issues.filter((is) => !this.ignoredIssues.has(`${is.sheetId}:${is.addr}:${is.kind}`));
+    if (visible.length === 0) {
+      const ok = document.createElement("div");
+      ok.className = "og-muted";
+      ok.textContent = "Ошибок и замечаний на текущем листе не найдено.";
+      this.bodyEl.appendChild(ok);
+      return;
+    }
+
+    const list = document.createElement("div");
+    list.className = "og-issue-list";
+    for (const is of visible) {
+      const card = document.createElement("div");
+      card.className = `og-issue-card og-issue-${is.kind}`;
+
+      const head = document.createElement("div");
+      head.className = "og-issue-head";
+      const addrBtn = document.createElement("button");
+      addrBtn.type = "button";
+      addrBtn.className = "og-link-btn";
+      addrBtn.textContent = is.addr;
+      addrBtn.addEventListener("click", () => { this.cb.jumpToCell(is.row, is.col); });
+      const title = document.createElement("strong");
+      title.textContent = is.title;
+      head.append(addrBtn, title);
+
+      const desc = document.createElement("div");
+      desc.className = "og-issue-detail";
+      desc.textContent = is.detail;
+
+      const actions = document.createElement("div");
+      actions.className = "og-issue-actions";
+      if (is.kind === "number_as_text") {
+        const convBtn = document.createElement("button");
+        convBtn.type = "button";
+        convBtn.className = "og-btn og-btn-sm og-btn-primary";
+        convBtn.textContent = "Преобразовать в число";
+        convBtn.addEventListener("click", () => {
+          void this.api
+            .ConvertTextToNumber(is.sheetId, is.row, is.col)
+            .then((r) => {
+              this.cb.onMutation(r);
+              this.cb.onInfo(`Ячейка ${is.addr} преобразована в число.`);
+            })
+            .catch((e: unknown) => { this.cb.onError(String(e)); });
+        });
+        actions.appendChild(convBtn);
+      }
+      const skipBtn = document.createElement("button");
+      skipBtn.type = "button";
+      skipBtn.className = "og-btn og-btn-sm";
+      skipBtn.textContent = "Пропустить";
+      skipBtn.addEventListener("click", () => {
+        this.ignoredIssues.add(`${is.sheetId}:${is.addr}:${is.kind}`);
+        void this.renderErrorCheck();
+      });
+      actions.appendChild(skipBtn);
+
+      card.append(head, desc);
+      if (is.formula) {
+        const fEl = document.createElement("code");
+        fEl.className = "og-issue-formula";
+        fEl.textContent = is.formula;
+        card.appendChild(fEl);
+      }
+      card.appendChild(actions);
+      list.appendChild(card);
+    }
+    this.bodyEl.appendChild(list);
+  }
+
+  private async renderWatchWindow(): Promise<void> {
+    this.bodyEl.innerHTML = "";
+    const addBtn = this.primaryBtn("+ Добавить текущую ячейку", () => {
+      const sel = this.cb.getSelection();
+      void this.api
+        .AddWatch(this.cb.getActiveSheetId(), sel.r1, sel.c1)
+        .then(() => { void this.renderWatchWindow(); })
+        .catch((e: unknown) => { this.cb.onError(String(e)); });
+    });
+    this.bodyEl.appendChild(addBtn);
+
+    const items = await this.api.ListWatches().catch(() => []);
+    if (!Array.isArray(items) || items.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "og-muted";
+      empty.textContent = "Добавьте ячейки, чтобы отслеживать их значения при редактировании других листов.";
+      this.bodyEl.appendChild(empty);
+      return;
+    }
+
+    const list = document.createElement("div");
+    list.className = "og-watch-list";
+    for (const w of items) {
+      const row = document.createElement("div");
+      row.className = "og-watch-item";
+
+      const top = document.createElement("div");
+      top.className = "og-watch-top";
+      const nav = document.createElement("button");
+      nav.type = "button";
+      nav.className = "og-link-btn";
+      nav.textContent = `${w.sheetName}!${w.addr}${w.name ? ` (${w.name})` : ""}`;
+      nav.addEventListener("click", () => { this.cb.switchSheetAndJump(w.sheetId, w.row, w.col); });
+
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "og-btn og-btn-sm";
+      del.textContent = "✕";
+      del.title = "Удалить из наблюдения";
+      del.addEventListener("click", () => {
+        void this.api.RemoveWatch(w.id).then(() => { void this.renderWatchWindow(); });
+      });
+      top.append(nav, del);
+
+      const valEl = document.createElement("div");
+      valEl.className = "og-watch-val";
+      valEl.textContent = w.value || "—";
+
+      row.append(top, valEl);
+      if (w.formula) {
+        const fEl = document.createElement("code");
+        fEl.className = "og-issue-formula";
+        fEl.textContent = w.formula;
+        row.appendChild(fEl);
+      }
+      list.appendChild(row);
+    }
+    this.bodyEl.appendChild(list);
   }
 
   private numField(labelText: string, initial: number): { wrap: HTMLDivElement; input: HTMLInputElement } {

@@ -121,7 +121,7 @@ func RewriteForBandShift(expr Expr, formulaSheetName, targetSheetName string, ax
 		if !changed {
 			return e, false
 		}
-		return &RangeExpr{Sheet: e.Sheet, Start: ns, End: ne}, true
+		return &RangeExpr{Sheet: e.Sheet, Start: ns, End: ne, TrimMode: e.TrimMode}, true
 
 	case *UnaryExpr:
 		op, ch := RewriteForBandShift(e.Operand, formulaSheetName, targetSheetName, axis, atIndex, delta, band)
@@ -327,7 +327,7 @@ func RewriteForSheetRename(expr Expr, oldName, newName string) (Expr, bool) {
 		return e, false
 	case *RangeExpr:
 		if strings.EqualFold(e.Sheet, oldName) {
-			return &RangeExpr{Sheet: newName, Start: e.Start, End: e.End}, true
+			return &RangeExpr{Sheet: newName, Start: e.Start, End: e.End, TrimMode: e.TrimMode}, true
 		}
 		return e, false
 	case *Ref3DExpr:

@@ -36,9 +36,11 @@ func SortRange(sh *workbook.Sheet, rg coord.RangeRef, specs []SortSpec, hasHeade
 	numCols := int(n.End.Col - n.Start.Col + 1)
 
 	type rowData struct {
-		origRow int32
-		records []storage.CellRecord
-		values  []value.Value
+		origRow    int32
+		records    []storage.CellRecord
+		values     []value.Value
+		comments   []string
+		hyperlinks []string
 	}
 
 	rows := make([]rowData, numRows)
@@ -46,12 +48,16 @@ func SortRange(sh *workbook.Sheet, rg coord.RangeRef, specs []SortSpec, hasHeade
 		r := startRow + int32(i)
 		recs := make([]storage.CellRecord, numCols)
 		vals := make([]value.Value, numCols)
+		comms := make([]string, numCols)
+		links := make([]string, numCols)
 		for j := 0; j < numCols; j++ {
 			ref := coord.CellRef{Row: r, Col: n.Start.Col + int32(j)}
 			recs[j] = sh.Grid.GetRecord(ref)
 			vals[j] = sh.Grid.RecordToValue(recs[j])
+			comms[j] = sh.Comments[ref]
+			links[j] = sh.Hyperlinks[ref]
 		}
-		rows[i] = rowData{origRow: r, records: recs, values: vals}
+		rows[i] = rowData{origRow: r, records: recs, values: vals, comments: comms, hyperlinks: links}
 	}
 
 	sort.SliceStable(rows, func(i, j int) bool {
@@ -94,7 +100,18 @@ func SortRange(sh *workbook.Sheet, rg coord.RangeRef, specs []SortSpec, hasHeade
 					rec.FormulaID = sh.InternFormula("=" + ast.ShiftRefs(parsed, dRow, 0).Format())
 				}
 			}
-			sh.Grid.SetRecord(coord.CellRef{Row: dstRow, Col: n.Start.Col + int32(j)}, rec)
+			dstRef := coord.CellRef{Row: dstRow, Col: n.Start.Col + int32(j)}
+			sh.Grid.SetRecord(dstRef, rec)
+			if rd.comments[j] != "" {
+				sh.Comments[dstRef] = rd.comments[j]
+			} else {
+				delete(sh.Comments, dstRef)
+			}
+			if rd.hyperlinks[j] != "" {
+				sh.Hyperlinks[dstRef] = rd.hyperlinks[j]
+			} else {
+				delete(sh.Hyperlinks, dstRef)
+			}
 		}
 	}
 	sh.Touch()

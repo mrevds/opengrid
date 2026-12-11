@@ -68,6 +68,8 @@ func TestInsertObjectsRoundTrip(t *testing.T) {
 			Width: 200, Height: 60, Text: "Проверено бухгалтером", Fill: "#FFFFFF", Line: "#000000", FontSize: 14, Bold: true},
 		{ID: "s3", Kind: workbook.ShapeTextBox, X: 300, Y: 300, Width: 300, Height: 50, Text: "Без заливки", FontSize: 24},
 		{ID: "s2", Kind: workbook.ShapeArrow, X: rowHeaderPx, Y: colHeaderPx + 14*workbook.DefaultRowHeight, Width: 120, Height: 40, Fill: "#2563EB"},
+		{ID: "s4", Kind: "star5", X: 500, Y: 300, Width: 90, Height: 90, Fill: "#FDE68A", Text: "★"},
+		{ID: "s5", Kind: "wedgeRoundRectCallout", X: 620, Y: 300, Width: 180, Height: 100, Fill: "#FEF08A", Text: "Уточнить"},
 	}
 	sh.Slicers = []workbook.SlicerSpec{
 		{ID: "sl1", Kind: workbook.SlicerValues, TableName: "Sales", Field: "Отдел", Caption: "Отдел", X: 700, Y: 100, Width: 190, Height: 250},
@@ -113,7 +115,7 @@ func TestInsertObjectsRoundTrip(t *testing.T) {
 		}
 	}
 
-	if len(g.Shapes) != 3 {
+	if len(g.Shapes) != 5 {
 		t.Fatalf("shapes = %+v", g.Shapes)
 	}
 	tb := g.Shapes[0]
@@ -125,6 +127,9 @@ func TestInsertObjectsRoundTrip(t *testing.T) {
 	}
 	if g.Shapes[2].Kind != workbook.ShapeArrow || g.Shapes[2].Fill != "#2563EB" {
 		t.Errorf("arrow = %+v", g.Shapes[2])
+	}
+	if g.Shapes[3].Kind != "star5" || g.Shapes[4].Kind != "wedgeRoundRectCallout" || g.Shapes[4].Text != "Уточнить" {
+		t.Errorf("gallery shapes came back as %+v / %+v", g.Shapes[3], g.Shapes[4])
 	}
 
 	var slicer, timeline *workbook.SlicerSpec

@@ -98,6 +98,9 @@ type ChartSpec struct {
 	Title     string         `json:"title"`
 	Type      ChartType      `json:"type"`
 	DataRange coord.RangeRef `json:"dataRange"`
+	Anchor    *coord.CellRef `json:"anchor,omitempty"`
+	OffX      float64        `json:"offX,omitempty"`
+	OffY      float64        `json:"offY,omitempty"`
 	X         float64        `json:"x"`
 	Y         float64        `json:"y"`
 	Width     float64        `json:"width"`
@@ -133,6 +136,8 @@ type TableSpec struct {
 type ImageSpec struct {
 	ID      string        `json:"id"`
 	Anchor  coord.CellRef `json:"anchor"`
+	OffX    float64       `json:"offX,omitempty"`
+	OffY    float64       `json:"offY,omitempty"`
 	X       float64       `json:"x"`
 	Y       float64       `json:"y"`
 	Width   float64       `json:"width"`
@@ -180,31 +185,48 @@ const (
 	ShapeLine      ShapeKind = "line"
 )
 
+// PresetShapeKinds are further DrawingML preset geometries offered by the shapes gallery.
+// The kind string is the OOXML preset name, so it round-trips through .xlsx as is.
+var PresetShapeKinds = []ShapeKind{
+	"triangle", "rtTriangle", "diamond", "pentagon", "hexagon", "octagon", "parallelogram", "trapezoid",
+	"star5", "plus", "can", "frame",
+	"leftArrow", "upArrow", "downArrow", "leftRightArrow", "chevron", "homePlate",
+	"wedgeRectCallout", "wedgeRoundRectCallout", "wedgeEllipseCallout",
+}
+
 // ValidShapeKind reports whether k is a supported drawing object kind.
 func ValidShapeKind(k ShapeKind) bool {
 	switch k {
 	case ShapeTextBox, ShapeRect, ShapeRoundRect, ShapeEllipse, ShapeArrow, ShapeLine:
 		return true
 	}
+	for _, p := range PresetShapeKinds {
+		if p == k {
+			return true
+		}
+	}
 	return false
 }
 
 // ShapeSpec is a floating drawing object (text box, rectangle, arrow, …) persisted in .xlsx drawings.
 type ShapeSpec struct {
-	ID       string    `json:"id"`
-	Kind     ShapeKind `json:"kind"`
-	X        float64   `json:"x"`
-	Y        float64   `json:"y"`
-	Width    float64   `json:"width"`
-	Height   float64   `json:"height"`
-	Text     string    `json:"text,omitempty"`
-	Fill     string    `json:"fill,omitempty"`  // "#RRGGBB" or "" for none
-	Line     string    `json:"line,omitempty"`  // outline colour, "" for none
-	Color    string    `json:"color,omitempty"` // text colour
-	FontSize float64   `json:"fontSize,omitempty"`
-	Bold     bool      `json:"bold,omitempty"`
-	Italic   bool      `json:"italic,omitempty"`
-	Align    string    `json:"align,omitempty"` // left, center, right
+	ID       string         `json:"id"`
+	Kind     ShapeKind      `json:"kind"`
+	Anchor   *coord.CellRef `json:"anchor,omitempty"`
+	OffX     float64        `json:"offX,omitempty"`
+	OffY     float64        `json:"offY,omitempty"`
+	X        float64        `json:"x"`
+	Y        float64        `json:"y"`
+	Width    float64        `json:"width"`
+	Height   float64        `json:"height"`
+	Text     string         `json:"text,omitempty"`
+	Fill     string         `json:"fill,omitempty"`  // "#RRGGBB" or "" for none
+	Line     string         `json:"line,omitempty"`  // outline colour, "" for none
+	Color    string         `json:"color,omitempty"` // text colour
+	FontSize float64        `json:"fontSize,omitempty"`
+	Bold     bool           `json:"bold,omitempty"`
+	Italic   bool           `json:"italic,omitempty"`
+	Align    string         `json:"align,omitempty"` // left, center, right
 }
 
 // SlicerKind distinguishes value slicers from date timelines.
@@ -219,15 +241,18 @@ const (
 // SlicerSpec is a button panel that filters a structured table by one of its columns.
 // It references the table and field by name so it survives row/column inserts.
 type SlicerSpec struct {
-	ID        string     `json:"id"`
-	Kind      SlicerKind `json:"kind"`
-	TableName string     `json:"tableName"`
-	Field     string     `json:"field"`
-	Caption   string     `json:"caption"`
-	X         float64    `json:"x"`
-	Y         float64    `json:"y"`
-	Width     float64    `json:"width"`
-	Height    float64    `json:"height"`
+	ID        string         `json:"id"`
+	Kind      SlicerKind     `json:"kind"`
+	TableName string         `json:"tableName"`
+	Field     string         `json:"field"`
+	Caption   string         `json:"caption"`
+	Anchor    *coord.CellRef `json:"anchor,omitempty"`
+	OffX      float64        `json:"offX,omitempty"`
+	OffY      float64        `json:"offY,omitempty"`
+	X         float64        `json:"x"`
+	Y         float64        `json:"y"`
+	Width     float64        `json:"width"`
+	Height    float64        `json:"height"`
 	// Timeline state: selected inclusive period as "YYYY-MM" (empty = all), and zoom level.
 	From  string `json:"from,omitempty"`
 	To    string `json:"to,omitempty"`
@@ -238,4 +263,87 @@ type SlicerSpec struct {
 type PageHeaderFooter struct {
 	Header string `json:"header,omitempty"`
 	Footer string `json:"footer,omitempty"`
+}
+
+// PaperSizes are the page sizes offered by Page Layout → Size, with their Excel paperSize codes and size in inches.
+var PaperSizes = map[string]struct {
+	Code          int
+	Width, Height float64
+}{
+	"A4":     {9, 8.27, 11.69},
+	"A3":     {8, 11.69, 16.54},
+	"A5":     {11, 5.83, 8.27},
+	"Letter": {1, 8.5, 11},
+	"Legal":  {5, 8.5, 14},
+}
+
+// PageMargins are print margins in inches, as Excel stores them.
+type PageMargins struct {
+	Top    float64 `json:"top"`
+	Bottom float64 `json:"bottom"`
+	Left   float64 `json:"left"`
+	Right  float64 `json:"right"`
+	Header float64 `json:"header"`
+	Footer float64 `json:"footer"`
+}
+
+// Margin presets of Page Layout → Margins (Excel's "Normal", "Wide", "Narrow").
+var (
+	MarginsNormal = PageMargins{Top: 0.75, Bottom: 0.75, Left: 0.7, Right: 0.7, Header: 0.3, Footer: 0.3}
+	MarginsWide   = PageMargins{Top: 1, Bottom: 1, Left: 1, Right: 1, Header: 0.5, Footer: 0.5}
+	MarginsNarrow = PageMargins{Top: 0.75, Bottom: 0.75, Left: 0.25, Right: 0.25, Header: 0.3, Footer: 0.3}
+)
+
+// PageSetup is a sheet's print layout (Page Layout tab), persisted in .xlsx.
+// The zero value means "never configured": printing then uses OpenGrid's office defaults.
+type PageSetup struct {
+	Custom    bool        `json:"custom"`
+	Landscape bool        `json:"landscape"`
+	Paper     string      `json:"paper"` // key of PaperSizes; "" = A4
+	Margins   PageMargins `json:"margins"`
+	// Scale is the print zoom in percent (10..400, 0 = 100). Ignored when FitToPage is set.
+	Scale     int  `json:"scale"`
+	FitToPage bool `json:"fitToPage"`
+	FitWidth  int  `json:"fitWidth"`  // pages across, 0 = automatic
+	FitHeight int  `json:"fitHeight"` // pages down, 0 = automatic
+	// PrintArea limits printing to a range; nil prints the used range.
+	PrintArea *coord.RangeRef `json:"printArea,omitempty"`
+	// TitleRows / TitleCols repeat on every printed page (inclusive 0-based spans).
+	TitleRows      *[2]int32 `json:"titleRows,omitempty"`
+	TitleCols      *[2]int32 `json:"titleCols,omitempty"`
+	PrintGridlines bool      `json:"printGridlines"`
+	PrintHeadings  bool      `json:"printHeadings"`
+	CenterH        bool      `json:"centerH"`
+	CenterV        bool      `json:"centerV"`
+	// RowBreaks / ColBreaks are manual page breaks: a new page starts at each listed row / column.
+	RowBreaks []int32 `json:"rowBreaks"`
+	ColBreaks []int32 `json:"colBreaks"`
+}
+
+// EffectiveMargins returns the margins to print with (Normal when unset).
+func (p PageSetup) EffectiveMargins() PageMargins {
+	if p.Margins == (PageMargins{}) {
+		return MarginsNormal
+	}
+	return p.Margins
+}
+
+// Clone returns a deep copy.
+func (p PageSetup) Clone() PageSetup {
+	out := p
+	if p.PrintArea != nil {
+		rg := *p.PrintArea
+		out.PrintArea = &rg
+	}
+	if p.TitleRows != nil {
+		t := *p.TitleRows
+		out.TitleRows = &t
+	}
+	if p.TitleCols != nil {
+		t := *p.TitleCols
+		out.TitleCols = &t
+	}
+	out.RowBreaks = append([]int32(nil), p.RowBreaks...)
+	out.ColBreaks = append([]int32(nil), p.ColBreaks...)
+	return out
 }

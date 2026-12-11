@@ -10,7 +10,7 @@ import (
 )
 
 func TestAppEndToEndWorkflow(t *testing.T) {
-	a := New(nil, nil, "")
+	a := New(testEnv{dir: t.TempDir()}, nil, "")
 	meta := a.GetWorkbookMeta()
 	sid := meta.ActiveSheetID
 
@@ -76,7 +76,7 @@ func TestAppEndToEndWorkflow(t *testing.T) {
 }
 
 func TestAppAdvancedFeaturesIntegration(t *testing.T) {
-	a := New(nil, nil, "")
+	a := New(testEnv{dir: t.TempDir()}, nil, "")
 	sid := a.GetWorkbookMeta().ActiveSheetID
 
 	// Populate via macro, add CF + Validation + Chart + Named Range + SQL + ReplaceAll.

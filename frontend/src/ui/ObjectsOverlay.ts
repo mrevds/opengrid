@@ -1,4 +1,13 @@
+import { shapeGeometry } from "./ShapeGeometry";
 import type { SheetObjects, ShapeSpec, SlicerView } from "../bridge/types";
+import {
+  DEFAULT_OVERLAY_VIEWPORT,
+  overlayClipInset,
+  type OverlayViewport,
+  type Rect,
+  screenToSheet,
+  sheetToScreen
+} from "../grid/ViewportCache";
 
 export interface ObjectsOverlayCallbacks {
   onShapeGeometry(id: string, x: number, y: number, w: number, h: number): void;
@@ -21,6 +30,8 @@ export class ObjectsOverlay {
   private readonly cb: ObjectsOverlayCallbacks;
   private listeners = new AbortController();
   private selectedShape = "";
+  private vp: OverlayViewport = DEFAULT_OVERLAY_VIEWPORT;
+  private mounted: Array<{ el: HTMLElement; sheet: Rect }> = [];
   /** Timeline range anchor for shift-click, per timeline id. */
   private readonly timelineAnchor = new Map<string, string>();
 
@@ -28,6 +39,7 @@ export class ObjectsOverlay {
     this.cb = cb;
     this.layer = document.createElement("div");
     this.layer.className = "og-objects-layer";
+    this.layer.style.clipPath = overlayClipInset(this.vp);
     gridHost.appendChild(this.layer);
     // Clicking anywhere outside a shape drops its selection handles.
     window.addEventListener("mousedown", (e) => {
@@ -37,10 +49,23 @@ export class ObjectsOverlay {
     });
   }
 
+  setViewport(vp: OverlayViewport): void {
+    this.vp = vp;
+    this.layer.style.clipPath = overlayClipInset(vp);
+    for (const item of this.mounted) {
+      const s = sheetToScreen(vp, item.sheet);
+      item.el.style.left = `${String(s.x)}px`;
+      item.el.style.top = `${String(s.y)}px`;
+      item.el.style.width = `${String(s.w)}px`;
+      item.el.style.height = `${String(s.h)}px`;
+    }
+  }
+
   render(objs: SheetObjects): void {
     this.listeners.abort();
     this.listeners = new AbortController();
     this.layer.innerHTML = "";
+    this.mounted = [];
     for (const sp of objs.shapes) this.layer.appendChild(this.buildShape(sp));
     for (const sv of objs.slicers) {
       this.layer.appendChild(sv.spec.kind === "timeline" ? this.buildTimeline(sv) : this.buildSlicer(sv));
@@ -56,7 +81,7 @@ export class ObjectsOverlay {
     }
   }
 
-  /** Makes card movable by `handle` and resizable by a corner grip; reports geometry on release. */
+  /** Makes card movable by `handle` and resizable by a corner grip; reports sheet-space geometry on release. */
   private makeMovable(
     card: HTMLElement,
     handle: HTMLElement,
@@ -72,12 +97,14 @@ export class ObjectsOverlay {
     let sx = 0;
     let sy = 0;
     let moved = false;
+    let origScreen: Rect = sheetToScreen(this.vp, geom);
     handle.addEventListener("mousedown", (e) => {
       if (e.button !== 0 || (e.target instanceof HTMLElement && e.target.closest("button, select, input, [contenteditable='plaintext-only']"))) return;
       mode = "drag";
       moved = false;
       sx = e.clientX;
       sy = e.clientY;
+      origScreen = sheetToScreen(this.vp, geom);
       e.preventDefault();
     });
     grip.addEventListener("mousedown", (e) => {
@@ -87,6 +114,7 @@ export class ObjectsOverlay {
       moved = false;
       sx = e.clientX;
       sy = e.clientY;
+      origScreen = sheetToScreen(this.vp, geom);
     });
     const signal = this.listeners.signal;
     window.addEventListener("mousemove", (e) => {
@@ -95,30 +123,44 @@ export class ObjectsOverlay {
       const dy = e.clientY - sy;
       if (Math.abs(dx) + Math.abs(dy) > 2) moved = true;
       if (mode === "drag") {
-        card.style.left = `${String(Math.max(0, geom.x + dx))}px`;
-        card.style.top = `${String(Math.max(0, geom.y + dy))}px`;
+        card.style.left = `${String(origScreen.x + dx)}px`;
+        card.style.top = `${String(origScreen.y + dy)}px`;
       } else {
-        card.style.width = `${String(Math.max(minW, geom.w + dx))}px`;
-        card.style.height = `${String(Math.max(minH, geom.h + dy))}px`;
+        const z = this.vp.zoom || 1;
+        card.style.width = `${String(Math.max(minW * z, origScreen.w + dx))}px`;
+        card.style.height = `${String(Math.max(minH * z, origScreen.h + dy))}px`;
       }
     }, { signal });
     window.addEventListener("mouseup", () => {
       if (mode === "none") return;
       mode = "none";
       if (!moved) return;
-      geom.x = Number.parseFloat(card.style.left) || geom.x;
-      geom.y = Number.parseFloat(card.style.top) || geom.y;
-      geom.w = Number.parseFloat(card.style.width) || geom.w;
-      geom.h = Number.parseFloat(card.style.height) || geom.h;
+      const next = screenToSheet(this.vp, {
+        x: Number.parseFloat(card.style.left) || origScreen.x,
+        y: Number.parseFloat(card.style.top) || origScreen.y,
+        w: Number.parseFloat(card.style.width) || origScreen.w,
+        h: Number.parseFloat(card.style.height) || origScreen.h
+      });
+      geom.x = next.x;
+      geom.y = next.y;
+      geom.w = Math.max(minW, next.w);
+      geom.h = Math.max(minH, next.h);
+      const s = sheetToScreen(this.vp, geom);
+      card.style.left = `${String(s.x)}px`;
+      card.style.top = `${String(s.y)}px`;
+      card.style.width = `${String(s.w)}px`;
+      card.style.height = `${String(s.h)}px`;
       onDone(geom.x, geom.y, geom.w, geom.h);
     }, { signal });
   }
 
-  private place(el: HTMLElement, x: number, y: number, w: number, h: number): void {
-    el.style.left = `${String(x)}px`;
-    el.style.top = `${String(y)}px`;
-    el.style.width = `${String(w)}px`;
-    el.style.height = `${String(h)}px`;
+  private place(el: HTMLElement, sheet: Rect): void {
+    this.mounted.push({ el, sheet });
+    const s = sheetToScreen(this.vp, sheet);
+    el.style.left = `${String(s.x)}px`;
+    el.style.top = `${String(s.y)}px`;
+    el.style.width = `${String(s.w)}px`;
+    el.style.height = `${String(s.h)}px`;
   }
 
   // --- shapes ---
@@ -128,7 +170,8 @@ export class ObjectsOverlay {
     el.className = `og-shape og-shape-${sp.kind}`;
     el.dataset.id = sp.id;
     el.tabIndex = 0;
-    this.place(el, sp.x, sp.y, sp.width, sp.height);
+    const sheetGeom: Rect = { x: sp.x, y: sp.y, w: sp.width, h: sp.height };
+    this.place(el, sheetGeom);
 
     const fill = sp.fill ?? "";
     const line = sp.line ?? "";
@@ -137,37 +180,9 @@ export class ObjectsOverlay {
     svg.setAttribute("class", "og-shape-geom");
     svg.setAttribute("viewBox", "0 0 100 100");
     svg.setAttribute("preserveAspectRatio", "none");
-    let geom: SVGElement;
-    switch (sp.kind) {
-      case "ellipse":
-        geom = document.createElementNS(svgNS, "ellipse");
-        geom.setAttribute("cx", "50");
-        geom.setAttribute("cy", "50");
-        geom.setAttribute("rx", "49");
-        geom.setAttribute("ry", "49");
-        break;
-      case "rightArrow":
-        geom = document.createElementNS(svgNS, "polygon");
-        geom.setAttribute("points", "0,28 64,28 64,2 99,50 64,98 64,72 0,72");
-        break;
-      case "line":
-        geom = document.createElementNS(svgNS, "line");
-        geom.setAttribute("x1", "0");
-        geom.setAttribute("y1", "0");
-        geom.setAttribute("x2", "100");
-        geom.setAttribute("y2", "100");
-        break;
-      default:
-        geom = document.createElementNS(svgNS, "rect");
-        geom.setAttribute("x", "0.5");
-        geom.setAttribute("y", "0.5");
-        geom.setAttribute("width", "99");
-        geom.setAttribute("height", "99");
-        if (sp.kind === "roundRect") {
-          geom.setAttribute("rx", "12");
-          geom.setAttribute("ry", "12");
-        }
-    }
+    const g = shapeGeometry(sp.kind);
+    const geom = document.createElementNS(svgNS, g.tag);
+    for (const [k, v] of Object.entries(g.attrs)) geom.setAttribute(k, v);
     geom.setAttribute("fill", sp.kind === "line" ? "none" : fill || "none");
     geom.setAttribute("stroke", line || (sp.kind === "line" ? "#334155" : "none"));
     geom.setAttribute("stroke-width", sp.kind === "line" ? "2" : "1.2");
@@ -185,6 +200,7 @@ export class ObjectsOverlay {
       text.style.color = sp.color || "#111827";
       text.style.textAlign = sp.align || (sp.kind === "textbox" ? "left" : "center");
       if (sp.kind !== "textbox") text.classList.add("centered");
+      if (g.textInset) text.style.inset = g.textInset;
       el.appendChild(text);
       el.addEventListener("dblclick", () => { this.editShapeText(sp, text); });
     }
@@ -207,7 +223,7 @@ export class ObjectsOverlay {
         if (text) this.editShapeText(sp, text);
       }
     });
-    this.makeMovable(el, el, { x: sp.x, y: sp.y, w: sp.width, h: sp.height }, 16, 2, (x, y, w, h) => {
+    this.makeMovable(el, el, sheetGeom, 16, 2, (x, y, w, h) => {
       this.cb.onShapeGeometry(sp.id, x, y, w, h);
     });
     return el;
@@ -292,7 +308,8 @@ export class ObjectsOverlay {
     const sp = sv.spec;
     const card = document.createElement("div");
     card.className = `og-slicer og-slicer-${sp.kind}`;
-    this.place(card, sp.x, sp.y, sp.width, sp.height);
+    const sheetGeom: Rect = { x: sp.x, y: sp.y, w: sp.width, h: sp.height };
+    this.place(card, sheetGeom);
     const head = document.createElement("div");
     head.className = "og-slicer-head";
     const title = document.createElement("span");
@@ -325,7 +342,7 @@ export class ObjectsOverlay {
       err.textContent = sv.error;
       body.appendChild(err);
     }
-    this.makeMovable(card, head, { x: sp.x, y: sp.y, w: sp.width, h: sp.height }, 140, 90, (x, y, w, h) => {
+    this.makeMovable(card, head, sheetGeom, 140, 90, (x, y, w, h) => {
       this.cb.onSlicerGeometry(sp.id, x, y, w, h);
     });
     return { card, body };

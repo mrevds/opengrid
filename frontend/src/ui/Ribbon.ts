@@ -1,11 +1,14 @@
-import type { CellStyle, ChartType, ShapeKind, StylePatch, WorkbookMeta } from "../bridge/types";
+import type { AboutInfo, CellStyle, ChartType, PageSetup, ShapeKind, StylePatch, WorkbookMeta } from "../bridge/types";
+import { CHART_FAMILIES, WORDART, chartThumbSVG, openGallery, wordArtThumb, type WordArtPreset } from "./InsertGallery";
+import { SHAPE_GALLERY, shapeThumbSVG } from "./ShapeGeometry";
 import { openBordersPopup, openColorPalettePopup } from "./ColorPickerPopup";
 import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
 import { DEFAULT_OFFICE_FONTS, ensureSelectHasOption, EXCEL_FONT_SIZES } from "./fonts";
 import { Icons } from "./Icons";
+import { FORMULA_CATEGORIES } from "./FormulaCatalog";
 import type { SidePanelKind } from "./SidePanels";
 
-export type RibbonTabId = "home" | "insert" | "formulas" | "data" | "review" | "view";
+export type RibbonTabId = "home" | "insert" | "pageLayout" | "formulas" | "data" | "review" | "view";
 
 /** Commands behind the dropdown menus of the Home ("Главная") tab. */
 export type HomeCommand =
@@ -26,13 +29,23 @@ export type InsertCommand =
   | { kind: "recommendedPivots"; anchor: HTMLElement }
   | { kind: "pivotChart"; anchor: HTMLElement }
   | { kind: "recommendedCharts"; anchor: HTMLElement }
+  | { kind: "allCharts" }
   | { kind: "chart"; type: ChartType }
   | { kind: "shape"; shape: ShapeKind }
-  | { kind: "wordart"; preset: "title" | "accent" | "stamp" }
+  | { kind: "wordart"; preset: WordArtPreset }
   | { kind: "slicer" }
   | { kind: "timeline" }
   | { kind: "headerFooter" }
   | { kind: "symbol" };
+
+/** Commands behind the Page Layout ("Разметка страницы") tab. Menus are built by the shell from the sheet's page setup. */
+export type PageLayoutMenu = "margins" | "orientation" | "size" | "printArea" | "breaks" | "fitWidth" | "fitHeight" | "scale";
+export type PageLayoutCommand =
+  | { kind: "menu"; menu: PageLayoutMenu; anchor: HTMLElement }
+  | { kind: "printTitles" }
+  | { kind: "pageSetup" }
+  | { kind: "toggle"; what: "printGridlines" | "printHeadings" }
+  | { kind: "preview" };
 
 export interface RibbonActions {
   onNew(): void;
@@ -40,6 +53,11 @@ export interface RibbonActions {
   onSave(): void;
   onSaveAs(): void;
   onPrint(): void;
+  /** Fills the File page's main area with the settings form. */
+  onSettings(host: HTMLElement): void;
+  onOpenRepo(): void;
+  /** Called when the File page opens, to fill its main area. */
+  onBackstageShow(host: HTMLElement): void;
   onUndo(): void;
   onRedo(): void;
   onCut(): void;
@@ -66,12 +84,28 @@ export interface RibbonActions {
   onCreateTable(): void;
   onInsertChart(type: ChartType): void;
   onInsertCommand(cmd: InsertCommand): void;
+  onPageLayoutCommand(cmd: PageLayoutCommand): void;
+  onSubtotals(): void;
+  onFlashFill(): void;
+  onAdvancedFilter(): void;
+  onConsolidate(): void;
+  onDataTable(): void;
+  onScenarios(): void;
+  onForecastSheet(): void;
+  onSolver(): void;
+  onImportCSV(): void;
   onInsertImage(): void;
   onInsertSparkline(type: "line" | "column" | "winloss"): void;
   onInsertHyperlink(): void;
   onEditComment(): void;
   onInsertFormulaTemplate(tpl: string): void;
+  onOpenInsertFunction(): void;
+  onCreateNamesFromSelection(): void;
+  onOpenUseInFormula(anchor: HTMLElement): void;
+  onEvaluateFormula(): void;
   onToggleShowFormulas(): boolean;
+  onToggleGridlines(): boolean;
+  onToggleHeaders(): boolean;
   onToggleTrace(): boolean;
   onRecalcNow(): void;
   onToggleAutoRecalc(): void;
@@ -94,6 +128,8 @@ export class ExcelRibbon {
   private readonly actions: RibbonActions;
   private activeTab: RibbonTabId = "home";
   private collapsed = false;
+  private showGridlines = true;
+  private showHeaders = true;
   private activeStyle: CellStyle = {};
   private meta: WorkbookMeta | null = null;
   private fontFamilies: string[] = [...DEFAULT_OFFICE_FONTS];
@@ -107,6 +143,10 @@ export class ExcelRibbon {
   private readonly contentEl: HTMLDivElement;
   private readonly collapseBtn: HTMLButtonElement;
   private readonly backstageEl: HTMLDivElement;
+  private aboutLine: HTMLDivElement | null = null;
+  private backstageContent!: HTMLDivElement;
+  private readonly backstagePageBtns = new Map<"info" | "settings", HTMLButtonElement>();
+  private readonly paletteDots: HTMLButtonElement[] = [];
 
   // Dynamic style-synced controls on Home tab
   private fontFamilySel: HTMLSelectElement | null = null;
@@ -121,6 +161,7 @@ export class ExcelRibbon {
   private showFormulasBtn: HTMLButtonElement | null = null;
   private traceBtn: HTMLButtonElement | null = null;
   private autoRecalcBtn: HTMLButtonElement | null = null;
+  private pageSetup: PageSetup | null = null;
 
   constructor(host: HTMLElement, actions: RibbonActions) {
     this.actions = actions;
@@ -161,12 +202,12 @@ export class ExcelRibbon {
       ["cobalt", "#2563eb", "Тема: Cobalt Blue"],
       ["graphite", "#334155", "Тема: Graphite"]
     ];
-    const dotBtns: HTMLButtonElement[] = [];
-    const savedPal = localStorage.getItem("opengrid-palette") || "copper";
+    const dotBtns = this.paletteDots;
     for (const [id, color, label] of palettes) {
       const d = document.createElement("button");
       d.type = "button";
-      d.className = `og-pal-dot${id === savedPal ? " active" : ""}`;
+      d.className = "og-pal-dot";
+      d.dataset.palette = id;
       d.style.background = color;
       d.title = label;
       d.addEventListener("click", () => {
@@ -196,6 +237,7 @@ export class ExcelRibbon {
     const tabs: Array<[RibbonTabId, string]> = [
       ["home", "Главная"],
       ["insert", "Вставка"],
+      ["pageLayout", "Разметка страницы"],
       ["formulas", "Формулы"],
       ["data", "Данные"],
       ["review", "Рецензирование"],
@@ -235,6 +277,12 @@ export class ExcelRibbon {
     // 3. Ribbon Command Area
     this.contentEl = document.createElement("div");
     this.contentEl.className = "og-ribbon-body";
+    this.contentEl.addEventListener("wheel", (e) => {
+      if (this.contentEl.scrollWidth > this.contentEl.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        e.preventDefault();
+        this.contentEl.scrollLeft += e.deltaY;
+      }
+    }, { passive: false });
 
     this.element.append(topBar, tabBar, this.contentEl);
 
@@ -277,12 +325,13 @@ export class ExcelRibbon {
     if (this.underBtn) this.underBtn.classList.toggle("active", Boolean(st.font?.underline));
     if (this.strikeBtn) this.strikeBtn.classList.toggle("active", Boolean(st.font?.strikethrough));
     if (this.wrapBtn) this.wrapBtn.classList.toggle("active", Boolean(st.align?.wrap));
-    if (this.fontFamilySel && st.font?.family) {
-      ensureSelectHasOption(this.fontFamilySel, st.font.family);
-      this.fontFamilySel.value = st.font.family;
+    if (this.fontFamilySel) {
+      const fam = st.font?.family || "Calibri";
+      ensureSelectHasOption(this.fontFamilySel, fam);
+      this.fontFamilySel.value = fam;
     }
-    if (this.fontSizeSel && st.font?.size) {
-      const sz = String(Math.round(st.font.size));
+    if (this.fontSizeSel) {
+      const sz = st.font?.size ? String(Math.round(st.font.size)) : "11";
       ensureSelectHasOption(this.fontSizeSel, sz);
       this.fontSizeSel.value = sz;
     }
@@ -298,8 +347,45 @@ export class ExcelRibbon {
     this.alignBtns["v2"]?.classList.toggle("active", v === 2);
   }
 
+  /** Keeps the Page Layout tab's labels and check boxes in step with the active sheet. */
+  syncPageSetup(ps: PageSetup): void {
+    this.pageSetup = ps;
+    if (this.activeTab === "pageLayout") this.renderTabContent();
+  }
+
+  /** Shows the version, developer and project link at the bottom of the File menu. */
+  setAbout(info: AboutInfo): void {
+    if (!this.aboutLine) return;
+    const name = document.createElement("div");
+    name.className = "og-bs-dev-app";
+    name.textContent = `${info.name} ${info.version}`;
+    const dev = document.createElement("div");
+    dev.className = "og-bs-dev-name";
+    dev.textContent = `Разработчик: ${info.developer}`;
+    const link = document.createElement("button");
+    link.type = "button";
+    link.className = "og-bs-dev-link";
+    link.textContent = info.repoUrl.replace(/^https?:\/\//, "");
+    link.title = "Открыть страницу проекта в браузере";
+    link.addEventListener("click", () => { this.actions.onOpenRepo(); });
+    this.aboutLine.replaceChildren(name, dev, link);
+  }
+
   toggleBackstage(show: boolean): void {
     this.backstageEl.style.display = show ? "flex" : "none";
+    if (show) this.showBackstagePage("info");
+  }
+
+  /** Opens a page of the File menu in the right part: workbook info or settings. */
+  showBackstagePage(page: "info" | "settings"): void {
+    for (const [id, btn] of this.backstagePageBtns) btn.classList.toggle("active", id === page);
+    if (page === "settings") this.actions.onSettings(this.backstageContent);
+    else this.actions.onBackstageShow(this.backstageContent);
+  }
+
+  /** Marks the active accent palette dot (palette is chosen in the title bar or in Settings). */
+  setPalette(id: string): void {
+    for (const d of this.paletteDots) d.classList.toggle("active", d.dataset.palette === id);
   }
 
   private selectTab(id: RibbonTabId): void {
@@ -333,6 +419,9 @@ export class ExcelRibbon {
         break;
       case "insert":
         this.renderInsertTab();
+        break;
+      case "pageLayout":
+        this.renderPageLayoutTab();
         break;
       case "formulas":
         this.renderFormulasTab();
@@ -696,15 +785,14 @@ export class ExcelRibbon {
     this.contentEl.appendChild(this.group("Таблицы", tblRow));
 
     const illRow = this.rowBox();
-    const shapesBtn = this.largeBtn(Icons.shapesLg, "Фигуры ▾", "Прямоугольник, овал, стрелка, линия", () => {
-      const sh = (shape: ShapeKind) => ins({ kind: "shape", shape });
-      this.openMenu(shapesBtn, [
-        { label: "▭  Прямоугольник", onClick: sh("rect") },
-        { label: "▢  Скруглённый прямоугольник", onClick: sh("roundRect") },
-        { label: "◯  Овал", onClick: sh("ellipse") },
-        { label: "➜  Стрелка", onClick: sh("rightArrow") },
-        { label: "╲  Линия", onClick: sh("line") }
-      ]);
+    const shapesBtn = this.largeBtn(Icons.shapesLg, "Фигуры ▾", "Линии, прямоугольники, стрелки, выноски, звёзды…", () => {
+      openGallery(
+        shapesBtn,
+        SHAPE_GALLERY.map((sec) => ({
+          title: sec.title,
+          items: sec.items.map(([shape, label]) => ({ html: shapeThumbSVG(shape), label, onClick: ins({ kind: "shape", shape }) }))
+        }))
+      );
     });
     illRow.append(
       this.largeBtn(Icons.imageLg, "Рисунок", "Вставить изображение PNG / JPG / GIF", () => { this.actions.onInsertImage(); }),
@@ -717,28 +805,21 @@ export class ExcelRibbon {
     const recChartBtn = this.largeBtn(Icons.chartRecLg, "Рекомен-\nдуемые ▾", "Подобрать диаграмму под выделенные данные", () => {
       this.actions.onInsertCommand({ kind: "recommendedCharts", anchor: recChartBtn });
     });
-    const colBtn = this.smallLabeledBtn(Icons.chartCol, "Гистограмма ▾", () => {
-      this.openMenu(colBtn, [
-        { label: "Гистограмма с группировкой", onClick: chart("column") },
-        { label: "Гистограмма с накоплением", onClick: chart("columnStacked") },
-        { separator: true },
-        { label: "Линейчатая", onClick: chart("bar") },
-        { label: "Линейчатая с накоплением", onClick: chart("barStacked") }
-      ]);
-    });
-    const lineBtn = this.smallLabeledBtn(Icons.chartLine, "График ▾", () => {
-      this.openMenu(lineBtn, [
-        { label: "График", onClick: chart("line") },
-        { label: "С областями", onClick: chart("area") },
-        { label: "Точечная", onClick: chart("scatter") }
-      ]);
-    });
-    const pieBtn = this.smallLabeledBtn(Icons.chartPie, "Круговая ▾", () => {
-      this.openMenu(pieBtn, [
-        { label: "Круговая", onClick: chart("pie") },
-        { label: "Кольцевая", onClick: chart("doughnut") }
-      ]);
-    });
+    const chartGallery = (anchor: HTMLElement, families: typeof CHART_FAMILIES): void => {
+      openGallery(
+        anchor,
+        families.map((f) => ({
+          title: f.title,
+          size: "lg" as const,
+          items: f.types.map(([type, label]) => ({ html: chartThumbSVG(type), label, caption: label, onClick: chart(type) }))
+        })),
+        [{ label: "Все диаграммы с превью ваших данных…", onClick: ins({ kind: "allCharts" }) }]
+      );
+    };
+    const fam = (i: number): typeof CHART_FAMILIES => CHART_FAMILIES.slice(i, i + 1);
+    const colBtn = this.smallLabeledBtn(Icons.chartCol, "Гистограмма ▾", () => { chartGallery(colBtn, fam(0)); });
+    const lineBtn = this.smallLabeledBtn(Icons.chartLine, "График ▾", () => { chartGallery(lineBtn, fam(1)); });
+    const pieBtn = this.smallLabeledBtn(Icons.chartPie, "Круговая ▾", () => { chartGallery(pieBtn, fam(2)); });
     const chStack = this.colStack();
     chStack.append(colBtn, lineBtn, pieBtn);
     const pivotChartBtn = this.largeBtn(Icons.pivotChartLg, "Сводная\nдиаграмма ▾", "Сводная таблица с диаграммой на новом листе", () => {
@@ -772,11 +853,18 @@ export class ExcelRibbon {
     this.contentEl.appendChild(this.group("Ссылки и заметки", linkRow));
 
     const txtRow = this.rowBox();
-    const artBtn = this.largeBtn(Icons.wordArtLg, "Фигурный\nтекст ▾", "Крупная надпись в готовом стиле", () => {
-      this.openMenu(artBtn, [
-        { label: "Заголовок отчёта", onClick: ins({ kind: "wordart", preset: "title" }) },
-        { label: "Акцент (белый на синем)", onClick: ins({ kind: "wordart", preset: "accent" }) },
-        { label: "Штамп «Проверено»", onClick: ins({ kind: "wordart", preset: "stamp" }) }
+    const artBtn = this.largeBtn(Icons.wordArtLg, "Фигурный\nтекст ▾", "Заголовки, плашки и штампы в готовом стиле", () => {
+      openGallery(artBtn, [
+        {
+          title: "Фигурный текст",
+          size: "lg",
+          items: (Object.keys(WORDART) as WordArtPreset[]).map((preset) => ({
+            html: wordArtThumb(preset),
+            label: WORDART[preset].label,
+            caption: WORDART[preset].label,
+            onClick: ins({ kind: "wordart", preset })
+          }))
+        }
       ]);
     });
     txtRow.append(
@@ -788,28 +876,109 @@ export class ExcelRibbon {
     this.contentEl.appendChild(this.group("Текст", txtRow));
   }
 
+  private renderPageLayoutTab(): void {
+    const pl = (cmd: PageLayoutCommand) => () => { this.actions.onPageLayoutCommand(cmd); };
+    const menuBtn = (icon: string, label: string, title: string, menu: PageLayoutMenu): HTMLButtonElement => {
+      const b = this.largeBtn(icon, label, title, () => {
+        this.actions.onPageLayoutCommand({ kind: "menu", menu, anchor: b });
+      });
+      return b;
+    };
+    const ps = this.pageSetup;
+    const setupRow = this.rowBox();
+    setupRow.append(
+      menuBtn(Icons.marginsLg, "Поля ▾", "Обычные, широкие, узкие или свои поля страницы", "margins"),
+      menuBtn(Icons.orientationLg, "Ориен-\nтация ▾", "Книжная или альбомная", "orientation"),
+      menuBtn(Icons.paperSizeLg, "Размер ▾", "Размер бумаги: A4, A3, A5, Letter, Legal", "size"),
+      menuBtn(Icons.printAreaLg, "Область\nпечати ▾", "Печатать только выделенный диапазон", "printArea"),
+      menuBtn(Icons.breaksLg, "Разрывы ▾", "Начать новую страницу с активной строки или столбца", "breaks"),
+      this.largeBtn(Icons.printTitlesLg, "Печатать\nзаголовки", "Строки и столбцы, которые повторяются на каждой странице", pl({ kind: "printTitles" }))
+    );
+    this.contentEl.appendChild(this.group("Параметры страницы", setupRow));
+
+    const pages = (n: number): string => (n === 0 ? "авто" : n === 1 ? "1 стр." : `${String(n)} стр.`);
+    const fitStack = this.colStack();
+    const fitW = this.smallLabeledBtn(Icons.fitWidth, `Ширина: ${ps?.fitToPage ? pages(ps.fitWidth) : "авто"} ▾`, () => {
+      this.actions.onPageLayoutCommand({ kind: "menu", menu: "fitWidth", anchor: fitW });
+    });
+    const fitH = this.smallLabeledBtn(Icons.fitHeight, `Высота: ${ps?.fitToPage ? pages(ps.fitHeight) : "авто"} ▾`, () => {
+      this.actions.onPageLayoutCommand({ kind: "menu", menu: "fitHeight", anchor: fitH });
+    });
+    const scaleLabel = ps?.fitToPage ? "по размеру" : `${String(ps?.scale || 100)}%`;
+    const scale = this.smallLabeledBtn(Icons.scalePct, `Масштаб: ${scaleLabel} ▾`, () => {
+      this.actions.onPageLayoutCommand({ kind: "menu", menu: "scale", anchor: scale });
+    });
+    fitStack.append(fitW, fitH, scale);
+    this.contentEl.appendChild(this.group("Вписать", fitStack));
+
+    const optStack = this.colStack();
+    const check = (label: string, on: boolean, what: "printGridlines" | "printHeadings"): HTMLButtonElement => {
+      const b = this.smallLabeledBtn(on ? Icons.checkOn : Icons.checkOff, label, pl({ kind: "toggle", what }));
+      b.classList.toggle("active", on);
+      b.title = on ? `${label}: печатаются` : `${label}: не печатаются`;
+      return b;
+    };
+    optStack.append(
+      check("Печатать сетку", ps?.custom ? ps.printGridlines : true, "printGridlines"),
+      check("Печатать номера строк и столбцов", Boolean(ps?.printHeadings), "printHeadings")
+    );
+    this.contentEl.appendChild(this.group("Параметры листа", optStack));
+
+    const prRow = this.rowBox();
+    prRow.append(
+      this.largeBtn(Icons.pageSetupLg, "Все\nпараметры", "Поля в сантиметрах, центрирование, масштаб", pl({ kind: "pageSetup" })),
+      this.largeBtn(Icons.previewLg, "Просмотр\nи печать", "Предварительный просмотр, печать и PDF (Cmd/Ctrl+P)", pl({ kind: "preview" }))
+    );
+    this.contentEl.appendChild(this.group("Печать", prRow));
+  }
+
   private renderFormulasTab(): void {
     const libRow = this.rowBox();
     libRow.append(
-      this.largeBtn(Icons.fxLg, "Авто-\nсумма", "Вставить SUM (Alt+=)", () => { this.actions.onAutoSum(); })
+      this.largeBtn(Icons.fxLg, "Вставить\nфункцию", "Мастер функций с поиском и предпросмотром (fx)", () => { this.actions.onOpenInsertFunction(); }),
+      this.largeBtn(Icons.autoSum, "Авто-\nсумма", "Вставить SUM (Alt+=)", () => { this.actions.onAutoSum(); })
     );
-    const tplStack = this.colStack();
-    tplStack.append(
-      this.smallLabeledBtn(Icons.autoSum, "ЕСЛИ / IF", () => { this.actions.onInsertFormulaTemplate("=IF("); }),
-      this.smallLabeledBtn(Icons.autoSum, "ВПР / XLOOKUP", () => { this.actions.onInsertFormulaTemplate("=XLOOKUP("); }),
-      this.smallLabeledBtn(Icons.autoSum, "ФИЛЬТР / FILTER", () => { this.actions.onInsertFormulaTemplate("=FILTER("); })
-    );
-    libRow.appendChild(tplStack);
+
+    // 8 category dropdown menus sourced from FORMULA_CATEGORIES (single source of truth).
+    for (let i = 0; i < FORMULA_CATEGORIES.length; i += 3) {
+      const stack = this.colStack();
+      for (const cat of FORMULA_CATEGORIES.slice(i, i + 3)) {
+        const btn = this.smallLabeledBtn(Icons.fxLg, `${cat.label} ▾`, () => {
+          this.openMenu(
+            btn,
+            cat.items.map((item) => ({
+              label: item.ruName ? `${item.ruName} (${item.name})` : item.name,
+              shortcut: item.desc.slice(0, 34),
+              onClick: () => {
+                const insertName = item.ruName ?? item.name;
+                this.actions.onInsertFormulaTemplate(`=${insertName}(`);
+              }
+            }))
+          );
+        });
+        stack.appendChild(btn);
+      }
+      libRow.appendChild(stack);
+    }
     this.contentEl.appendChild(this.group("Библиотека функций", libRow));
 
     const nameRow = this.rowBox();
     nameRow.append(
       this.largeBtn(Icons.namesLg, "Диспетчер\nимён", "Именованные диапазоны и константы", () => { this.actions.onOpenPanel("names"); })
     );
+    const nameStack = this.colStack();
+    const useNameBtn = this.smallLabeledBtn(Icons.namesLg, "Использовать в формуле ▾", () => {
+      this.actions.onOpenUseInFormula(useNameBtn);
+    });
+    nameStack.append(
+      useNameBtn,
+      this.smallLabeledBtn(Icons.tableLg, "Создать из выделенного", () => { this.actions.onCreateNamesFromSelection(); })
+    );
+    nameRow.appendChild(nameStack);
     this.contentEl.appendChild(this.group("Определённые имена", nameRow));
 
     const auditRow = this.rowBox();
-    this.traceBtn = this.largeBtn(Icons.traceLg, "Зависи-\nмости", "Показать влияющие и зависимые ячейки", () => {
+    this.traceBtn = this.largeBtn(Icons.traceLg, "Зависи-\nмости", "Показать влияющие и зависимые ячейки стрелками", () => {
       const on = this.actions.onToggleTrace();
       this.traceBtn?.classList.toggle("active", on);
     });
@@ -817,7 +986,13 @@ export class ExcelRibbon {
       const on = this.actions.onToggleShowFormulas();
       this.showFormulasBtn?.classList.toggle("active", on);
     });
-    auditRow.append(this.traceBtn, this.showFormulasBtn);
+    const auditStack = this.colStack();
+    auditStack.append(
+      this.smallLabeledBtn(Icons.toolsLg, "Проверка ошибок", () => { this.actions.onOpenPanel("errors"); }),
+      this.smallLabeledBtn(Icons.fxLg, "Вычислить формулу", () => { this.actions.onEvaluateFormula(); }),
+      this.smallLabeledBtn(Icons.traceLg, "Окно контрольного знач.", () => { this.actions.onOpenPanel("watch"); })
+    );
+    auditRow.append(this.traceBtn, this.showFormulasBtn, auditStack);
     this.contentEl.appendChild(this.group("Зависимости формул", auditRow));
 
     const calcRow = this.rowBox();
@@ -834,6 +1009,7 @@ export class ExcelRibbon {
   private renderDataTab(): void {
     const etlRow = this.rowBox();
     etlRow.append(
+      this.largeBtn(Icons.csvImportLg, "Из CSV", "Мастер импорта CSV/TSV: кодировка, разделитель, типы столбцов (текст для ИНН и счетов), пропуск строк", () => { this.actions.onImportCSV(); }),
       this.largeBtn(Icons.sqlLg, "SQL-\nзапрос", "Выполнить SQL над листами книги", () => { this.actions.onOpenPanel("sql"); }),
       this.largeBtn(Icons.etlLg, "ETL /\nJoin", "Unpivot, объединение листов, итерации", () => { this.actions.onOpenPanel("etl"); })
     );
@@ -849,12 +1025,19 @@ export class ExcelRibbon {
     sfRow.append(
       sortStack,
       this.largeBtn(Icons.filterLg, "Фильтр", "Включить / выключить автофильтр", () => { this.actions.onToggleFilter(); }),
-      this.largeBtn(Icons.clearFmt, "Сбросить\nфильтр", "Очистить все фильтры на листе", () => { this.actions.onClearFilter(); })
+      this.largeBtn(Icons.clearFmt, "Сбросить\nфильтр", "Очистить все фильтры на листе", () => { this.actions.onClearFilter(); }),
+      this.largeBtn(Icons.advFilterLg, "Дополни-\nтельно", "Расширенный фильтр: условия из диапазона, копирование результата, уникальные записи", () => { this.actions.onAdvancedFilter(); })
     );
     this.contentEl.appendChild(this.group("Сортировка и фильтр", sfRow));
 
     const toolsRow = this.rowBox();
     toolsRow.append(
+      this.largeBtn(Icons.flashFillLg, "Мгновенное\nзаполнение", "Заполнить столбец по образцу в первых ячейках (Ctrl+E)", () => { this.actions.onFlashFill(); }),
+      this.largeBtn(Icons.consolidateLg, "Консоли-\nдация", "Свести несколько диапазонов (в том числе с разных листов) в одну таблицу", () => { this.actions.onConsolidate(); }),
+      this.largeBtn(Icons.dataTableLg, "Таблица\nданных", "Анализ «что если»: подставить ряд значений в ячейку и увидеть, как меняются формулы", () => { this.actions.onDataTable(); }),
+      this.largeBtn(Icons.scenarioLg, "Сценарии", "Диспетчер сценариев: наборы значений для ячеек, показ и сравнительный отчёт", () => { this.actions.onScenarios(); }),
+      this.largeBtn(Icons.forecastLg, "Лист\nпрогноза", "Создать новый лист с прогнозом FORECAST.ETS, доверительным интервалом и графиком", () => { this.actions.onForecastSheet(); }),
+      this.largeBtn(Icons.solverLg, "Поиск\nрешения", "Подобрать значения переменных для максимума, минимума или цели с ограничениями", () => { this.actions.onSolver(); }),
       this.largeBtn(Icons.validationLg, "Проверка\nданных", "Выпадающие списки и ограничения ввода", () => { this.actions.onOpenPanel("validation"); }),
       this.largeBtn(Icons.toolsLg, "Анализ и\nочистка", "Подбор параметра, дубликаты, текст по столбцам", () => { this.actions.onOpenPanel("tools"); })
     );
@@ -863,7 +1046,8 @@ export class ExcelRibbon {
     const grpRow = this.rowBox();
     grpRow.append(
       this.largeBtn(Icons.groupLg, "Групп.\nстроки", "Свернуть/развернуть группу строк (+/-)", () => { this.actions.onGroupRows(); }),
-      this.largeBtn(Icons.groupLg, "Групп.\nстолбцы", "Свернуть/развернуть группу столбцов (+/-)", () => { this.actions.onGroupCols(); })
+      this.largeBtn(Icons.groupLg, "Групп.\nстолбцы", "Свернуть/развернуть группу столбцов (+/-)", () => { this.actions.onGroupCols(); }),
+      this.largeBtn(Icons.subtotalLg, "Промежут.\nитоги", "Итог после каждой группы строк и общий итог, со сворачиванием", () => { this.actions.onSubtotals(); })
     );
     this.contentEl.appendChild(this.group("Структура", grpRow));
   }
@@ -891,6 +1075,22 @@ export class ExcelRibbon {
   }
 
   private renderViewTab(): void {
+    const showRow = this.rowBox();
+    const showStack = this.colStack();
+    const gridBtn = this.smallLabeledBtn(Icons.borders, "Сетка", () => {
+      this.showGridlines = this.actions.onToggleGridlines();
+      gridBtn.classList.toggle("active", this.showGridlines);
+    });
+    gridBtn.classList.toggle("active", this.showGridlines);
+    const hdrBtn = this.smallLabeledBtn(Icons.tableLg, "Заголовки", () => {
+      this.showHeaders = this.actions.onToggleHeaders();
+      hdrBtn.classList.toggle("active", this.showHeaders);
+    });
+    hdrBtn.classList.toggle("active", this.showHeaders);
+    showStack.append(gridBtn, hdrBtn);
+    showRow.appendChild(showStack);
+    this.contentEl.appendChild(this.group("Отображение", showRow));
+
     const frRow = this.rowBox();
     frRow.append(
       this.largeBtn(Icons.freezeLg, "Закрепить\nобласти", "Закрепить строки и столбцы по активной ячейке", () => { this.actions.onFreezeAtActive(); })
@@ -940,7 +1140,7 @@ export class ExcelRibbon {
     backBtn.addEventListener("click", () => { this.toggleBackstage(false); });
     sidebar.appendChild(backBtn);
 
-    const addItem = (icon: string, label: string, sub: string, fn: () => void): void => {
+    const addItem = (icon: string, label: string, sub: string, fn: () => void, page?: "info" | "settings"): void => {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "og-bs-item";
@@ -957,11 +1157,18 @@ export class ExcelRibbon {
       txt.append(main, hint);
       btn.append(ic, txt);
       btn.addEventListener("click", () => {
+        if (page) {
+          this.showBackstagePage(page);
+          return;
+        }
         this.toggleBackstage(false);
         fn();
       });
+      if (page) this.backstagePageBtns.set(page, btn);
       sidebar.appendChild(btn);
     };
+
+    addItem(Icons.about, "Сведения", "Книга и последние файлы", () => undefined, "info");
 
     addItem(Icons.fileNew, "Создать", "Новая пустая книга", () => { this.actions.onNew(); });
     addItem(Icons.fileOpen, "Открыть...", "Открыть .xlsx, .csv или .tsv", () => { this.actions.onOpen(); });
@@ -969,18 +1176,17 @@ export class ExcelRibbon {
     addItem(Icons.save, "Сохранить как...", "Экспорт в .xlsx или .csv", () => { this.actions.onSaveAs(); });
     addItem(Icons.lock, "Защитить паролем", "Зашифрованный .xlsx (AES)", () => { this.actions.onOpenPanel("etl"); });
     addItem(Icons.print, "Печать / PDF", "Настройки печати и экспорт в PDF", () => { this.actions.onPrint(); });
+    addItem(Icons.settings, "Параметры", "Вид, формулы, правка, сохранение", () => undefined, "settings");
+
+    this.aboutLine = document.createElement("div");
+    this.aboutLine.className = "og-bs-dev";
+    sidebar.appendChild(this.aboutLine);
 
     const pane = document.createElement("div");
     pane.className = "og-backstage-pane";
-    pane.innerHTML = `
-      <h2>OpenGrid</h2>
-      <p class="og-bs-desc">Быстрый табличный редактор на Go + HTML5 Canvas с полной поддержкой .xlsx, динамических массивов, сводных таблиц, графиков и SQL.</p>
-      <div class="og-bs-cards">
-        <div class="og-bs-card"><strong>Формулы</strong><span>200+ функций Excel + русские алиасы (СУММ, ВПР, ЕСЛИ, ФИЛЬТР, LET, LAMBDA)</span></div>
-        <div class="og-bs-card"><strong>Аналитика</strong><span>Pivot v2 с подытогами, живые диаграммы, условное форматирование, спарклайны</span></div>
-        <div class="og-bs-card"><strong>Данные</strong><span>SQL-консоль, Unpivot, Join двух листов, сравнение листов, шифрованные .xlsx</span></div>
-      </div>
-    `;
+    this.backstageContent = document.createElement("div");
+    this.backstageContent.className = "og-bs-content";
+    pane.appendChild(this.backstageContent);
 
     overlay.append(sidebar, pane);
     return overlay;

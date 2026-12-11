@@ -23,13 +23,30 @@ type RecalcHook interface {
 	RecalcAll(wb *Workbook)
 }
 
+// WatchEntry records a cell tracked in the Watch Window ("Окно контрольного значения").
+type WatchEntry struct {
+	ID      string `json:"id"`
+	SheetID string `json:"sheetId"`
+	Row     int32  `json:"row"`
+	Col     int32  `json:"col"`
+}
+
 // Workbook is the root in-memory spreadsheet document.
 type Workbook struct {
-	FilePath      string
+	FilePath string
+	// Creator is the document author read from the file (docProps/core.xml); kept on save.
+	Creator string
+	// Author is the current user (from settings) written as the last editor and comment author.
+	Author string
+	// LastModifiedBy is the last editor read from the file.
+	LastModifiedBy string
+	// DefaultFont is the workbook's "Normal" font (Family/Size only) used by cells without their own font.
+	DefaultFont   style.Font
 	ActiveSheetID string
 	Sheets        []*Sheet
 	Styles        *style.Table
 	Names         map[string]string // uppercase name -> expression/reference (e.g. "Sheet1!$A$1:$A$10" or "0.2")
+	Watches       []WatchEntry      // cells tracked in the Watch Window
 	Recalc        RecalcHook
 	nextSheetSeq  int
 }

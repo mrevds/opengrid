@@ -118,6 +118,10 @@ func (e *Engine) OnCellChanged(wb *workbook.Workbook, sheetID string, ref coord.
 
 	e.syncCellFormula(wb, key)
 	if !e.AutoRecalc {
+		// Manual mode (Excel): a formula just entered is calculated, its dependents wait for F9.
+		if _, ok := e.formulas[key]; ok {
+			return e.recalcDirty(wb, map[CellKey]struct{}{key: {}}, sheetID)
+		}
 		return nil
 	}
 	dirty := e.collectDirty(key)
@@ -161,6 +165,9 @@ func (e *Engine) OnCellsChanged(wb *workbook.Workbook, sheetID string, refs []co
 		}
 		e.syncCellFormula(wb, key)
 		if !e.AutoRecalc {
+			if _, ok := e.formulas[key]; ok {
+				dirty[key] = struct{}{}
+			}
 			continue
 		}
 		for k := range e.collectDirty(key) {
@@ -172,7 +179,7 @@ func (e *Engine) OnCellsChanged(wb *workbook.Workbook, sheetID string, refs []co
 			}
 		}
 	}
-	if !e.AutoRecalc || len(dirty) == 0 {
+	if len(dirty) == 0 {
 		return nil
 	}
 	return e.recalcDirty(wb, dirty, sheetID)

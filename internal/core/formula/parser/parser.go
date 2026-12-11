@@ -248,8 +248,8 @@ func (p *parser) parsePrimary() (ast.Expr, error) {
 	tok := p.peek()
 	switch tok.Kind {
 	case lexer.TokenNumber:
-		// Check for whole-row range like 1:10
-		if p.peekAt(1).Kind == lexer.TokenColon && p.peekAt(2).Kind == lexer.TokenNumber {
+		// Check for whole-row range like 1:10, 1:.10, 1.:10, 1.:.10
+		if _, ok := rangeTrimMode(p.peekAt(1).Kind); ok && (p.peekAt(2).Kind == lexer.TokenNumber || p.peekAt(2).Kind == lexer.TokenIdent) {
 			return p.parseWholeRowRange("")
 		}
 		p.next()
@@ -531,25 +531,29 @@ func (p *parser) parseSheetQualifiedRef() (ast.Expr, error) {
 		return &ast.Ref3DExpr{StartSheet: s1, EndSheet: s2, Range: rg}, nil
 	}
 
-	if p.peek().Kind == lexer.TokenNumber && p.peekAt(1).Kind == lexer.TokenColon {
-		return p.parseWholeRowRange(sheetTok.Text)
+	if p.peek().Kind == lexer.TokenNumber {
+		if _, ok := rangeTrimMode(p.peekAt(1).Kind); ok {
+			return p.parseWholeRowRange(sheetTok.Text)
+		}
 	}
 	return p.parseCellOrRange(sheetTok.Text)
 }
 
 func (p *parser) parseWholeRowRange(sheet string) (ast.Expr, error) {
 	sTok := p.next()
-	p.next() // consume ':'
+	opTok := p.next() // consume ':' / '.:' / ':.' / '.:.'
+	trimMode, _ := rangeTrimMode(opTok.Kind)
 	eTok := p.next()
 	r1, err1 := parseRowToken(sTok.Text)
 	r2, err2 := parseRowToken(eTok.Text)
 	if err1 != nil || err2 != nil {
-		return nil, fmt.Errorf("parser: invalid row range %s:%s", sTok.Text, eTok.Text)
+		return nil, fmt.Errorf("parser: invalid row range %s%s%s", sTok.Text, opTok.Text, eTok.Text)
 	}
 	return &ast.RangeExpr{
-		Sheet: sheet,
-		Start: coord.AbsCellRef{Sheet: sheet, Ref: coord.CellRef{Row: r1, Col: 0}},
-		End:   coord.AbsCellRef{Sheet: sheet, Ref: coord.CellRef{Row: r2, Col: coord.MaxCols - 1}},
+		Sheet:    sheet,
+		Start:    coord.AbsCellRef{Sheet: sheet, Ref: coord.CellRef{Row: r1, Col: 0}, AbsRow: strings.HasPrefix(sTok.Text, "$")},
+		End:      coord.AbsCellRef{Sheet: sheet, Ref: coord.CellRef{Row: r2, Col: coord.MaxCols - 1}, AbsRow: strings.HasPrefix(eTok.Text, "$")},
+		TrimMode: trimMode,
 	}, nil
 }
 
@@ -559,28 +563,32 @@ func (p *parser) parseCellOrRange(sheet string) (ast.Expr, error) {
 		return nil, fmt.Errorf("parser: expected cell reference, got %q", startTok.Text)
 	}
 
-	// Whole-column range: A:A, A:D, $A:$D
-	if p.peek().Kind == lexer.TokenColon && p.peekAt(1).Kind == lexer.TokenIdent {
-		if c1, abs1, ok1 := parseColOnly(startTok.Text); ok1 {
-			if c2, abs2, ok2 := parseColOnly(p.peekAt(1).Text); ok2 {
-				p.next() // consume ':'
-				p.next() // consume end col
-				return &ast.RangeExpr{
-					Sheet: sheet,
-					Start: coord.AbsCellRef{Sheet: sheet, Ref: coord.CellRef{Row: 0, Col: c1}, AbsCol: abs1},
-					End:   coord.AbsCellRef{Sheet: sheet, Ref: coord.CellRef{Row: coord.MaxRows - 1, Col: c2}, AbsCol: abs2},
-				}, nil
+	// Whole-column range: A:A, A:.A, A.:A, A.:.A, $A:$D
+	if trimMode, ok := rangeTrimMode(p.peek().Kind); ok && (p.peekAt(1).Kind == lexer.TokenIdent || p.peekAt(1).Kind == lexer.TokenNumber) {
+		if p.peekAt(1).Kind == lexer.TokenIdent {
+			if c1, abs1, ok1 := parseColOnly(startTok.Text); ok1 {
+				if c2, abs2, ok2 := parseColOnly(p.peekAt(1).Text); ok2 {
+					p.next() // consume range operator
+					p.next() // consume end col
+					return &ast.RangeExpr{
+						Sheet:    sheet,
+						Start:    coord.AbsCellRef{Sheet: sheet, Ref: coord.CellRef{Row: 0, Col: c1}, AbsCol: abs1},
+						End:      coord.AbsCellRef{Sheet: sheet, Ref: coord.CellRef{Row: coord.MaxRows - 1, Col: c2}, AbsCol: abs2},
+						TrimMode: trimMode,
+					}, nil
+				}
 			}
 		}
-		// Anchored whole-row range: $1:$10
+		// Anchored whole-row range: $1:$10, $1:.$10, $1:.10
 		if r1, err1 := parseRowToken(startTok.Text); err1 == nil {
 			if r2, err2 := parseRowToken(p.peekAt(1).Text); err2 == nil {
 				p.next()
-				p.next()
+				endTok := p.next()
 				return &ast.RangeExpr{
-					Sheet: sheet,
-					Start: coord.AbsCellRef{Sheet: sheet, Ref: coord.CellRef{Row: r1, Col: 0}, AbsRow: strings.HasPrefix(startTok.Text, "$")},
-					End:   coord.AbsCellRef{Sheet: sheet, Ref: coord.CellRef{Row: r2, Col: coord.MaxCols - 1}, AbsRow: strings.HasPrefix(p.peekAt(-1).Text, "$")},
+					Sheet:    sheet,
+					Start:    coord.AbsCellRef{Sheet: sheet, Ref: coord.CellRef{Row: r1, Col: 0}, AbsRow: strings.HasPrefix(startTok.Text, "$")},
+					End:      coord.AbsCellRef{Sheet: sheet, Ref: coord.CellRef{Row: r2, Col: coord.MaxCols - 1}, AbsRow: strings.HasPrefix(endTok.Text, "$")},
+					TrimMode: trimMode,
 				}, nil
 			}
 		}
@@ -600,8 +608,8 @@ func (p *parser) parseCellOrRange(sheet string) (ast.Expr, error) {
 		return &ast.SpillRefExpr{Ref: startRef}, nil
 	}
 
-	if p.peek().Kind == lexer.TokenColon {
-		p.next() // consume ':'
+	if trimMode, ok := rangeTrimMode(p.peek().Kind); ok {
+		p.next() // consume ':' / '.:' / ':.' / '.:.'
 		endTok := p.next()
 		if endTok.Kind != lexer.TokenIdent {
 			return nil, fmt.Errorf("parser: expected range end reference, got %q", endTok.Text)
@@ -612,13 +620,29 @@ func (p *parser) parseCellOrRange(sheet string) (ast.Expr, error) {
 		}
 		endRef.Sheet = sheet
 		return &ast.RangeExpr{
-			Sheet: sheet,
-			Start: startRef,
-			End:   endRef,
+			Sheet:    sheet,
+			Start:    startRef,
+			End:      endRef,
+			TrimMode: trimMode,
 		}, nil
 	}
 
 	return &ast.CellRefExpr{Ref: startRef}, nil
+}
+
+func rangeTrimMode(k lexer.Kind) (uint8, bool) {
+	switch k {
+	case lexer.TokenColon:
+		return 0, true
+	case lexer.TokenTrimLeading:
+		return 1, true
+	case lexer.TokenTrimTrailing:
+		return 2, true
+	case lexer.TokenTrimBoth:
+		return 3, true
+	default:
+		return 0, false
+	}
 }
 
 func parseColOnly(raw string) (int32, bool, bool) {

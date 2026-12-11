@@ -37,7 +37,7 @@ func TestBuildPivotSum(t *testing.T) {
 	}
 
 	// Headers: Region, Q1, Q2, Grand Total
-	if len(res.Headers) != 4 || res.Headers[1] != "Q1" || res.Headers[3] != "Grand Total" {
+	if len(res.Headers) != 4 || res.Headers[1] != "Q1" || res.Headers[3] != "Общий итог" {
 		t.Fatalf("unexpected headers: %+v", res.Headers)
 	}
 	// Row 0 = East: Q1=150, Q2=150, GrandTotal=300
@@ -88,7 +88,7 @@ func TestBuildPivotV2SubRowFilterPctAndDateGroup(t *testing.T) {
 		t.Fatalf("expected IsPct=true")
 	}
 	// Online total = 100 (2026-Q1 East) + 600 (2026-Q2 West) = 700.
-	// Rows: [2026-Q1, East, 1/7], [2026-Q1 Subtotal, "", 1/7], [2026-Q2, West, 6/7], [2026-Q2 Subtotal, "", 6/7], [Grand Total, "", 1.0]
+	// Rows: [2026-Q1, East, 1/7], [2026-Q1 Итог, "", 1/7], [2026-Q2, West, 6/7], [2026-Q2 Итог, "", 6/7], [Общий итог, "", 1.0]
 	if len(res.Rows) != 5 {
 		t.Fatalf("expected 5 rows (2 detail + 2 subtotals + grand total), got %d: %+v", len(res.Rows), res.Rows)
 	}
@@ -98,10 +98,10 @@ func TestBuildPivotV2SubRowFilterPctAndDateGroup(t *testing.T) {
 	if diff := res.Rows[0][2].Num - (100.0 / 700.0); diff < -1e-9 || diff > 1e-9 {
 		t.Fatalf("row 0 pct = %v, want 100/700", res.Rows[0][2])
 	}
-	if res.Rows[1][0].Str != "2026-Q1 Subtotal" {
+	if res.Rows[1][0].Str != "2026-Q1 Итог" {
 		t.Fatalf("expected subtotal row, got %+v", res.Rows[1])
 	}
-	if res.Rows[4][0].Str != "Grand Total" || res.Rows[4][2].Num != 1.0 {
+	if res.Rows[4][0].Str != "Общий итог" || res.Rows[4][2].Num != 1.0 {
 		t.Fatalf("unexpected grand total: %+v", res.Rows[4])
 	}
 }

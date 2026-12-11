@@ -442,14 +442,22 @@ func fnNPer(_ Context, args []Arg) value.Value {
 	if len(args) >= 4 && !args[3].Omitted {
 		fv, _ = ToNumber(args[3].AsScalar())
 	}
+	typ := 0.0
+	if len(args) == 5 && !args[4].Omitted {
+		if t, e := ToNumber(args[4].AsScalar()); e == value.ErrNone && t != 0 {
+			typ = 1
+		}
+	}
 	if rate == 0 {
 		if pmt == 0 {
 			return value.Error(value.ErrDiv0)
 		}
 		return value.Number(-(pv + fv) / pmt)
 	}
-	num := pmt - fv*rate
-	den := pmt + pv*rate
+	// Payments at the start of a period (type 1) earn one more period of interest.
+	adj := pmt * (1 + rate*typ)
+	num := adj - fv*rate
+	den := adj + pv*rate
 	if num/den <= 0 {
 		return value.Error(value.ErrNum)
 	}

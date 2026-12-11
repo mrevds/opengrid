@@ -209,6 +209,7 @@ func (c *SetRowHiddenCommand) Do(wb *workbook.Workbook) (ChangeSet, error) {
 	} else {
 		sh.RowMeta[c.Row] = props
 	}
+	sh.SyncObjectPositions()
 	sh.Touch()
 	return ChangeSet{SheetID: c.SheetID, FullViewport: true}, nil
 }
@@ -226,6 +227,7 @@ func (c *SetRowHiddenCommand) Undo(wb *workbook.Workbook) (ChangeSet, error) {
 	} else {
 		sh.RowMeta[c.Row] = props
 	}
+	sh.SyncObjectPositions()
 	sh.Touch()
 	return ChangeSet{SheetID: c.SheetID, FullViewport: true}, nil
 }
@@ -264,6 +266,7 @@ func (c *SetColHiddenCommand) Do(wb *workbook.Workbook) (ChangeSet, error) {
 	} else {
 		sh.ColMeta[c.Col] = props
 	}
+	sh.SyncObjectPositions()
 	sh.Touch()
 	return ChangeSet{SheetID: c.SheetID, FullViewport: true}, nil
 }
@@ -281,6 +284,7 @@ func (c *SetColHiddenCommand) Undo(wb *workbook.Workbook) (ChangeSet, error) {
 	} else {
 		sh.ColMeta[c.Col] = props
 	}
+	sh.SyncObjectPositions()
 	sh.Touch()
 	return ChangeSet{SheetID: c.SheetID, FullViewport: true}, nil
 }

@@ -51,4 +51,18 @@ describe("chart SVG", () => {
       expect(renderChartSVG(data(t, [3, 5, 2]))).toMatch(/^<svg[\s\S]*<\/svg>$/);
     }
   });
+  it("skips missing points in line and column charts instead of plotting zero", () => {
+    const ch: ChartData = {
+      spec: { sheetId: "s", title: "Прогноз", type: "line", dataRange: { start: { r: 0, c: 0 }, end: { r: 4, c: 2 } }, x: 0, y: 0, width: 0, height: 0 },
+      categories: ["Янв", "Фев", "Мар", "Апр"],
+      series: [
+        { name: "Факт", values: [100, 120, 0, 0], missing: [false, false, true, true] },
+        { name: "Прогноз", values: [0, 120, 140, 160], missing: [true, false, false, false] }
+      ]
+    };
+    const svg = renderChartSVG(ch);
+    // 2 circles for historical + 3 circles for forecast = 5 (missing cells produce no circles).
+    expect(svg.match(/<circle /g)).toHaveLength(5);
+    expect(svg.match(/<polyline /g)).toHaveLength(2);
+  });
 });

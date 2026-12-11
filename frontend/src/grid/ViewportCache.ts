@@ -6,6 +6,57 @@ export const DEFAULT_ROW_HEIGHT = 24;
 export const ROW_HEADER_WIDTH = 54;
 export const COL_HEADER_HEIGHT = 26;
 
+export interface OverlayViewport {
+  scrollX: number;
+  scrollY: number;
+  zoom: number;
+  headerW: number;
+  headerH: number;
+}
+
+export const DEFAULT_OVERLAY_VIEWPORT: OverlayViewport = {
+  scrollX: 0,
+  scrollY: 0,
+  zoom: 1,
+  headerW: ROW_HEADER_WIDTH,
+  headerH: COL_HEADER_HEIGHT
+};
+
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** Maps sheet-space overlay geometry (A1 at ROW_HEADER_WIDTH, COL_HEADER_HEIGHT) to grid-host screen pixels. */
+export function sheetToScreen(vp: OverlayViewport, r: Rect): Rect {
+  const z = vp.zoom || 1;
+  return {
+    x: (vp.headerW + (r.x - ROW_HEADER_WIDTH) - vp.scrollX) * z,
+    y: (vp.headerH + (r.y - COL_HEADER_HEIGHT) - vp.scrollY) * z,
+    w: r.w * z,
+    h: r.h * z
+  };
+}
+
+/** Inverse of sheetToScreen: converts dragged/resized screen pixels back into sheet-space pixels. */
+export function screenToSheet(vp: OverlayViewport, r: Rect): Rect {
+  const z = vp.zoom || 1;
+  return {
+    x: Math.max(0, ROW_HEADER_WIDTH + r.x / z - vp.headerW + vp.scrollX),
+    y: Math.max(0, COL_HEADER_HEIGHT + r.y / z - vp.headerH + vp.scrollY),
+    w: r.w / z,
+    h: r.h / z
+  };
+}
+
+/** CSS clip-path inset that keeps scrolled floating objects cleanly tucked behind row/column headers. */
+export function overlayClipInset(vp: OverlayViewport): string {
+  const z = vp.zoom || 1;
+  return `inset(${String(Math.round(vp.headerH * z))}px 0px 0px ${String(Math.round(vp.headerW * z))}px)`;
+}
+
 export class ViewportCache {
   sheetId = "";
   revision = 0;

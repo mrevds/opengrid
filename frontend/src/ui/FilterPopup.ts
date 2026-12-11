@@ -28,13 +28,24 @@ export class FilterPopup {
 
     const title = document.createElement("div");
     title.className = "og-fp-title";
-    title.textContent = "Filter values";
+    title.textContent = "Фильтр значений";
     this.el.appendChild(title);
 
     const search = document.createElement("input");
     search.className = "og-input";
-    search.placeholder = "Search values...";
+    search.placeholder = "Поиск значений...";
     this.el.appendChild(search);
+
+    const selectAllRow = document.createElement("label");
+    selectAllRow.className = "og-fp-item";
+    selectAllRow.style.fontWeight = "600";
+    const selectAllCb = document.createElement("input");
+    selectAllCb.type = "checkbox";
+    selectAllCb.checked = true;
+    const selectAllSpan = document.createElement("span");
+    selectAllSpan.textContent = "(Выбрать все)";
+    selectAllRow.append(selectAllCb, selectAllSpan);
+    this.el.appendChild(selectAllRow);
 
     const list = document.createElement("div");
     list.className = "og-fp-list";
@@ -46,12 +57,22 @@ export class FilterPopup {
       const cb = document.createElement("input");
       cb.type = "checkbox";
       cb.checked = true;
+      cb.addEventListener("change", () => {
+        selectAllCb.checked = checks.every((c) => c.cb.checked);
+      });
       const span = document.createElement("span");
-      span.textContent = val || "(Blank)";
+      span.textContent = val || "(Пустые)";
       row.append(cb, span);
       list.appendChild(row);
       checks.push({ val, cb, row });
     }
+    selectAllCb.addEventListener("change", () => {
+      for (const item of checks) {
+        if (item.row.style.display !== "none") {
+          item.cb.checked = selectAllCb.checked;
+        }
+      }
+    });
     this.el.appendChild(list);
 
     search.addEventListener("input", () => {
@@ -67,7 +88,7 @@ export class FilterPopup {
     const clearBtn = document.createElement("button");
     clearBtn.type = "button";
     clearBtn.className = "og-btn";
-    clearBtn.textContent = "Clear";
+    clearBtn.textContent = "Сбросить";
     clearBtn.addEventListener("click", () => {
       this.hide();
       void this.api.ClearAutoFilter(sheetId).then((r) => { this.onMutation(r); });
@@ -76,7 +97,7 @@ export class FilterPopup {
     const applyBtn = document.createElement("button");
     applyBtn.type = "button";
     applyBtn.className = "og-btn og-btn-primary";
-    applyBtn.textContent = "Apply";
+    applyBtn.textContent = "Применить";
     applyBtn.addEventListener("click", () => {
       const allowed = checks.filter((c) => c.cb.checked).map((c) => c.val);
       this.hide();

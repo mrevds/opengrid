@@ -1,4 +1,12 @@
 import type { ChartData } from "../bridge/types";
+import {
+  DEFAULT_OVERLAY_VIEWPORT,
+  overlayClipInset,
+  type OverlayViewport,
+  type Rect,
+  screenToSheet,
+  sheetToScreen
+} from "../grid/ViewportCache";
 
 const SERIES_COLORS = ["#2563eb", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#06b6d4"];
 
@@ -11,12 +19,27 @@ export class ChartOverlay {
   private readonly layer: HTMLDivElement;
   private readonly cb: ChartOverlayCallbacks;
   private listeners = new AbortController();
+  private vp: OverlayViewport = DEFAULT_OVERLAY_VIEWPORT;
+  private mounted: Array<{ el: HTMLDivElement; sheet: Rect }> = [];
 
   constructor(gridHost: HTMLElement, cb: ChartOverlayCallbacks) {
     this.cb = cb;
     this.layer = document.createElement("div");
     this.layer.className = "og-chart-layer";
+    this.layer.style.clipPath = overlayClipInset(this.vp);
     gridHost.appendChild(this.layer);
+  }
+
+  setViewport(vp: OverlayViewport): void {
+    this.vp = vp;
+    this.layer.style.clipPath = overlayClipInset(vp);
+    for (const item of this.mounted) {
+      const s = sheetToScreen(vp, item.sheet);
+      item.el.style.left = `${String(s.x)}px`;
+      item.el.style.top = `${String(s.y)}px`;
+      item.el.style.width = `${String(s.w)}px`;
+      item.el.style.height = `${String(s.h)}px`;
+    }
   }
 
   renderCharts(charts: ChartData[]): void {
@@ -24,6 +47,7 @@ export class ChartOverlay {
     this.listeners.abort();
     this.listeners = new AbortController();
     this.layer.innerHTML = "";
+    this.mounted = [];
     for (const ch of charts) {
       this.layer.appendChild(this.buildCard(ch));
     }
@@ -32,15 +56,23 @@ export class ChartOverlay {
   private buildCard(ch: ChartData): HTMLDivElement {
     const card = document.createElement("div");
     card.className = "og-chart-card";
-    let curX = ch.spec.x || 120;
-    let curY = ch.spec.y || 80;
-    let curW = ch.spec.width || 420;
-    let curH = ch.spec.height || 270;
+    const sheet: Rect = {
+      x: ch.spec.x || 120,
+      y: ch.spec.y || 80,
+      w: ch.spec.width || 420,
+      h: ch.spec.height || 270
+    };
+    const item = { el: card, sheet };
+    this.mounted.push(item);
 
-    card.style.left = `${String(curX)}px`;
-    card.style.top = `${String(curY)}px`;
-    card.style.width = `${String(curW)}px`;
-    card.style.height = `${String(curH)}px`;
+    const applyScreen = (): void => {
+      const s = sheetToScreen(this.vp, sheet);
+      card.style.left = `${String(s.x)}px`;
+      card.style.top = `${String(s.y)}px`;
+      card.style.width = `${String(s.w)}px`;
+      card.style.height = `${String(s.h)}px`;
+    };
+    applyScreen();
 
     const header = document.createElement("div");
     header.className = "og-chart-header";
@@ -90,12 +122,14 @@ export class ChartOverlay {
     let mode: "none" | "drag" | "resize" = "none";
     let startX = 0;
     let startY = 0;
+    let origScreen: Rect = sheetToScreen(this.vp, sheet);
 
     header.addEventListener("mousedown", (e) => {
       if (e.target === closeBtn || e.target === exportBtn) return;
       mode = "drag";
       startX = e.clientX;
       startY = e.clientY;
+      origScreen = sheetToScreen(this.vp, sheet);
     });
     resizeHandle.addEventListener("mousedown", (e) => {
       e.preventDefault();
@@ -103,26 +137,37 @@ export class ChartOverlay {
       mode = "resize";
       startX = e.clientX;
       startY = e.clientY;
+      origScreen = sheetToScreen(this.vp, sheet);
     });
     const signal = this.listeners.signal;
     window.addEventListener("mousemove", (e) => {
       if (mode === "drag") {
-        card.style.left = `${String(Math.max(0, curX + (e.clientX - startX)))}px`;
-        card.style.top = `${String(Math.max(0, curY + (e.clientY - startY)))}px`;
+        card.style.left = `${String(origScreen.x + (e.clientX - startX))}px`;
+        card.style.top = `${String(origScreen.y + (e.clientY - startY))}px`;
       } else if (mode === "resize") {
-        card.style.width = `${String(Math.max(240, curW + (e.clientX - startX)))}px`;
-        card.style.height = `${String(Math.max(160, curH + (e.clientY - startY)))}px`;
+        const minW = 240 * (this.vp.zoom || 1);
+        const minH = 160 * (this.vp.zoom || 1);
+        card.style.width = `${String(Math.max(minW, origScreen.w + (e.clientX - startX)))}px`;
+        card.style.height = `${String(Math.max(minH, origScreen.h + (e.clientY - startY)))}px`;
       }
     }, { signal });
     window.addEventListener("mouseup", () => {
       if (mode === "none") return;
       mode = "none";
-      curX = Number.parseFloat(card.style.left) || curX;
-      curY = Number.parseFloat(card.style.top) || curY;
-      curW = Number.parseFloat(card.style.width) || curW;
-      curH = Number.parseFloat(card.style.height) || curH;
+      const nextScreen: Rect = {
+        x: Number.parseFloat(card.style.left) || origScreen.x,
+        y: Number.parseFloat(card.style.top) || origScreen.y,
+        w: Number.parseFloat(card.style.width) || origScreen.w,
+        h: Number.parseFloat(card.style.height) || origScreen.h
+      };
+      const nextSheet = screenToSheet(this.vp, nextScreen);
+      sheet.x = nextSheet.x;
+      sheet.y = nextSheet.y;
+      sheet.w = Math.max(240, nextSheet.w);
+      sheet.h = Math.max(160, nextSheet.h);
+      applyScreen();
       if (ch.spec.id) {
-        this.cb.onGeometryChange(ch.spec.id, curX, curY, curW, curH);
+        this.cb.onGeometryChange(ch.spec.id, sheet.x, sheet.y, sheet.w, sheet.h);
       }
     }, { signal });
 
@@ -152,6 +197,7 @@ export function renderChartSVG(ch: ChartData): string {
     let pos = 0;
     let neg = 0;
     for (const s of ch.series) {
+      if (s.missing?.[i]) continue;
       const v = s.values[i] ?? 0;
       if (stacked) {
         if (v >= 0) pos += v;
@@ -210,16 +256,36 @@ export function renderChartSVG(ch: ChartData): string {
   if (t === "line" || t === "scatter" || t === "area") {
     ch.series.forEach((s, si) => {
       const color = SERIES_COLORS[si % SERIES_COLORS.length] ?? "#2563eb";
-      const pts = s.values.map((v, i) => `${catCenter(i).toFixed(1)},${valPx(v).toFixed(1)}`);
-      if (t === "area" && pts.length > 1) {
-        const first = catCenter(0).toFixed(1);
-        const last = catCenter(s.values.length - 1).toFixed(1);
-        parts.push(`<polygon points="${first},${zero.toFixed(1)} ${pts.join(" ")} ${last},${zero.toFixed(1)}" fill="${color}" fill-opacity="0.28" stroke="none"/>`);
-      }
-      if (t !== "scatter" && pts.length > 1) {
-        parts.push(`<polyline fill="none" stroke="${color}" stroke-width="2" points="${pts.join(" ")}"/>`);
+      const segments: Array<{ indices: number[]; pts: string[] }> = [];
+      let cur: { indices: number[]; pts: string[] } | null = null;
+      s.values.forEach((v, i) => {
+        if (s.missing?.[i]) {
+          cur = null;
+          return;
+        }
+        const pt = `${catCenter(i).toFixed(1)},${valPx(v).toFixed(1)}`;
+        if (!cur) {
+          cur = { indices: [i], pts: [pt] };
+          segments.push(cur);
+        } else {
+          cur.indices.push(i);
+          cur.pts.push(pt);
+        }
+      });
+      for (const seg of segments) {
+        if (t === "area" && seg.pts.length > 1) {
+          const firstIdx = seg.indices[0] ?? 0;
+          const lastIdx = seg.indices[seg.indices.length - 1] ?? 0;
+          const first = catCenter(firstIdx).toFixed(1);
+          const last = catCenter(lastIdx).toFixed(1);
+          parts.push(`<polygon points="${first},${zero.toFixed(1)} ${seg.pts.join(" ")} ${last},${zero.toFixed(1)}" fill="${color}" fill-opacity="0.28" stroke="none"/>`);
+        }
+        if (t !== "scatter" && seg.pts.length > 1) {
+          parts.push(`<polyline fill="none" stroke="${color}" stroke-width="2" points="${seg.pts.join(" ")}"/>`);
+        }
       }
       s.values.forEach((v, i) => {
+        if (s.missing?.[i]) return;
         const r = t === "area" ? 2 : 3.5;
         parts.push(`<circle cx="${catCenter(i).toFixed(1)}" cy="${valPx(v).toFixed(1)}" r="${String(r)}" fill="${color}">${tip(s.name, i, v)}</circle>`);
       });
@@ -232,6 +298,7 @@ export function renderChartSVG(ch: ChartData): string {
     ch.series.forEach((s, si) => {
       const color = SERIES_COLORS[si % SERIES_COLORS.length] ?? "#2563eb";
       s.values.forEach((v, i) => {
+        if (s.missing?.[i]) return;
         let from = 0;
         if (stacked) {
           from = v >= 0 ? (posAcc[i] ?? 0) : (negAcc[i] ?? 0);
@@ -253,8 +320,11 @@ export function renderChartSVG(ch: ChartData): string {
     });
   }
 
+  const labelStep = !horizontal && n > 8 ? Math.ceil(n / 7) : 1;
   ch.categories.forEach((cat, i) => {
-    const max = horizontal ? 11 : 9;
+    if (labelStep > 1 && i % labelStep !== 0 && i !== n - 1) return;
+    if (labelStep > 1 && i === n - 1 && (n - 1) % labelStep < Math.ceil(labelStep / 2)) return;
+    const max = horizontal ? 11 : 10;
     const label = escapeXML(cat.length > max ? `${cat.slice(0, max - 1)}…` : cat);
     parts.push(
       horizontal

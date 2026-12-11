@@ -32,6 +32,7 @@ type Result struct {
 	IsArray bool
 	Array   funcs.Matrix
 	Lambda  *LambdaVal
+	Omitted bool
 }
 
 // AsScalar extracts a scalar value from r (top-left element if r is a Matrix).
@@ -384,6 +385,12 @@ func (e *Evaluator) evalCall(
 	case "SUBTOTAL":
 		return Result{Scalar: e.evalSubtotal(wb, sheetID, currentRef, c.Args, scope, depth)}
 	}
+	if res, handled := e.evalWave2ArrayCall(wb, sheetID, currentRef, name, c.Args, scope, depth); handled {
+		return res
+	}
+	if res, handled := e.evalWave2InfoCall(wb, sheetID, currentRef, name, c.Args, scope, depth); handled {
+		return res
+	}
 
 	// Check if name resolves to a LET-bound or NameManager-defined LAMBDA!
 	if scope != nil {
@@ -525,12 +532,16 @@ func (e *Evaluator) invokeLambdaExprs(
 	callerScope map[string]Result,
 	depth int,
 ) Result {
-	if len(argExprs) != len(fn.Params) {
+	if len(argExprs) > len(fn.Params) {
 		return Result{Scalar: value.Error(value.ErrValue)}
 	}
-	vals := make([]Result, len(argExprs))
-	for i, ae := range argExprs {
-		vals[i] = e.evalWithScope(wb, sheetID, currentRef, ae, callerScope, depth+1)
+	vals := make([]Result, len(fn.Params))
+	for i := range fn.Params {
+		if i >= len(argExprs) || argExprs[i] == nil {
+			vals[i] = Result{Scalar: value.Empty(), Omitted: true}
+			continue
+		}
+		vals[i] = e.evalWithScope(wb, sheetID, currentRef, argExprs[i], callerScope, depth+1)
 	}
 	return e.invokeLambdaValues(wb, sheetID, currentRef, fn, vals, depth)
 }
@@ -766,6 +777,11 @@ func (e *Evaluator) evalSubtotal(
 				if props.FilterHidden || (ignoreManualHidden && props.Hidden) {
 					return true
 				}
+			}
+			// Like Excel, skip cells that are themselves SUBTOTAL/AGGREGATE results, so a grand
+			// total over a range with group subtotals does not count them twice.
+			if rec.FormulaID != 0 && isSubtotalFormula(sh.FormulaByID(rec.FormulaID)) {
+				return true
 			}
 			v := sh.Grid.RecordToValue(rec)
 			if !v.IsEmpty() {
@@ -1024,7 +1040,14 @@ func materializeRange(wb *workbook.Workbook, currentSheetID string, rgExpr *ast.
 		return funcs.Matrix{}, value.ErrRef
 	}
 	norm := coord.RangeRef{Start: rgExpr.Start.Ref, End: rgExpr.End.Ref}.Normalize()
-	return materializeCoords(sh, norm)
+	mat, errCode := materializeCoords(sh, norm)
+	if errCode != value.ErrNone {
+		return mat, errCode
+	}
+	if rgExpr.TrimMode != 0 {
+		mat = trimRangeMatrix(mat, rgExpr.TrimMode)
+	}
+	return mat, value.ErrNone
 }
 
 func evalStructuredRef(wb *workbook.Workbook, currentSheetID string, currentRef coord.CellRef, ref *ast.StructuredRefExpr) Result {
@@ -1245,4 +1268,12 @@ func evalRangeIntersection(wb *workbook.Workbook, sheetID string, left, right as
 		return Result{Scalar: value.Error(errCode)}
 	}
 	return Result{IsArray: true, Array: mat}
+}
+
+// isSubtotalFormula reports whether a formula's result is a SUBTOTAL or AGGREGATE, which other
+// SUBTOTALs ignore.
+func isSubtotalFormula(src string) bool {
+	u := strings.ToUpper(src)
+	return strings.Contains(u, "SUBTOTAL(") || strings.Contains(u, "AGGREGATE(") ||
+		strings.Contains(u, "ПРОМЕЖУТОЧНЫЕ.ИТОГИ(") || strings.Contains(u, "АГРЕГАТ(")
 }

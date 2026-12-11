@@ -124,6 +124,12 @@ func (a *App) RecalcNow() dto.MutationResponse {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.engine.RecalcAll(a.wb)
+	if !a.engine.AutoRecalc {
+		// Data tables are part of F9 in manual mode: refresh them with recalculation briefly on.
+		a.engine.AutoRecalc = true
+		a.recomputeDataTablesLocked()
+		a.engine.AutoRecalc = false
+	}
 	return a.mutationRespLocked(a.wb.ActiveSheetID, true)
 }
 
@@ -215,10 +221,12 @@ func (a *App) UpdateChartGeometry(sheetID, chartID string, x, y, w, h float64) {
 	}
 	for i := range sh.Charts {
 		if sh.Charts[i].ID == chartID {
-			sh.Charts[i].X = x
-			sh.Charts[i].Y = y
+			sh.Charts[i].X = max(0, x)
+			sh.Charts[i].Y = max(0, y)
 			sh.Charts[i].Width = max(240, w)
 			sh.Charts[i].Height = max(160, h)
+			sh.SetChartAnchor(&sh.Charts[i])
+			sh.Touch()
 			return
 		}
 	}
@@ -236,30 +244,91 @@ func (a *App) ExportPrintHTML(sheetID string) (string, error) {
 }
 
 func shiftFormatDecimals(cur string, delta int) string {
-	isPct := strings.Contains(cur, "%")
+	trimmed := strings.TrimSpace(cur)
+	if trimmed == "" || strings.EqualFold(trimmed, "General") {
+		next := max(0, min(8, 2+delta))
+		if next == 0 {
+			return "#,##0"
+		}
+		return "#,##0." + strings.Repeat("0", next)
+	}
+	sections := strings.Split(trimmed, ";")
+	changed := false
+	for idx, sec := range sections {
+		if updated, ok := shiftSectionDecimals(sec, delta); ok {
+			sections[idx] = updated
+			changed = true
+		}
+	}
+	if !changed {
+		next := max(0, min(8, 2+delta))
+		if next == 0 {
+			return "#,##0"
+		}
+		return "#,##0." + strings.Repeat("0", next)
+	}
+	return strings.Join(sections, ";")
+}
+
+// shiftSectionDecimals adjusts the decimal digit count inside one Excel number format section
+// while preserving currency symbols (₽, $, €), colors ([Red]), parentheses, and suffixes (%).
+func shiftSectionDecimals(sec string, delta int) (string, bool) {
+	inQuote := false
+	inBracket := false
+	tokStart := -1
+	tokEnd := -1
+	for i := 0; i < len(sec); i++ {
+		ch := sec[i]
+		if ch == '"' {
+			inQuote = !inQuote
+			continue
+		}
+		if inQuote {
+			continue
+		}
+		if ch == '[' {
+			inBracket = true
+			continue
+		}
+		if ch == ']' {
+			inBracket = false
+			continue
+		}
+		if inBracket {
+			continue
+		}
+		if ch == '\\' && i+1 < len(sec) {
+			i++
+			continue
+		}
+		isNumChar := ch == '0' || ch == '#' || ch == ',' || ch == '.'
+		if isNumChar {
+			if tokStart < 0 {
+				tokStart = i
+			}
+			tokEnd = i + 1
+		} else if tokStart >= 0 {
+			break
+		}
+	}
+	if tokStart < 0 {
+		return sec, false
+	}
+	token := sec[tokStart:tokEnd]
+	intPart := token
 	decimals := 0
-	if dot := strings.IndexByte(cur, '.'); dot >= 0 {
-		for i := dot + 1; i < len(cur); i++ {
-			if cur[i] == '0' || cur[i] == '#' {
+	if dot := strings.IndexByte(token, '.'); dot >= 0 {
+		intPart = token[:dot]
+		for i := dot + 1; i < len(token); i++ {
+			if token[i] == '0' || token[i] == '#' {
 				decimals++
 			}
 		}
-	} else if cur == "" || strings.EqualFold(cur, "General") {
-		decimals = 2
 	}
-	next := decimals + delta
-	if next < 0 {
-		next = 0
-	}
-	if next > 8 {
-		next = 8
-	}
+	next := max(0, min(8, decimals+delta))
 	frac := ""
 	if next > 0 {
 		frac = "." + strings.Repeat("0", next)
 	}
-	if isPct {
-		return "0" + frac + "%"
-	}
-	return "#,##0" + frac
+	return sec[:tokStart] + intPart + frac + sec[tokEnd:], true
 }

@@ -28,6 +28,9 @@ func (a *App) SetCellInput(sheetID string, row, col int32, raw string) (dto.Muta
 		if sh.Protected && !sh.UnlockedCells[ref] {
 			return dto.MutationResponse{}, fmt.Errorf("sheet %q is protected: cell %s is locked", sh.Name, ref)
 		}
+		if sh.DataTableAt(ref) >= 0 {
+			return dto.MutationResponse{}, fmt.Errorf("нельзя изменить часть таблицы данных")
+		}
 		if err := analysis.ValidateInput(a.wb, sheetID, sh.Validations, ref, raw); err != nil {
 			return dto.MutationResponse{}, err
 		}
@@ -56,12 +59,24 @@ func (a *App) ClearRange(sheetID string, r1, c1, r2, c2 int32, clearStyles bool)
 	if err := a.checkRangeEditableLocked(sheetID, rg); err != nil {
 		return dto.MutationResponse{}, err
 	}
-
-	cs, err := a.history.Execute(a.wb, &command.ClearRangeCommand{
+	var clearCmd command.Command = &command.ClearRangeCommand{
 		SheetID:     sheetID,
 		Range:       rg,
 		ClearStyles: clearStyles,
-	})
+	}
+	if sh, err := a.wb.SheetByID(sheetID); err == nil && len(sh.DataTables) > 0 {
+		drop, err := dataTableEditGuard(sh, rg)
+		if err != nil {
+			return dto.MutationResponse{}, err
+		}
+		if len(drop) > 0 {
+			clearCmd = &command.BatchCommand{Name: "Clear", Commands: []command.Command{
+				removeDataTablesCommand(sheetID, drop), clearCmd,
+			}}
+		}
+	}
+
+	cs, err := a.history.Execute(a.wb, clearCmd)
 	if err != nil {
 		return dto.MutationResponse{}, err
 	}
@@ -466,6 +481,7 @@ func (a *App) ApplyAutoFilter(sheetID string, r1, c1, r2, c2, filterCol int32, c
 	}
 	rg := coord.RangeRef{Start: coord.CellRef{Row: r1, Col: c1}, End: coord.CellRef{Row: r2, Col: c2}}
 	query.ApplyAutoFilter(sh, rg, []query.ColumnFilter{{Col: filterCol, Criteria: value.String(criteria)}})
+	sh.SyncObjectPositions()
 	return a.mutationRespLocked(sheetID, true), nil
 }
 
@@ -478,6 +494,7 @@ func (a *App) ClearAutoFilter(sheetID string) (dto.MutationResponse, error) {
 		return dto.MutationResponse{}, err
 	}
 	query.ClearAutoFilter(sh)
+	sh.SyncObjectPositions()
 	return a.mutationRespLocked(sheetID, true), nil
 }
 
@@ -501,20 +518,32 @@ func (a *App) FindInSheet(sheetID, queryText string, matchCase, wholeCell bool) 
 	return out, nil
 }
 
-// CreatePivot builds a Pivot Table from req and writes it onto a newly created sheet.
+// CreatePivot builds a Pivot Table from req and writes it onto a newly created sheet (undoable).
 func (a *App) CreatePivot(req dto.PivotRequest) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	sh, _, err := a.createPivotLocked(req)
+	res, err := analysis.BuildPivot(a.wb, pivotSpecOf(req))
 	if err != nil {
 		return dto.MutationResponse{}, err
 	}
-	return a.mutationRespLocked(sh.ID, true), nil
+	pivotName := fmt.Sprintf("Pivot_%d", len(a.wb.Sheets)+1)
+	cs, err := a.history.Execute(a.wb, &command.CreateSheetCommand{
+		LabelText: "Create Pivot Table",
+		SheetName: pivotName,
+		Populate: func(sh *workbook.Sheet) error {
+			a.populatePivotSheetLocked(sh, req, res)
+			return nil
+		},
+	})
+	if err != nil {
+		return dto.MutationResponse{}, err
+	}
+	return a.mutationRespLocked(cs.SheetID, true), nil
 }
 
-// createPivotLocked builds the pivot onto a new active sheet and returns it with the computed layout.
-func (a *App) createPivotLocked(req dto.PivotRequest) (*workbook.Sheet, analysis.PivotResult, error) {
-	res, err := analysis.BuildPivot(a.wb, analysis.PivotSpec{
+// pivotSpecOf converts a PivotRequest DTO into an analysis.PivotSpec.
+func pivotSpecOf(req dto.PivotRequest) analysis.PivotSpec {
+	return analysis.PivotSpec{
 		SourceSheetID:  req.SourceSheetID,
 		SourceRange:    coord.RangeRef{Start: coord.CellRef{Row: req.R1, Col: req.C1}, End: coord.CellRef{Row: req.R2, Col: req.C2}},
 		RowFieldCol:    req.RowFieldCol,
@@ -527,18 +556,10 @@ func (a *App) createPivotLocked(req dto.PivotRequest) (*workbook.Sheet, analysis
 		Agg:            analysis.AggFunc(strings.ToUpper(req.Agg)),
 		ShowAs:         req.ShowAs,
 		DateGroup:      req.DateGroup,
-	})
-	if err != nil {
-		return nil, analysis.PivotResult{}, err
 	}
-	pivotName := fmt.Sprintf("Pivot_%d", len(a.wb.Sheets)+1)
-	sh, err := a.wb.AddSheet(pivotName)
-	if err != nil {
-		sh, err = a.wb.AddSheet("")
-		if err != nil {
-			return nil, analysis.PivotResult{}, err
-		}
-	}
+}
+
+func (a *App) populatePivotSheetLocked(sh *workbook.Sheet, req dto.PivotRequest, res analysis.PivotResult) {
 	analysis.WritePivotToSheet(sh, coord.CellRef{Row: 0, Col: 0}, res)
 	if res.IsPct {
 		a.applyPivotPctFormatLocked(sh, res)
@@ -556,8 +577,6 @@ func (a *App) createPivotLocked(req dto.PivotRequest) (*workbook.Sheet, analysis
 		ShowAs:         req.ShowAs,
 		DateGroup:      req.DateGroup,
 	}
-	a.wb.ActiveSheetID = sh.ID
-	return sh, res, nil
 }
 
 // AddSheet adds a new tab and activates it.

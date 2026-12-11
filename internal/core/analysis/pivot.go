@@ -299,7 +299,7 @@ func BuildPivot(wb *workbook.Workbook, spec PivotSpec) (PivotResult, error) {
 	}
 	headers = append(headers, colKeys...)
 	if spec.ColFieldCol >= 0 {
-		headers = append(headers, "Grand Total")
+		headers = append(headers, "Общий итог")
 	}
 
 	gtVal := grandTotal.result(spec.Agg)
@@ -357,7 +357,7 @@ func BuildPivot(wb *workbook.Workbook, spec PivotSpec) (PivotResult, error) {
 
 		// Subtotal row for primary group rk.
 		subRow := make([]value.Value, 0, len(headers))
-		subRow = append(subRow, value.String(rk+" Subtotal"), value.Empty())
+		subRow = append(subRow, value.String(rk+" Итог"), value.Empty())
 		grpTot := groupTotals[rk].result(spec.Agg)
 		for _, ck := range colKeys {
 			ctVal := colTotals[ck].result(spec.Agg)
@@ -375,7 +375,7 @@ func BuildPivot(wb *workbook.Workbook, spec PivotSpec) (PivotResult, error) {
 
 	// Grand Total bottom row.
 	totalRow := make([]value.Value, 0, len(headers))
-	totalRow = append(totalRow, value.String("Grand Total"))
+	totalRow = append(totalRow, value.String("Общий итог"))
 	if useSubRow {
 		totalRow = append(totalRow, value.Empty())
 	}

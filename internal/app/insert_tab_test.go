@@ -6,6 +6,7 @@ import (
 
 	"opengrid/internal/app/dto"
 	"opengrid/internal/core/analysis"
+	"opengrid/internal/core/coord"
 	"opengrid/internal/core/workbook"
 )
 
@@ -98,7 +99,7 @@ func TestCreatePivotChartSkipsGrandTotal(t *testing.T) {
 	if ch.Spec.Type != workbook.ChartBar || len(ch.Categories) != 3 {
 		t.Fatalf("pivot chart = %+v (categories %v)", ch.Spec, ch.Categories)
 	}
-	if slices.Contains(ch.Categories, "Grand Total") {
+	if slices.Contains(ch.Categories, "Общий итог") {
 		t.Errorf("Grand Total must not be a bar: %v", ch.Categories)
 	}
 }
@@ -295,5 +296,47 @@ func TestTableNamesUniqueAcrossWorkbook(t *testing.T) {
 	sh2, _ := a.wb.SheetByID(sid2)
 	if sh2.Tables[0].Name != "Table2" {
 		t.Fatalf("auto name = %s, want Table2", sh2.Tables[0].Name)
+	}
+}
+
+func TestInsertPreviewsAndPresetShapes(t *testing.T) {
+	a := New(testEnv{dir: t.TempDir()}, nil, "")
+	sid := ledger(t, a)
+	sugg, err := a.RecommendPivots(sid, 0, 0, 6, 3)
+	if err != nil || len(sugg) == 0 {
+		t.Fatalf("suggestions: %v %v", sugg, err)
+	}
+	p := sugg[0]
+	req := dto.PivotRequest{SourceSheetID: sid, R1: 0, C1: 0, R2: 6, C2: 3, RowFieldCol: p.RowField, SubRowFieldCol: -1,
+		ColFieldCol: p.ColField, ValueFieldCol: p.Value, FilterFieldCol: -1, Agg: p.Agg, DateGroup: p.DateGrp}
+	before := len(a.wb.Sheets)
+	pv, err := a.PreviewPivot(req, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(a.wb.Sheets) != before {
+		t.Fatal("preview must not add a sheet")
+	}
+	if len(pv.Rows) == 0 || len(pv.Rows) > 3 || pv.TotalRows < len(pv.Rows) {
+		t.Fatalf("preview rows = %d of %d", len(pv.Rows), pv.TotalRows)
+	}
+	if last := pv.Rows[len(pv.Rows)-1]; last[0] != "Общий итог" {
+		t.Fatalf("grand total row must stay last: %v", last)
+	}
+	if len(pv.Series) == 0 || len(pv.Categories) == 0 || len(pv.Series[0].Values) != len(pv.Categories) {
+		t.Fatalf("pivot chart preview: %+v", pv)
+	}
+	cd, err := a.PreviewChart(analysis.ChartSpec{SheetID: sid, Type: "doughnut", DataRange: coord.RangeRef{End: coord.CellRef{Row: 6, Col: 3}}})
+	if err != nil || len(cd.Series) == 0 {
+		t.Fatalf("chart preview: %+v %v", cd, err)
+	}
+	if sh, _ := a.wb.SheetByID(sid); len(sh.Charts) != 0 {
+		t.Fatal("preview must not insert a chart")
+	}
+	if _, err := a.AddShape(sid, workbook.ShapeSpec{Kind: "star5", Width: 80, Height: 80}); err != nil {
+		t.Fatalf("star5: %v", err)
+	}
+	if _, err := a.AddShape(sid, workbook.ShapeSpec{Kind: "blob", Width: 80, Height: 80}); err == nil {
+		t.Fatal("unknown kind must be refused")
 	}
 }

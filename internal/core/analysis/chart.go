@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"opengrid/internal/core/coord"
+	"opengrid/internal/core/numfmt"
 	"opengrid/internal/core/value"
 	"opengrid/internal/core/workbook"
 )
@@ -25,8 +26,9 @@ const (
 
 // ChartSeries holds one evaluated numeric data series ready for SVG/Canvas rendering.
 type ChartSeries struct {
-	Name   string    `json:"name"`
-	Values []float64 `json:"values"`
+	Name    string    `json:"name"`
+	Values  []float64 `json:"values"`
+	Missing []bool    `json:"missing,omitempty"`
 }
 
 // ChartData is the live-evaluated snapshot sent to the frontend overlay.
@@ -53,7 +55,12 @@ func BuildChartData(wb *workbook.Workbook, spec ChartSpec) (ChartData, error) {
 	categories := make([]string, numRows)
 	for i := 0; i < numRows; i++ {
 		r := rg.Start.Row + 1 + int32(i)
-		categories[i] = sh.ValueAt(coord.CellRef{Row: r, Col: rg.Start.Col}).DisplayString()
+		ref := coord.CellRef{Row: r, Col: rg.Start.Col}
+		rec := sh.Grid.GetRecord(ref)
+		val := sh.Grid.RecordToValue(rec)
+		if val.Kind != value.KindEmpty {
+			categories[i] = numfmt.Format(val, wb.Styles.Get(rec.StyleID).NumFmt)
+		}
 	}
 
 	series := make([]ChartSeries, numSeries)
@@ -64,14 +71,20 @@ func BuildChartData(wb *workbook.Workbook, spec ChartSpec) (ChartData, error) {
 			name = fmt.Sprintf("Series %d", s+1)
 		}
 		vals := make([]float64, numRows)
+		var missing []bool
 		for i := 0; i < numRows; i++ {
 			r := rg.Start.Row + 1 + int32(i)
 			v := sh.ValueAt(coord.CellRef{Row: r, Col: c})
 			if v.Kind == value.KindNumber {
 				vals[i] = v.Num
+			} else {
+				if missing == nil {
+					missing = make([]bool, numRows)
+				}
+				missing[i] = true
 			}
 		}
-		series[s] = ChartSeries{Name: name, Values: vals}
+		series[s] = ChartSeries{Name: name, Values: vals, Missing: missing}
 	}
 
 	return ChartData{

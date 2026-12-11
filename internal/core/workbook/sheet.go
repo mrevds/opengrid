@@ -83,8 +83,11 @@ type Sheet struct {
 	Shapes          []ShapeSpec
 	Slicers         []SlicerSpec
 	PageHF          PageHeaderFooter
+	PageSetup       PageSetup
 	Pivot           *PivotMeta
 	Tables          []TableSpec
+	DataTables      []DataTable
+	Scenarios       []Scenario
 	RowGroups       []OutlineGroup
 	ColGroups       []OutlineGroup
 	Sparklines      map[coord.CellRef]SparklineSpec
@@ -183,6 +186,7 @@ func (s *Sheet) SetRowHeight(row int32, height float64) {
 	} else {
 		s.RowMeta[row] = p
 	}
+	s.SyncObjectPositions()
 	s.Touch()
 }
 
@@ -215,6 +219,7 @@ func (s *Sheet) SetColWidth(col int32, width float64) {
 	} else {
 		s.ColMeta[col] = p
 	}
+	s.SyncObjectPositions()
 	s.Touch()
 }
 

@@ -100,6 +100,16 @@ func registerOfficeComplete(r *Registry) {
 	r.Register("NORM.DIST", fnNormDist)
 	r.Register("NORM.S.INV", fnNormSInv)
 	r.Register("NORM.INV", fnNormInv)
+	// Pre-2010 names, still accepted by Excel.
+	r.Register("NORMDIST", fnNormDist)
+	r.Register("NORMINV", fnNormInv)
+	r.Register("NORMSINV", fnNormSInv)
+	r.Register("NORMSDIST", func(ctx Context, args []Arg) value.Value {
+		if len(args) != 1 {
+			return value.Error(value.ErrValue)
+		}
+		return fnNormSDist(ctx, args)
+	})
 
 	// Engineering & Base Conversions
 	r.Register("CONVERT", fnConvert)
@@ -162,8 +172,17 @@ func fnAggregate(ctx Context, args []Arg) value.Value {
 	opt := int(math.Trunc(optF))
 	ignoreErrors := opt == 2 || opt == 3 || opt == 6 || opt == 7
 
+	// Functions 14..19 take one array and a k argument; 1..13 take any number of refs.
+	data := args[2:]
+	var kArg []Arg
+	if fnNum >= 14 && fnNum <= 19 {
+		if len(args) != 4 {
+			return value.Error(value.ErrValue)
+		}
+		data, kArg = args[2:3], args[3:4]
+	}
 	var filtered []value.Value
-	for _, a := range args[2:] {
+	for _, a := range data {
 		a.EachValue(func(v value.Value) bool {
 			if v.IsError() {
 				if !ignoreErrors {
@@ -193,8 +212,28 @@ func fnAggregate(ctx Context, args []Arg) value.Value {
 		return fnStdev(true)(ctx, []Arg{matArg})
 	case 9:
 		return fnSum(ctx, []Arg{matArg})
+	case 8:
+		return fnStdev(false)(ctx, []Arg{matArg})
+	case 10:
+		return fnVar(true)(ctx, []Arg{matArg})
+	case 11:
+		return fnVar(false)(ctx, []Arg{matArg})
 	case 12:
 		return fnMedian(ctx, []Arg{matArg})
+	case 13:
+		return fnMode(ctx, []Arg{matArg})
+	case 14:
+		return fnLarge(ctx, append([]Arg{matArg}, kArg...))
+	case 15:
+		return fnSmall(ctx, append([]Arg{matArg}, kArg...))
+	case 16:
+		return fnPercentileInc(ctx, append([]Arg{matArg}, kArg...))
+	case 17:
+		return fnQuartile(ctx, append([]Arg{matArg}, kArg...))
+	case 18:
+		return fnPercentileExc(ctx, append([]Arg{matArg}, kArg...))
+	case 19:
+		return fnQuartileExc(ctx, append([]Arg{matArg}, kArg...))
 	default:
 		return value.Error(value.ErrValue)
 	}
@@ -724,8 +763,29 @@ func fnWeekNum(_ Context, args []Arg) value.Value {
 		return value.Error(e)
 	}
 	t := SerialToDate(serial)
+	// return_type -> first day of the week (Excel: 1/17 Sunday, 2/11 Monday, 12..16 Tue..Sat, 21 ISO).
+	start := time.Sunday
+	if len(args) == 2 && !args[1].Omitted {
+		rt, e := ToNumber(args[1].AsScalar())
+		if e != value.ErrNone {
+			return value.Error(e)
+		}
+		switch int(rt) {
+		case 1, 17:
+			start = time.Sunday
+		case 2, 11:
+			start = time.Monday
+		case 12, 13, 14, 15, 16:
+			start = time.Weekday(int(rt) - 10)
+		case 21:
+			_, week := t.ISOWeek()
+			return value.Number(float64(week))
+		default:
+			return value.Error(value.ErrNum)
+		}
+	}
 	jan1 := time.Date(t.Year(), 1, 1, 0, 0, 0, 0, time.UTC)
-	offset := int(jan1.Weekday())
+	offset := (int(jan1.Weekday()) - int(start) + 7) % 7
 	return value.Number(float64((t.YearDay()+offset-1)/7 + 1))
 }
 

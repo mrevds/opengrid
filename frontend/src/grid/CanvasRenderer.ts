@@ -32,6 +32,8 @@ export interface RenderState {
   height: number;
   zoom: number;
   showFormulas: boolean;
+  showGridlines: boolean;
+  showHeaders: boolean;
   topRow: number;
   leftCol: number;
   active: CellPos;
@@ -77,8 +79,10 @@ export function readThemeFromCSS(): GridTheme {
 }
 
 export function computeVisibleLayout(cache: ViewportCache, state: RenderState): VisibleLayout {
+  const headerH = state.showHeaders ? COL_HEADER_HEIGHT : 0;
+  const headerW = state.showHeaders ? ROW_HEADER_WIDTH : 0;
   const rows: AxisSlot[] = [];
-  let y = COL_HEADER_HEIGHT;
+  let y = headerH;
   for (let r = 0; r < cache.freezeRows && y < state.height; r++) {
     const h = cache.getRowHeight(r);
     if (h <= 0) continue;
@@ -94,7 +98,7 @@ export function computeVisibleLayout(cache: ViewportCache, state: RenderState): 
   }
 
   const cols: AxisSlot[] = [];
-  let x = ROW_HEADER_WIDTH;
+  let x = headerW;
   for (let c = 0; c < cache.freezeCols && x < state.width; c++) {
     const w = cache.getColWidth(c);
     if (w <= 0) continue;
@@ -113,6 +117,10 @@ export function computeVisibleLayout(cache: ViewportCache, state: RenderState): 
 }
 
 export class CanvasRenderer {
+  /** Workbook default ("Normal") font for cells without their own font. */
+  defaultFontFamily = "";
+  defaultFontSize = 11;
+
   render(
     ctx: CanvasRenderingContext2D,
     cache: ViewportCache,
@@ -123,25 +131,30 @@ export class CanvasRenderer {
     const { width, height } = state;
     const sel = normalizeRange(state.selection);
 
+    const headerH = state.showHeaders ? COL_HEADER_HEIGHT : 0;
+    const headerW = state.showHeaders ? ROW_HEADER_WIDTH : 0;
+
     // 1. Background
     ctx.fillStyle = theme.bg;
     ctx.fillRect(0, 0, width, height);
 
     // 2. Grid lines (0.5px snapped for razor-sharp 1px lines on Ubuntu HiDPI)
-    ctx.strokeStyle = theme.gridLine;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (const col of layout.cols) {
-      const x = Math.floor(col.pos + col.size) + 0.5;
-      ctx.moveTo(x, COL_HEADER_HEIGHT);
-      ctx.lineTo(x, height);
+    if (state.showGridlines) {
+      ctx.strokeStyle = theme.gridLine;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (const col of layout.cols) {
+        const x = Math.floor(col.pos + col.size) + 0.5;
+        ctx.moveTo(x, headerH);
+        ctx.lineTo(x, height);
+      }
+      for (const row of layout.rows) {
+        const y = Math.floor(row.pos + row.size) + 0.5;
+        ctx.moveTo(headerW, y);
+        ctx.lineTo(width, y);
+      }
+      ctx.stroke();
     }
-    for (const row of layout.rows) {
-      const y = Math.floor(row.pos + row.size) + 0.5;
-      ctx.moveTo(ROW_HEADER_WIDTH, y);
-      ctx.lineTo(width, y);
-    }
-    ctx.stroke();
 
     // 2b. Structured Table visual styling (header fill, banded row stripes, total row, outer border)
     const tableHeaderCells = new Set<string>();
@@ -226,13 +239,19 @@ export class CanvasRenderer {
         }
 
         const cellKeyStr = `${String(row.index)}:${String(col.index)}`;
+        const isAFHeader = Boolean(
+          cache.autoFilter &&
+          row.index === cache.autoFilter.r1 &&
+          col.index >= cache.autoFilter.c1 &&
+          col.index <= cache.autoFilter.c2
+        );
         try {
           this.drawCell(
             ctx,
             col.pos,
             row.pos,
             cellW,
-            overflowW,
+            isAFHeader ? cellW : overflowW,
             cellH,
             cell,
             st,
@@ -241,7 +260,8 @@ export class CanvasRenderer {
             row.index === state.active.r && col.index === state.active.c,
             state.showFormulas,
             tableHeaderCells.has(cellKeyStr),
-            tableTotalCells.has(cellKeyStr)
+            tableTotalCells.has(cellKeyStr),
+            isAFHeader
           );
         } catch {
           ctx.restore();
@@ -313,7 +333,7 @@ export class CanvasRenderer {
 
     // 5. Freeze pane divider lines
     if (cache.freezeRows > 0) {
-      let fy = COL_HEADER_HEIGHT;
+      let fy = headerH;
       for (let r = 0; r < cache.freezeRows; r++) fy += cache.getRowHeight(r);
       ctx.strokeStyle = theme.freezeLine;
       ctx.lineWidth = 2;
@@ -323,7 +343,7 @@ export class CanvasRenderer {
       ctx.stroke();
     }
     if (cache.freezeCols > 0) {
-      let fx = ROW_HEADER_WIDTH;
+      let fx = headerW;
       for (let c = 0; c < cache.freezeCols; c++) fx += cache.getColWidth(c);
       ctx.strokeStyle = theme.freezeLine;
       ctx.lineWidth = 2;
@@ -334,7 +354,9 @@ export class CanvasRenderer {
     }
 
     // 6. Sticky Headers (including Outline Row Group +/- buttons)
-    this.drawHeaders(ctx, cache, layout, sel, width, height, theme);
+    if (state.showHeaders) {
+      this.drawHeaders(ctx, cache, layout, sel, width, height, theme);
+    }
 
     // 6b. Formula Auditing Trace Arrows (Precedents = Blue, Dependents = Green)
     if (state.trace) {
@@ -378,7 +400,8 @@ export class CanvasRenderer {
     isActive: boolean,
     showFormulas: boolean,
     isTableHeader: boolean,
-    isTableTotal: boolean
+    isTableTotal: boolean,
+    isAutoFilterHeader = false
   ): void {
     const bgFill = cell?.cf?.bg || st?.fill;
     if (bgFill) {
@@ -513,26 +536,30 @@ export class CanvasRenderer {
     if (!cell || !cell.d) return;
 
     ctx.save();
-    const clipW = st?.align?.wrap ? w : overflowW;
+    const rightReserve = isAutoFilterHeader ? 18 : 0;
+    const effW = Math.max(8, w - rightReserve);
+    const clipW = st?.align?.wrap || isAutoFilterHeader ? effW : overflowW;
     ctx.beginPath();
     ctx.rect(x + 2, y + 1, Math.max(0, clipW - 4), Math.max(0, h - 2));
     ctx.clip();
 
-    const fontSize = st?.font?.size ? Math.round(st.font.size * 1.2) : 13;
+    const fontSize = Math.round((st?.font?.size || this.defaultFontSize) * 1.2);
     const weight = st?.font?.bold || isTableHeader || isTableTotal ? "700" : "400";
     const italic = st?.font?.italic ? "italic " : "";
-    const family = resolveCanvasFontStack(st?.font?.family, theme.fontFamily);
+    const family = resolveCanvasFontStack(st?.font?.family || this.defaultFontFamily || undefined, theme.fontFamily);
     ctx.font = `${italic}${weight} ${String(fontSize)}px ${family}`;
 
+    let textColor: string;
     if (cell.k === 4) {
-      ctx.fillStyle = theme.errorText;
+      textColor = theme.errorText;
     } else if (cell.hl) {
-      ctx.fillStyle = isTableHeader ? "#ffffff" : theme.accent;
+      textColor = isTableHeader ? "#ffffff" : theme.accent;
     } else if (isTableHeader && !st?.font?.color && !cell.cf?.fg) {
-      ctx.fillStyle = "#ffffff";
+      textColor = "#ffffff";
     } else {
-      ctx.fillStyle = cell.cf?.fg || st?.font?.color || theme.text;
+      textColor = cell.cf?.fg || st?.font?.color || theme.text;
     }
+    ctx.fillStyle = textColor;
 
     const hAlign = st?.align?.h ?? 0;
     const indentPx = (st?.align?.indent ?? 0) * 10 + (cell.cf?.icon ? 14 : 0);
@@ -540,10 +567,10 @@ export class CanvasRenderer {
     let textX = x + 6 + indentPx;
     if (hAlign === 3 || (hAlign === 0 && (cell.k === 1 || cell.k === 3))) {
       textAlign = "right";
-      textX = x + w - 6;
+      textX = x + effW - 6;
     } else if (hAlign === 2 || (hAlign === 0 && cell.k === 4)) {
       textAlign = "center";
-      textX = x + w / 2;
+      textX = x + effW / 2;
     }
 
     // Multi-line Wrap Text rendering
@@ -594,6 +621,19 @@ export class CanvasRenderer {
     } else {
       ctx.textBaseline = "middle";
     }
+    // Hide vertical gridlines underneath overflowing text into empty right neighbors (Excel behavior).
+    if (!isAutoFilterHeader && overflowW > w && textAlign === "left") {
+      const measuredW = ctx.measureText(displayStr).width;
+      if (measuredW > w - 10) {
+        const spillW = Math.min(overflowW - w, measuredW - (w - 10) + 8);
+        if (spillW > 0) {
+          ctx.fillStyle = theme.bg;
+          ctx.fillRect(x + w - 1, y + 1, spillW + 1, Math.max(0, h - 2));
+          ctx.fillStyle = textColor;
+        }
+      }
+    }
+
     ctx.fillText(displayStr, textX, textY);
 
     if (st?.font?.underline || st?.font?.strikethrough || cell.hl) {

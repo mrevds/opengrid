@@ -219,6 +219,7 @@ func (a *App) ToggleRowGroup(sheetID, groupID string) (dto.MutationResponse, err
 					sh.RowMeta[r] = p
 				}
 			}
+			sh.SyncObjectPositions()
 			sh.Touch()
 			break
 		}
@@ -316,6 +317,7 @@ func (a *App) OpenFileWithPassword(path, password string) (dto.MutationResponse,
 	a.wb = loaded
 	a.engine = eng
 	a.history.Reset()
+	a.onWorkbookLoadedLocked()
 	return a.mutationRespLocked(a.wb.ActiveSheetID, true), nil
 }
 
@@ -330,10 +332,12 @@ func (a *App) SaveFileWithPassword(path, password string) (dto.MutationResponse,
 	if target == "" {
 		return dto.MutationResponse{}, fmt.Errorf("app: no target path specified")
 	}
+	a.wb.Author = a.settings.UserName
 	if err := xlsxio.WriteFileAtomicWithPassword(target, a.wb, password); err != nil {
 		return dto.MutationResponse{}, err
 	}
 	a.wb.FilePath = target
+	a.touchRecentLocked(target)
 	a.history.MarkSaved()
 	return a.mutationRespLocked(a.wb.ActiveSheetID, false), nil
 }
