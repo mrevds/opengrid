@@ -441,8 +441,7 @@ export function openScenarioManagerModal(api: ScenarioManagerApi, defaultChangin
         onConfirm: (cells) => { api.summary(cells).catch(fail); }
       });
     }),
-    button("Показать", "og-btn og-btn-primary", withSelected(async (s) => { await api.show(s.name); })),
-    button("Закрыть", "og-btn", close)
+    button("Показать", "og-btn og-btn-primary", withSelected(async (s) => { await api.show(s.name); }))
   );
   reload().catch(fail);
 }
@@ -948,7 +947,7 @@ export function openSolverModal(
     });
   }
 
-  footer.append(button("Закрыть", "og-btn", close), solveBtn);
+  footer.append(solveBtn);
   (defaults.changingCells ? objIn : changingIn).focus();
 }
 
@@ -1548,7 +1547,7 @@ export function openSpellcheckModal(api: SpellcheckDialogApi): void {
     addDictBtn.disabled = false;
   };
 
-  footer.append(skipBtn, skipAllBtn, addDictBtn, replaceBtn, button("Закрыть", "og-btn", close));
+  footer.append(skipBtn, skipAllBtn, addDictBtn, replaceBtn);
 
   locLine.textContent = "Проверка листа…";
   replaceBtn.disabled = true;
@@ -1598,7 +1597,6 @@ export function openReconcileModal(
     msg.className = "og-field-label";
     msg.textContent = "Для сверки нужно минимум два листа в книге (например, «Наш учёт» и «Контрагент»).";
     body.appendChild(msg);
-    footer.append(button("Закрыть", "og-btn og-btn-primary", close));
     return;
   }
 
@@ -1703,7 +1701,7 @@ export function openAccountingTemplatesModal(
   templates: TemplateInfo[],
   onPick: (templateId: string) => void
 ): void {
-  const { body, footer, close, backdrop } = modalShell("Бухгалтерские шаблоны");
+  const { body, close, backdrop } = modalShell("Бухгалтерские шаблоны");
   backdrop.querySelector(".og-modal-card")?.classList.add("og-modal-wide");
   const hint = document.createElement("div");
   hint.className = "og-field-label";
@@ -1735,5 +1733,4 @@ export function openAccountingTemplatesModal(
     grid.appendChild(card);
   }
   body.appendChild(grid);
-  footer.append(button("Закрыть", "og-btn", close));
 }

@@ -195,7 +195,7 @@ const RECENT_KEY = "opengrid-recent-symbols";
 
 /** Grid of symbols; picking one calls onPick (the dialog stays open so several can be inserted). */
 export function openSymbolModal(onPick: (sym: string) => void): void {
-  const { body, footer, close } = modalShell("Символ");
+  const { body } = modalShell("Символ");
   const recent: string[] = (() => {
     try {
       const raw: unknown = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]");
@@ -231,7 +231,6 @@ export function openSymbolModal(onPick: (sym: string) => void): void {
     body.append(lbl, grid);
   }
   body.appendChild(preview);
-  footer.append(button("Закрыть", "og-btn og-btn-primary", close));
 }
 
 /** Field picker for Insert → Slicer / Timeline on a Pivot Table sheet. */

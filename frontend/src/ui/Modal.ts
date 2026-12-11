@@ -1249,11 +1249,7 @@ export function openEvaluateFormulaModal(cellAddr: string, steps: readonly EvalS
   nextBtn.type = "button";
   nextBtn.className = "og-btn og-btn-primary";
   nextBtn.textContent = "Вычислить";
-  const doneBtn = document.createElement("button");
-  doneBtn.type = "button";
-  doneBtn.className = "og-btn";
-  doneBtn.textContent = "Закрыть";
-  footer.append(prevBtn, nextBtn, doneBtn);
+  footer.append(prevBtn, nextBtn);
 
   const close = (): void => {
     window.removeEventListener("keydown", onKeyDown);
@@ -1281,7 +1277,6 @@ export function openEvaluateFormulaModal(cellAddr: string, steps: readonly EvalS
     renderStep();
   });
   closeBtn.addEventListener("click", close);
-  doneBtn.addEventListener("click", close);
   backdrop.addEventListener("click", (e) => {
     if (e.target === backdrop) close();
   });

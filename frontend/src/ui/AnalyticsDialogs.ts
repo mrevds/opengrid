@@ -158,9 +158,7 @@ export function openColumnProfileModal(p: ColumnProfile, actions: { onFixTypes?:
     const fix = actions.onFixTypes;
     sh.footer.appendChild(btn("Исправить типы", false, () => { sh.close(); fix(); }));
   }
-  const ok = btn("Закрыть", true, () => { sh.close(); });
-  sh.footer.appendChild(ok);
-  ok.focus();
+  (sh.footer.querySelector("button") ?? sh.body).focus();
 }
 
 export interface RegexSplitInput {
