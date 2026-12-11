@@ -9,13 +9,34 @@
   Built with Go, Wails v2, and TypeScript + HTML5 Canvas (zero heavy JS frameworks)
 </p>
 
+<p align="center">
+  <a href="https://github.com/mrevds/opengrid/releases/latest"><img src="https://img.shields.io/github/v/release/mrevds/opengrid?label=release&color=b45309" alt="Latest release" /></a>
+  <a href="https://github.com/mrevds/opengrid/releases"><img src="https://img.shields.io/github/downloads/mrevds/opengrid/total?label=downloads&color=2563eb" alt="Total downloads" /></a>
+  <a href="https://github.com/mrevds/opengrid/releases/latest"><img src="https://img.shields.io/github/downloads/mrevds/opengrid/latest/total?label=latest%20release%20downloads&color=0ea5e9" alt="Latest release downloads" /></a>
+  <a href="https://github.com/mrevds/opengrid/stargazers"><img src="https://img.shields.io/github/stars/mrevds/opengrid?style=flat&color=eab308" alt="Stars" /></a>
+</p>
+<p align="center">
+  <a href="https://github.com/mrevds/opengrid/actions/workflows/ci.yml"><img src="https://github.com/mrevds/opengrid/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/mrevds/opengrid/actions/workflows/release.yml"><img src="https://github.com/mrevds/opengrid/actions/workflows/release.yml/badge.svg" alt="Release build" /></a>
+  <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-475569" alt="Platforms" />
+  <img src="https://img.shields.io/github/go-mod/go-version/mrevds/opengrid?color=00add8" alt="Go version" />
+  <a href="https://github.com/mrevds/opengrid/commits/main"><img src="https://img.shields.io/github/last-commit/mrevds/opengrid?color=64748b" alt="Last commit" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/mrevds/opengrid?color=16a34a" alt="License" /></a>
+</p>
+
+<p align="center">
+  <a href="#install"><strong>Install</strong></a> ·
+  <a href="https://github.com/mrevds/opengrid/releases/latest"><strong>Download</strong></a> ·
+  <a href="https://github.com/mrevds/opengrid/issues">Issues</a>
+</p>
+
 ---
 
 Designed with a familiar Microsoft Excel Ribbon interface, native `.xlsx` compatibility, and a pure-Go calculation engine capable of handling `1,048,576 × 16,384` sparse grids at 60 FPS.
 
 ## Key Features
 
-- **High-Performance Sparse Grid**: `64×64` bitmask-indexed chunk storage + interned string pool + HiDPI Canvas virtualized rendering (~43 kB gzipped frontend bundle, ~16 MB native macOS app).
+- **High-Performance Sparse Grid**: `64×64` bitmask-indexed chunk storage + interned string pool + HiDPI Canvas virtualized rendering (~140 kB gzipped frontend bundle, ~16 MB native macOS app).
 - **Excel-Compatible Formula Engine**:
   - **200+ built-in functions** (`XLOOKUP`, `VLOOKUP`, `INDEX/MATCH`, `SUMIFS`, `FILTER`, `SORT`, `UNIQUE`, `LET`, `LAMBDA`, `MAP`, `REDUCE`, `SCAN`, `VSTACK`, `HSTACK`, `TAKE`, `DROP`, `TOCOL`, `CHOOSECOLS`, `REGEXTEST/EXTRACT/REPLACE`, financial `PMT/NPV/IRR/XIRR`, etc.) + **160+ Russian Excel aliases** (`СУММ`, `ВПР`, `ЕСЛИ`, `ФИЛЬТР`, `ПРОСМОТРХ`, ...).
   - Dynamic array spilling (`#SPILL!`), Structured Table references (`Table1[@Price]*Table1[@Qty]`, `SUM(Table1[Amount])`), 3D cross-sheet references (`Jan:Dec!B5`), automatic formula rewriting on row/column inserts, deletes, and sheet renames.
@@ -29,6 +50,9 @@ Designed with a familiar Microsoft Excel Ribbon interface, native `.xlsx` compat
   - **Live Charts & Sparklines**: draggable/resizable Column, Line, Pie, and Scatter SVG charts + in-cell mini sparklines.
   - **Conditional Formatting**: 3-Color Scales, Data Bars, Icon Sets (`↑/→/↓`), Duplicates, and custom formula rules with a Rules Manager.
   - **Data & ETL**: multi-column AutoFilter (AND), multi-level sorting, Data Validation dropdowns, Goal Seek, Remove Duplicates, Text-to-Columns, Unpivot, Sheet JOIN (`INNER`/`LEFT`), Sheet Diff, in-memory SQL Console, and undoable Macro Sandbox.
+- **For accountants**: 1C bank statements (`1CClientBankExchange`), EDO XML (UPD, invoices, acts), «1C report → table» (finds the header and totals, numbers from text), reconciliation report, templates with live formulas, «print like 1C».
+- **For analysts**: import JSON / JSON Lines / XML and from a URL or a Google Sheets link, one-click column profile, fix numbers and dates stored as text, split by regular expression, descriptive statistics and linear regression (Analysis ToolPak), Solver, Forecast Sheet, What-If tables and scenarios.
+- **Comfort**: command palette (`Ctrl/Cmd+Shift+P`), find & replace across the workbook with regex, rich paste from Excel and Google Sheets, file version history with diff, pinned recent files, status bar aggregates, first-run tour, in-app update check.
 - **Excel-Style Desktop UX**:
   - Fluent Excel Ribbon (`File` Backstage, `Home`, `Insert`, `Formulas`, `Data`, `Review`, `View`), 10×6 Theme Color Palette, Borders menu, Format Cells (`Cmd/Ctrl+1`), Drag & Drop range moving, Fill Handle, live formula argument highlighting, Sheet Protection, Outline Row/Column Groups (`+/-`), Light/Dark themes, and automatic crash-recovery snapshots.
 
@@ -81,6 +105,17 @@ Run it again to update. Uninstall: Settings → Apps → OpenGrid.
 
 Every download is checked against `SHA256SUMS` from the release. The macOS build is ad-hoc signed (not notarized), so the installer clears the quarantine flag of `OpenGrid.app` only.
 
+### Manual download
+
+| System | File | |
+|---|---|---|
+| macOS 12+ (Apple Silicon and Intel) | `opengrid_<version>_macos_universal.dmg` / `.zip` | [latest release](https://github.com/mrevds/opengrid/releases/latest) |
+| Linux x86_64 | `opengrid_<version>_linux_amd64.tar.gz`, `.deb`, `.rpm` | [latest release](https://github.com/mrevds/opengrid/releases/latest) |
+| Linux ARM64 | `opengrid_<version>_linux_arm64.tar.gz`, `.deb`, `.rpm` | [latest release](https://github.com/mrevds/opengrid/releases/latest) |
+| Windows 10/11 x64 | `opengrid_<version>_windows_amd64.zip` | [latest release](https://github.com/mrevds/opengrid/releases/latest) |
+
+Check a file against `SHA256SUMS` from the same release: `shasum -a 256 -c SHA256SUMS --ignore-missing`.
+
 ### Making a release
 
 Push a tag: `git tag v0.2.0 && git push origin v0.2.0`. The `Release` workflow builds a universal macOS app (`.zip`, `.dmg`), Linux `amd64`/`arm64` (`.tar.gz`, `.deb`, `.rpm`) and Windows (`.zip`), writes `SHA256SUMS` and publishes the GitHub release. Locally: `make release VERSION=0.2.0` builds the archives for the current OS into `dist/`.
@@ -122,6 +157,23 @@ make build
 make test
 make lint
 ```
+
+## Project stats
+
+<p align="center">
+  <img src="https://img.shields.io/github/downloads/mrevds/opengrid/total?style=for-the-badge&label=downloads&color=2563eb" alt="Total downloads" />
+  <img src="https://img.shields.io/github/release-date/mrevds/opengrid?style=for-the-badge&label=last%20release&color=b45309" alt="Last release date" />
+  <img src="https://img.shields.io/github/commit-activity/m/mrevds/opengrid?style=for-the-badge&label=commits%2Fmonth&color=64748b" alt="Commit activity" />
+  <img src="https://img.shields.io/github/repo-size/mrevds/opengrid?style=for-the-badge&label=repo%20size&color=475569" alt="Repository size" />
+</p>
+<p align="center">
+  <img src="https://img.shields.io/github/issues/mrevds/opengrid?color=dc2626" alt="Open issues" />
+  <img src="https://img.shields.io/github/issues-closed/mrevds/opengrid?color=16a34a" alt="Closed issues" />
+  <img src="https://img.shields.io/github/forks/mrevds/opengrid?color=64748b" alt="Forks" />
+  <img src="https://img.shields.io/github/contributors/mrevds/opengrid?color=64748b" alt="Contributors" />
+</p>
+
+[![Star history](https://api.star-history.com/svg?repos=mrevds/opengrid&type=Date)](https://star-history.com/#mrevds/opengrid&Date)
 
 ## License
 
