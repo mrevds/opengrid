@@ -27,6 +27,13 @@ type PrintOptions struct {
 	RepeatHeaderRow bool `json:"repeatHeaderRow"`
 	PageSubtotals   bool `json:"pageSubtotals,omitempty"`   // 1C-style "Итого по странице" row at bottom of each page
 	OneCPageNumbers bool `json:"oneCPageNumbers,omitempty"` // 1C-style "Лист N из M" footer
+	// Paper overrides the sheet's paper size (key of workbook.PaperSizes); "" keeps it.
+	Paper string `json:"paper,omitempty"`
+	// Margins overrides the sheet's margins with a preset: "normal", "narrow" or "wide"; "" keeps them.
+	Margins string `json:"margins,omitempty"`
+	// FitMode overrides FitToPageWidth: "width" (all columns on one page), "page" (whole sheet on
+	// one page) or "none" (actual size); "" uses FitToPageWidth.
+	FitMode string `json:"fitMode,omitempty"`
 }
 
 // DefaultPrintOptions returns sensible office defaults (landscape, fit-to-width, gridlines on).
@@ -62,7 +69,24 @@ func EffectivePageSetup(sh *workbook.Sheet, opts PrintOptions) workbook.PageSetu
 	ps := sh.PageSetup.Clone()
 	ps.Landscape = opts.Landscape
 	ps.PrintGridlines = opts.ShowGridlines
+	if _, ok := workbook.PaperSizes[opts.Paper]; ok {
+		ps.Paper = opts.Paper
+	}
+	switch opts.Margins {
+	case "normal":
+		ps.Margins = workbook.MarginsNormal
+	case "narrow":
+		ps.Margins = workbook.MarginsNarrow
+	case "wide":
+		ps.Margins = workbook.MarginsWide
+	}
 	switch {
+	case opts.FitMode == "page":
+		ps.FitToPage, ps.FitWidth, ps.FitHeight = true, 1, 1
+	case opts.FitMode == "width":
+		ps.FitToPage, ps.FitWidth, ps.FitHeight = true, 1, 0
+	case opts.FitMode == "none":
+		ps.FitToPage, ps.Scale = false, 100
 	case !opts.FitToPageWidth:
 		ps.FitToPage = false
 	case !ps.FitToPage:
@@ -231,7 +255,7 @@ func RenderSheetHTMLWithOptions(wb *workbook.Workbook, sh *workbook.Sheet, opts 
 					}
 				}
 				if total > 0 {
-					zoom = min(zoom, usableH*float64(ps.FitHeight)/total*0.97)
+					zoom = min(zoom, usableH*float64(ps.FitHeight)/total*0.93) // slack for page header/footer and subtotal rows
 				}
 			}
 		}
@@ -245,13 +269,35 @@ func RenderSheetHTMLWithOptions(wb *workbook.Workbook, sh *workbook.Sheet, opts 
 	if opts.OneCPageNumbers && strings.TrimSpace(footerCode) == "" {
 		footerCode = "&RЛист &P из &N"
 	}
-	headerHasPageNums := hasPageNumCode(sh.PageHF.Header)
-	footerHasPageNums := hasPageNumCode(footerCode)
 	pageCSSMargins := buildPageMarginBoxes(sh.PageHF.Header, footerCode, sh.Name, wb.FilePath, now)
 
-	// When 1C page subtotals or "Лист N из M" numbering is requested, auto-paginate row chunks
-	// against usableH so every physical page gets its own "Итого по странице" row and page number.
-	if hasArea && (opts.PageSubtotals || opts.OneCPageNumbers) {
+	// Split columns that do not fit the page width into extra pages across (title columns repeat).
+	if hasArea {
+		titleW := tableWidthFor(titleCols)
+		budgetW := max(60.0, usableW/max(0.1, zoom)-titleW) + 1 // +1: float slack when zoom fits exactly
+		var split [][]int32
+		for _, cc := range colChunks {
+			var part []int32
+			accW := 0.0
+			for _, c := range cc {
+				w := colPx(c)
+				if len(part) > 0 && accW+w > budgetW {
+					split = append(split, part)
+					part, accW = nil, 0
+				}
+				part = append(part, c)
+				accW += w
+			}
+			if len(part) > 0 || len(cc) == 0 {
+				split = append(split, part)
+			}
+		}
+		colChunks = split
+	}
+
+	// Paginate row chunks against the page height so the preview shows real pages and every page
+	// gets its own page number (and 1C "Итого по странице" row when requested).
+	if hasArea {
 		titleH := 0.0
 		for _, r := range titleRows {
 			titleH += rowPx(r)
@@ -259,11 +305,14 @@ func RenderSheetHTMLWithOptions(wb *workbook.Workbook, sh *workbook.Sheet, opts 
 		if ps.PrintHeadings {
 			titleH += 20
 		}
-		extraPerPage := 28.0 // header/footer breathing room
+		extraPerPage := 4.0
+		if sh.PageHF.Header != "" || footerCode != "" {
+			extraPerPage += 28 // header/footer breathing room
+		}
 		if opts.PageSubtotals {
 			extraPerPage += 24.0
 		}
-		budgetPx := max(80.0, usableH/max(0.1, zoom)-titleH-extraPerPage)
+		budgetPx := max(80.0, usableH*0.97/max(0.1, zoom)-titleH-extraPerPage)
 		var autoChunks [][]int32
 		for _, ch := range chunks {
 			if len(ch) == 0 {
@@ -303,7 +352,10 @@ func RenderSheetHTMLWithOptions(wb *workbook.Workbook, sh *workbook.Sheet, opts 
 			}
 		}
 	}
-	totalPages := max(1, len(pages))
+	if len(pages) == 0 {
+		pages = append(pages, pageSlice{}) // an empty sheet still prints one blank page
+	}
+	totalPages := len(pages)
 
 	// Identify summable numeric columns for 1C "Итого по странице" (skipping date and "№" index columns).
 	subtotalCols := map[int32]string{}
@@ -358,7 +410,7 @@ func RenderSheetHTMLWithOptions(wb *workbook.Workbook, sh *workbook.Sheet, opts 
 	fmt.Fprintf(&b, `<!doctype html><html><head><meta charset="utf-8"><title>%s</title><style>
 @page { size: %s %s; margin: %.2fin %.2fin %.2fin %.2fin;%s }
 body { font-family: "Liberation Sans", "Ubuntu", sans-serif; font-size: 11px; color: #111; margin: 0; }
-.og-print { zoom: %.3f; }
+.og-page table { zoom: %.3f; }
 .og-page + .og-page { break-before: page; page-break-before: always; }%s
 h2 { font-size: 14px; margin: 0 0 8px 0; }
 table { border-collapse: collapse; table-layout: fixed; margin: %s; }
@@ -378,9 +430,19 @@ tr.og-page-subtotal td { font-weight: 700; background: #f8fafc; border-top: 1.5p
 @media print {
   .og-hf-screen { display: none; }
 }
+@media screen {
+  html { background: #d6d3d1; }
+  body { padding: 28px 0; }
+  .og-page { box-sizing: border-box; position: relative; width: %.2fin; height: %.2fin; padding: %.2fin %.2fin %.2fin %.2fin;
+    margin: 0 auto 28px; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.12), 0 6px 18px rgba(0,0,0,.14); overflow: hidden; }
+  .og-page .og-hf { position: absolute; left: %.2fin; right: %.2fin; margin: 0; }
+  .og-page .og-hf-top { top: %.2fin; }
+  .og-page .og-hf-bottom { bottom: %.2fin; }
+}
 </style></head>`,
 		html.EscapeString(sh.Name), paperCSS(paper), orient, m.Top, m.Right, m.Bottom, m.Left, pageCSSMargins,
-		zoom, centerVCSS, tableMargin, borderCSS)
+		zoom, centerVCSS, tableMargin, borderCSS,
+		pageW, pageH, m.Top, m.Right, m.Bottom, m.Left, m.Left, m.Right, m.Header, m.Footer)
 	header := RenderHeaderFooterForPage(sh.PageHF.Header, sh.Name, wb.FilePath, now, 1, totalPages)
 	footer := RenderHeaderFooterForPage(footerCode, sh.Name, wb.FilePath, now, 1, totalPages)
 	var bodyClass []string
@@ -391,11 +453,6 @@ tr.og-page-subtotal td { font-weight: 700; background: #f8fafc; border-top: 1.5p
 		bodyClass = append(bodyClass, "og-has-footer")
 	}
 	fmt.Fprintf(&b, `<body class="%s">`, strings.Join(bodyClass, " "))
-	if header != nil && !headerHasPageNums {
-		writeHF(&b, "og-hf og-hf-top og-hf-screen", header)
-	} else if header == nil {
-		fmt.Fprintf(&b, `<h2>%s</h2>`, html.EscapeString(sh.Name))
-	}
 	b.WriteString(`<div class="og-print">`)
 
 	writeRow := func(r int32, tag string, pageCols []int32) {
@@ -461,10 +518,12 @@ tr.og-page-subtotal td { font-weight: 700; background: #f8fafc; border-top: 1.5p
 	}
 	for pageIdx, pg := range pages {
 		fmt.Fprintf(&b, `<section class="%s">`, pageClass)
-		if headerHasPageNums {
-			if ph := RenderHeaderFooterForPage(sh.PageHF.Header, sh.Name, wb.FilePath, now, pageIdx+1, totalPages); ph != nil {
-				writeHF(&b, "og-hf og-hf-top og-hf-screen", ph)
-			}
+		if ph := RenderHeaderFooterForPage(sh.PageHF.Header, sh.Name, wb.FilePath, now, pageIdx+1, totalPages); ph != nil {
+			writeHF(&b, "og-hf og-hf-top og-hf-screen", ph)
+		}
+		if len(pg.rows) == 0 && len(pg.cols) == 0 {
+			b.WriteString("</section>")
+			continue
 		}
 		b.WriteString("<table><colgroup>")
 		if ps.PrintHeadings {
@@ -522,17 +581,12 @@ tr.og-page-subtotal td { font-weight: 700; background: #f8fafc; border-top: 1.5p
 			b.WriteString("</tr>")
 		}
 		b.WriteString("</tbody></table>")
-		if footerHasPageNums {
-			if pf := RenderHeaderFooterForPage(footerCode, sh.Name, wb.FilePath, now, pageIdx+1, totalPages); pf != nil {
-				writeHF(&b, "og-hf og-hf-bottom og-hf-screen", pf)
-			}
+		if pf := RenderHeaderFooterForPage(footerCode, sh.Name, wb.FilePath, now, pageIdx+1, totalPages); pf != nil {
+			writeHF(&b, "og-hf og-hf-bottom og-hf-screen", pf)
 		}
 		b.WriteString("</section>")
 	}
 	b.WriteString("</div>")
-	if footer != nil && !footerHasPageNums {
-		writeHF(&b, "og-hf og-hf-bottom og-hf-screen", footer)
-	}
 	b.WriteString("</body></html>")
 	return b.String()
 }
@@ -649,21 +703,6 @@ func RenderHeaderFooterForPage(code, sheetName, filePath string, now time.Time, 
 		}
 	}
 	return &out
-}
-
-func hasPageNumCode(code string) bool {
-	rs := []rune(code)
-	for i := 0; i+1 < len(rs); i++ {
-		if rs[i] == '&' {
-			switch rs[i+1] {
-			case '&':
-				i++
-			case 'P', 'p', 'N', 'n':
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // buildPageMarginBoxes emits CSS Paged Media margin boxes (@top-left..@bottom-right) using

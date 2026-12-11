@@ -61,3 +61,47 @@ func TestRenderSheetHTMLPageNumbersColBreaksAndCenterV(t *testing.T) {
 		t.Fatalf("expected expanded screen preview page numbers 1/2 and 2/2")
 	}
 }
+
+func TestRenderSheetHTMLSplitsIntoPaperPages(t *testing.T) {
+	wb := workbook.New()
+	sh := wb.ActiveSheet()
+	sh.Grid.SetValue(coord.CellRef{Row: 0, Col: 0}, value.String("Контрагент"))
+	sh.Grid.SetValue(coord.CellRef{Row: 0, Col: 1}, value.String("Сумма"))
+	for r := int32(1); r <= 120; r++ {
+		sh.Grid.SetValue(coord.CellRef{Row: r, Col: 0}, value.String("Альфа"))
+		sh.Grid.SetValue(coord.CellRef{Row: r, Col: 1}, value.Number(float64(r)))
+	}
+	opts := PrintOptions{ShowGridlines: true, RepeatHeaderRow: true, FitMode: "none"}
+
+	portrait := RenderSheetHTMLWithOptions(wb, sh, opts)
+	// A4 portrait, normal margins: 10.19in usable ≈ 978px at 20px rows → 46 data rows a page under
+	// the repeated header, so 120 rows take 3 pages.
+	if n := strings.Count(portrait, `<section class="og-page"`); n != 3 {
+		t.Fatalf("portrait pages = %d, want 3", n)
+	}
+	if strings.Count(portrait, "Контрагент") != 3 {
+		t.Fatal("header row must repeat on every page")
+	}
+	if strings.Contains(portrait, "<h2>") {
+		t.Fatal("sheet name heading must not be printed")
+	}
+	if !strings.Contains(portrait, "width: 8.27in; height: 11.69in") {
+		t.Fatal("screen preview must draw A4 portrait paper")
+	}
+
+	opts.Paper, opts.Landscape = "A3", true
+	a3 := RenderSheetHTMLWithOptions(wb, sh, opts)
+	if !strings.Contains(a3, "width: 16.54in; height: 11.69in") || !strings.Contains(a3, "size: A3 landscape") {
+		t.Fatal("paper override must give A3 landscape")
+	}
+
+	opts.FitMode = "page"
+	if n := strings.Count(RenderSheetHTMLWithOptions(wb, sh, opts), `<section class="og-page"`); n != 1 {
+		t.Fatalf("fit to one page gave %d pages", n)
+	}
+
+	empty := workbook.New()
+	if n := strings.Count(RenderSheetHTMLWithOptions(empty, empty.ActiveSheet(), DefaultPrintOptions()), `<section class="og-page"`); n != 1 {
+		t.Fatalf("empty sheet pages = %d, want 1", n)
+	}
+}

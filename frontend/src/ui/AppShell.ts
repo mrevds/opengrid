@@ -1,5 +1,6 @@
 import type { BackendAPI } from "../bridge/api";
 import type {
+  PrintOptions,
   DataImportResult,
   UserSettings,
   CellStyle,
@@ -222,9 +223,6 @@ export class AppShell {
         break;
       case "view:freeze":
         this.freezeAtActive();
-        break;
-      case "view:theme":
-        this.toggleTheme();
         break;
     }
   }
@@ -502,11 +500,9 @@ export class AppShell {
       onZoomReset: () => { this.grid.setZoom(1); },
       onZoomToSelection: () => { this.grid.zoomToSelection(); },
       onOpenPanel: (k) => { this.sidePanels.open(k); },
-      onSelectPalette: (pal) => { void this.updateSettings({ palette: pal }); },
       onBackstageShow: (host) => { void this.renderBackstage(host); },
       onVersions: (host) => { void this.renderVersions(host); },
-      onNewWindow: () => { this.api.OpenInNewWindow("").catch((e: unknown) => { this.showToast(String(e)); }); },
-      onToggleTheme: () => { this.toggleTheme(); }
+      onNewWindow: () => { this.api.OpenInNewWindow("").catch((e: unknown) => { this.showToast(String(e)); }); }
     });
     shell.appendChild(this.ribbon.element);
 
@@ -1053,7 +1049,7 @@ export class AppShell {
   private async open1CReport(): Promise<void> {
     const choice = await openOptionsModal({
       title: "Отчёт 1С → таблица",
-      intro: "Откройте отчёт, сохранённый из 1С в Excel. Шапка, строки данных и итоги найдутся сами; результат — на новом листе, исходный лист не меняется.",
+      intro: "Откройте отчёт, сохранённый из 1С в .xlsx или .xls. Шапка, строки данных и итоги найдутся сами; результат — на новом листе, исходный лист не меняется.",
       okLabel: "Создать таблицу",
       checks: [
         { key: "dropTotals", label: "Убрать строки «Итого» и «Всего»", checked: true, hint: "Итоги легко получить заново сводной или фильтром." },
@@ -1114,11 +1110,6 @@ export class AppShell {
     });
   }
 
-  private toggleTheme(): void {
-    const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
-    void this.updateSettings({ theme: next });
-  }
-
   /** Reads settings.json once at start; theme/palette from older builds (localStorage) are moved into it. */
   private async loadSettings(): Promise<void> {
     let s: UserSettings;
@@ -1166,7 +1157,6 @@ export class AppShell {
     this.applyTheme();
     if (s.palette === "copper") document.documentElement.removeAttribute("data-palette");
     else document.documentElement.setAttribute("data-palette", s.palette);
-    this.ribbon.setPalette(s.palette);
     this.formulaBarEl.style.display = s.showFormulaBar ? "" : "none";
     this.statusBarEl.style.display = s.showStatusBar ? "" : "none";
     if (atStart || prev?.showGridlines !== s.showGridlines) this.grid.setGridlines(s.showGridlines);
@@ -1692,10 +1682,12 @@ export class AppShell {
       .then((ps) => {
         const custom = Boolean(ps?.custom);
         this.printSheetWithOptions({
-          landscape: custom ? Boolean(ps?.landscape) : true,
+          landscape: custom ? Boolean(ps?.landscape) : false,
           fitToPageWidth: custom ? Boolean(ps?.fitToPage) : true,
           showGridlines: custom ? Boolean(ps?.printGridlines) : true,
-          repeatHeaderRow: true
+          repeatHeaderRow: true,
+          paper: custom ? (ps?.paper || "A4") : "A4",
+          margins: custom ? "" : "normal"
         });
       });
   }
@@ -2207,12 +2199,7 @@ export class AppShell {
     }
   }
 
-  private printSheetWithOptions(opts: {
-    landscape: boolean;
-    fitToPageWidth: boolean;
-    showGridlines: boolean;
-    repeatHeaderRow: boolean;
-  }): void {
+  private printSheetWithOptions(opts: PrintOptions): void {
     const sid = this.meta.activeSheetId;
     openPrintPreviewModal({
       initialOptions: opts,

@@ -628,6 +628,12 @@ export interface PrintOptions {
   repeatHeaderRow: boolean;
   pageSubtotals?: boolean;
   oneCPageNumbers?: boolean;
+  /** Paper size key (A4, A3, A5, Letter, Legal); empty keeps the sheet's. */
+  paper?: string;
+  /** Margin preset: normal, narrow or wide; empty keeps the sheet's. */
+  margins?: string;
+  /** width = all columns on one page, page = whole sheet on one page, none = actual size. */
+  fitMode?: "width" | "page" | "none";
 }
 
 export interface ChartSuggestion {

@@ -169,8 +169,6 @@ export interface RibbonActions {
   onZoomReset(): void;
   onZoomToSelection(): void;
   onOpenPanel(kind: SidePanelKind): void;
-  onSelectPalette(palette: string): void;
-  onToggleTheme(): void;
 }
 
 export class ExcelRibbon {
@@ -208,7 +206,6 @@ export class ExcelRibbon {
   private aboutLine: HTMLDivElement | null = null;
   private backstageContent!: HTMLDivElement;
   private readonly backstagePageBtns = new Map<BackstagePage, HTMLButtonElement>();
-  private readonly paletteDots: HTMLButtonElement[] = [];
 
   // Dynamic style-synced controls on Home tab
   private fontFamilySel: HTMLSelectElement | null = null;
@@ -255,33 +252,6 @@ export class ExcelRibbon {
 
     const rightBox = document.createElement("div");
     rightBox.className = "og-titlebar-right";
-    const palDots = document.createElement("div");
-    palDots.className = "og-palette-dots";
-    const palettes: Array<[string, string, string]> = [
-      ["copper", "#d97706", "Тема: Copper Amber (по умолчанию)"],
-      ["emerald", "#217346", "Тема: Classic Emerald"],
-      ["teal", "#0f766e", "Тема: Deep Teal"],
-      ["cobalt", "#2563eb", "Тема: Cobalt Blue"],
-      ["graphite", "#334155", "Тема: Graphite"]
-    ];
-    const dotBtns = this.paletteDots;
-    for (const [id, color, label] of palettes) {
-      const d = document.createElement("button");
-      d.type = "button";
-      d.className = "og-pal-dot";
-      d.dataset.palette = id;
-      d.style.background = color;
-      d.title = label;
-      d.addEventListener("click", () => {
-        for (const b of dotBtns) b.classList.remove("active");
-        d.classList.add("active");
-        this.actions.onSelectPalette(id);
-      });
-      dotBtns.push(d);
-      palDots.appendChild(d);
-    }
-    const themeBtn = this.iconBtn(Icons.themeToggle, "Светлая / тёмная тема", () => { this.actions.onToggleTheme(); }, "og-qat-btn");
-    rightBox.append(palDots, themeBtn);
 
     topBar.append(qat, docCenter, rightBox);
 
@@ -339,6 +309,13 @@ export class ExcelRibbon {
     // 3. Ribbon Command Area
     this.contentEl = document.createElement("div");
     this.contentEl.className = "og-ribbon-body";
+    // A plain mouse wheel scrolls the ribbon sideways when it does not fit.
+    this.contentEl.addEventListener("wheel", (e) => {
+      const el = this.contentEl;
+      if (el.scrollWidth <= el.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      el.scrollLeft += e.deltaY;
+      e.preventDefault();
+    }, { passive: false });
     this.contentEl.addEventListener("wheel", (e) => {
       if (this.contentEl.scrollWidth > this.contentEl.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
         e.preventDefault();
@@ -486,11 +463,6 @@ export class ExcelRibbon {
     if (page === "settings") this.actions.onSettings(this.backstageContent);
     else if (page === "versions") this.actions.onVersions(this.backstageContent);
     else this.actions.onBackstageShow(this.backstageContent);
-  }
-
-  /** Marks the active accent palette dot (palette is chosen in the title bar or in Settings). */
-  setPalette(id: string): void {
-    for (const d of this.paletteDots) d.classList.toggle("active", d.dataset.palette === id);
   }
 
   private selectTab(id: RibbonTabId): void {
@@ -641,10 +613,10 @@ export class ExcelRibbon {
     const bordersBtn = this.iconBtn(Icons.borders, "Границы ячеек (меню)", () => {
       openBordersPopup(bordersBtn, (mode) => { this.actions.onBorderMode(mode); });
     });
-    const fillSwatch = this.colorSwatch("Цвет заливки (палитра Excel)", "#fef08a", "fill", (c) => {
+    const fillSwatch = this.colorSwatch("Цвет заливки", "#fef08a", "fill", (c) => {
       this.actions.onStylePatch({ fillColor: c });
     });
-    const textSwatch = this.colorSwatch("Цвет текста (палитра Excel)", "#c00000", "text", (c) => {
+    const textSwatch = this.colorSwatch("Цвет текста", "#c00000", "text", (c) => {
       this.actions.onStylePatch({ fontColor: c });
     });
 

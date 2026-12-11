@@ -284,7 +284,7 @@ export function openRegressionModal(defaults: RegressionInput, onSubmit: (v: Reg
   hdrLabel.append(hdr, hdrText);
   const note = document.createElement("p");
   note.className = "og-an-note";
-  note.textContent = "Линейная регрессия методом наименьших квадратов, как «Пакет анализа» Excel: R², дисперсионный анализ, коэффициенты, P-значения и 95% границы — на новом листе.";
+  note.textContent = "Линейная регрессия методом наименьших квадратов: R², дисперсионный анализ, коэффициенты, P-значения и 95% границы — на новом листе.";
   const error = document.createElement("p");
   error.className = "og-an-error";
   sh.body.append(row("Входной интервал Y", y), row("Входной интервал X", x), hdrLabel, note, error);

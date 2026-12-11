@@ -648,103 +648,244 @@ export function openSparklineModal(
   rangeIn.select();
 }
 
+const PRINT_PAPERS: Array<[string, string]> = [
+  ["A4", "A4 · 21 × 29,7 см"],
+  ["A3", "A3 · 29,7 × 42 см"],
+  ["A5", "A5 · 14,8 × 21 см"],
+  ["Letter", "Letter · 21,6 × 27,9 см"],
+  ["Legal", "Legal · 21,6 × 35,6 см"]
+];
+const PRINT_MARGINS: Array<[string, string]> = [
+  ["normal", "Обычные"],
+  ["narrow", "Узкие"],
+  ["wide", "Широкие"]
+];
+const PRINT_FIT: Array<[NonNullable<PrintOptions["fitMode"]>, string]> = [
+  ["width", "Все столбцы на одной странице"],
+  ["page", "Весь лист на одной странице"],
+  ["none", "Реальный размер"]
+];
+const PREVIEW_ZOOMS: Array<[string, string]> = [
+  ["fit", "По ширине окна"],
+  ["0.5", "50%"],
+  ["0.75", "75%"],
+  ["1", "100%"],
+  ["1.5", "150%"]
+];
+
+/** Print preview: settings on the left, the sheet laid out on real paper pages on the right. */
 export function openPrintPreviewModal(opts: {
   initialOptions: PrintOptions;
   renderHTML: (printOpts: PrintOptions) => Promise<string>;
 }): void {
+  const cur: PrintOptions = { ...opts.initialOptions };
+  if (!cur.fitMode) cur.fitMode = cur.fitToPageWidth ? "width" : "none";
+
   const backdrop = document.createElement("div");
   backdrop.className = "og-modal-backdrop";
-
   const card = document.createElement("div");
-  card.className = "og-modal-card og-modal-print";
+  card.className = "og-modal-card og-print-dialog";
+  card.setAttribute("role", "dialog");
+  card.setAttribute("aria-label", "Печать");
 
-  const head = document.createElement("div");
-  head.className = "og-modal-head";
-  const titleEl = document.createElement("span");
-  titleEl.textContent = "Предпросмотр печати / PDF";
-  const closeBtn = document.createElement("button");
-  closeBtn.type = "button";
-  closeBtn.className = "og-btn og-btn-sm";
-  closeBtn.textContent = "✕";
-  head.append(titleEl, closeBtn);
+  // ---- Left: settings ----
+  const side = document.createElement("aside");
+  side.className = "og-print-side";
+  const title = document.createElement("div");
+  title.className = "og-print-title";
+  title.textContent = "Печать";
+  const printBtn = document.createElement("button");
+  printBtn.type = "button";
+  printBtn.className = "og-btn og-btn-primary og-print-go";
+  printBtn.textContent = "Печать…";
+  const pagesInfo = document.createElement("div");
+  pagesInfo.className = "og-print-pages-info";
+  pagesInfo.textContent = "Подготовка…";
+  side.append(title, printBtn, pagesInfo);
 
-  const curOpts: PrintOptions = { ...opts.initialOptions };
-  const controls = document.createElement("div");
-  controls.className = "og-print-controls";
-
-  const mkToggle = (label: string, initial: boolean, onChange: (checked: boolean) => void): HTMLLabelElement => {
+  const section = (label: string, control: HTMLElement): void => {
+    const box = document.createElement("div");
+    box.className = "og-print-field";
+    const l = document.createElement("div");
+    l.className = "og-print-label";
+    l.textContent = label;
+    box.append(l, control);
+    side.appendChild(box);
+  };
+  const select = (items: Array<[string, string]>, value: string, onChange: (v: string) => void): HTMLSelectElement => {
+    const el = document.createElement("select");
+    el.className = "og-select og-print-select";
+    for (const [v, text] of items) el.add(new Option(text, v, false, v === value));
+    el.addEventListener("change", () => { onChange(el.value); });
+    return el;
+  };
+  const check = (label: string, initial: boolean, onChange: (v: boolean) => void): HTMLLabelElement => {
     const lbl = document.createElement("label");
-    lbl.className = "og-fp-item";
+    lbl.className = "og-print-check";
     const cb = document.createElement("input");
     cb.type = "checkbox";
     cb.checked = initial;
     cb.addEventListener("change", () => { onChange(cb.checked); });
-    lbl.append(cb, document.createTextNode(` ${label}`));
+    lbl.append(cb, document.createTextNode(label));
     return lbl;
   };
 
-  const iframe = document.createElement("iframe");
-  iframe.className = "og-print-preview-frame";
-  iframe.title = "Предпросмотр печати";
-
-  const reloadPreview = (): void => {
-    void opts.renderHTML({ ...curOpts }).then((html) => {
-      iframe.srcdoc = html;
+  // Orientation as two paper-shaped toggle buttons.
+  const orient = document.createElement("div");
+  orient.className = "og-print-orient";
+  const orientBtns: HTMLButtonElement[] = [];
+  for (const [landscape, text] of [[false, "Книжная"], [true, "Альбомная"]] as Array<[boolean, string]>) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "og-print-orient-btn" + (landscape ? " is-landscape" : "");
+    const icon = document.createElement("span");
+    icon.className = "og-print-orient-icon";
+    b.append(icon, document.createTextNode(text));
+    b.addEventListener("click", () => {
+      cur.landscape = landscape;
+      syncOrient();
+      reload();
     });
+    orientBtns.push(b);
+    orient.appendChild(b);
+  }
+  const syncOrient = (): void => {
+    orientBtns.forEach((b, i) => { b.classList.toggle("active", (i === 1) === cur.landscape); });
+  };
+  syncOrient();
+  section("Ориентация", orient);
+
+  const paperItems = PRINT_PAPERS.some(([v]) => v === cur.paper) ? PRINT_PAPERS : [["", "Как в настройках листа"] as [string, string], ...PRINT_PAPERS];
+  section("Размер бумаги", select(paperItems, cur.paper ?? "", (v) => { cur.paper = v; reload(); }));
+  const marginItems = PRINT_MARGINS.some(([v]) => v === cur.margins) ? PRINT_MARGINS : [["", "Как в настройках листа"] as [string, string], ...PRINT_MARGINS];
+  section("Поля", select(marginItems, cur.margins ?? "", (v) => { cur.margins = v; reload(); }));
+  section("Масштаб", select(PRINT_FIT, cur.fitMode, (v) => {
+    cur.fitMode = v as PrintOptions["fitMode"];
+    cur.fitToPageWidth = v !== "none";
+    reload();
+  }));
+
+  const checks = document.createElement("div");
+  checks.className = "og-print-checks";
+  checks.append(
+    check("Линии сетки", cur.showGridlines, (v) => { cur.showGridlines = v; reload(); }),
+    check("Шапка таблицы на каждой странице", cur.repeatHeaderRow, (v) => { cur.repeatHeaderRow = v; reload(); })
+  );
+  section("Вид", checks);
+  const oneC = document.createElement("div");
+  oneC.className = "og-print-checks";
+  oneC.append(
+    check("«Итого по странице»", Boolean(cur.pageSubtotals), (v) => { cur.pageSubtotals = v; reload(); }),
+    check("«Лист N из M» внизу", Boolean(cur.oneCPageNumbers), (v) => { cur.oneCPageNumbers = v; reload(); })
+  );
+  section("Как в 1С", oneC);
+
+  const spacer = document.createElement("div");
+  spacer.className = "og-print-spacer";
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "og-btn";
+  closeBtn.textContent = "Закрыть";
+  side.append(spacer, closeBtn);
+
+  // ---- Right: paper preview ----
+  const main = document.createElement("div");
+  main.className = "og-print-main";
+  const bar = document.createElement("div");
+  bar.className = "og-print-bar";
+  const pageLabel = document.createElement("span");
+  pageLabel.className = "og-print-page-label";
+  const zoomSel = select(PREVIEW_ZOOMS, "fit", () => { applyZoom(); });
+  zoomSel.classList.add("og-print-zoom");
+  zoomSel.title = "Масштаб просмотра";
+  bar.append(pageLabel, zoomSel);
+  const iframe = document.createElement("iframe");
+  iframe.className = "og-print-frame";
+  iframe.title = "Предпросмотр печати";
+  main.append(bar, iframe);
+
+  const pagesOf = (): HTMLElement[] => {
+    const doc = iframe.contentDocument;
+    return doc ? Array.from(doc.querySelectorAll<HTMLElement>(".og-page")) : [];
+  };
+  const pagesWord = (n: number): string => {
+    const m10 = n % 10, m100 = n % 100;
+    if (m10 === 1 && m100 !== 11) return "страница";
+    if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return "страницы";
+    return "страниц";
+  };
+  const updatePageLabel = (): void => {
+    const pages = pagesOf();
+    const win = iframe.contentWindow;
+    if (pages.length === 0 || !win) {
+      pageLabel.textContent = "";
+      return;
+    }
+    const zoom = Number(iframe.contentDocument?.documentElement.style.zoom || "1") || 1;
+    const mid = win.scrollY / zoom + win.innerHeight / zoom / 3;
+    let idx = 0;
+    pages.forEach((p, i) => { if (p.offsetTop <= mid) idx = i; });
+    pageLabel.textContent = `Страница ${String(idx + 1)} из ${String(pages.length)}`;
+  };
+  const applyZoom = (): void => {
+    const doc = iframe.contentDocument;
+    const first = pagesOf()[0];
+    if (!doc || !first) return;
+    let z = Number(zoomSel.value);
+    if (zoomSel.value === "fit") z = Math.min(1, Math.max(0.2, (iframe.clientWidth - 64) / first.offsetWidth));
+    doc.documentElement.style.zoom = String(z);
+    updatePageLabel();
   };
 
-  controls.append(
-    mkToggle("Альбомная ориентация", curOpts.landscape, (v) => { curOpts.landscape = v; reloadPreview(); }),
-    mkToggle("Вписать по ширине", curOpts.fitToPageWidth, (v) => { curOpts.fitToPageWidth = v; reloadPreview(); }),
-    mkToggle("Печатать сетку", curOpts.showGridlines, (v) => { curOpts.showGridlines = v; reloadPreview(); }),
-    mkToggle("Повторять заголовок", curOpts.repeatHeaderRow, (v) => { curOpts.repeatHeaderRow = v; reloadPreview(); }),
-    mkToggle("Итого по странице (1С)", Boolean(curOpts.pageSubtotals), (v) => { curOpts.pageSubtotals = v; reloadPreview(); }),
-    mkToggle("Лист N из M (1С)", Boolean(curOpts.oneCPageNumbers), (v) => { curOpts.oneCPageNumbers = v; reloadPreview(); })
-  );
-
-  const body = document.createElement("div");
-  body.className = "og-modal-body";
-  body.append(controls, iframe);
-
-  const footer = document.createElement("div");
-  footer.className = "og-modal-footer";
-  const cancelBtn = document.createElement("button");
-  cancelBtn.type = "button";
-  cancelBtn.className = "og-btn";
-  cancelBtn.textContent = "Закрыть";
-  const printBtn = document.createElement("button");
-  printBtn.type = "button";
-  printBtn.className = "og-btn og-btn-primary";
-  printBtn.textContent = "Печать / Сохранить PDF";
-  footer.append(cancelBtn, printBtn);
+  let seq = 0;
+  let timer = 0;
+  const reload = (): void => {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => {
+      const my = ++seq;
+      pagesInfo.textContent = "Подготовка…";
+      void opts.renderHTML({ ...cur }).then((html) => {
+        if (my === seq) iframe.srcdoc = html;
+      });
+    }, 60);
+  };
+  iframe.addEventListener("load", () => {
+    const n = pagesOf().length;
+    pagesInfo.textContent = n > 0 ? `${String(n)} ${pagesWord(n)} бумаги` : "";
+    applyZoom();
+    iframe.contentWindow?.addEventListener("scroll", updatePageLabel, { passive: true });
+  });
+  const onResize = (): void => { if (zoomSel.value === "fit") applyZoom(); };
 
   const close = (): void => {
+    window.clearTimeout(timer);
     window.removeEventListener("keydown", onKeyDown);
+    window.removeEventListener("resize", onResize);
     backdrop.remove();
   };
   const onKeyDown = (e: KeyboardEvent): void => {
     if (e.key === "Escape") {
       e.preventDefault();
       close();
+    } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "p") {
+      e.preventDefault();
+      printBtn.click();
     }
   };
-
   closeBtn.addEventListener("click", close);
-  cancelBtn.addEventListener("click", close);
   printBtn.addEventListener("click", () => {
     iframe.contentWindow?.focus();
     iframe.contentWindow?.print();
   });
-  backdrop.addEventListener("click", (e) => {
-    if (e.target === backdrop) close();
-  });
+  backdrop.addEventListener("click", (e) => { if (e.target === backdrop) close(); });
   window.addEventListener("keydown", onKeyDown);
+  window.addEventListener("resize", onResize);
 
-  card.append(head, body, footer);
+  card.append(side, main);
   backdrop.appendChild(card);
   document.body.appendChild(backdrop);
-  reloadPreview();
-  cancelBtn.focus();
+  reload();
+  printBtn.focus();
 }
 
 export interface InsertFunctionOptions {

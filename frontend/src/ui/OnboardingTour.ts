@@ -9,7 +9,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
   {
     target: ".og-ribbon-tabs",
     title: "Лента",
-    text: "Команды разложены по вкладкам, как в Excel: Главная, Вставка, Формулы, Данные, Вид."
+    text: "Команды разложены по вкладкам: Главная, Вставка, Разметка страницы, Формулы, Данные, Рецензирование, Вид."
   },
   {
     target: ".og-ribbon-file-btn",
@@ -24,7 +24,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
   {
     target: ".og-workspace",
     title: "Таблица",
-    text: "Сочетания клавиш как в Excel. Вставка из Excel и Google Таблиц сохраняет оформление."
+    text: "Привычные сочетания клавиш. Вставка таблиц из других программ и Google Таблиц сохраняет оформление."
   },
   {
     target: ".og-status-bar",

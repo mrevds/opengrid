@@ -925,7 +925,7 @@ func (a *App) SetPageHeaderFooter(sheetID, header, footer string) (dto.MutationR
 		return dto.MutationResponse{}, err
 	}
 	if len(header) > 255 || len(footer) > 255 {
-		return dto.MutationResponse{}, fmt.Errorf("колонтитул длиннее 255 символов — Excel такой не сохранит")
+		return dto.MutationResponse{}, fmt.Errorf("колонтитул длиннее 255 символов — в .xlsx такой не сохранится")
 	}
 	if _, err := a.history.Execute(a.wb, &command.ObjectsCommand{
 		SheetID: sheetID,

@@ -96,7 +96,7 @@ export function openHeaderFooterModal(
   const hint = document.createElement("div");
   hint.className = "og-field-hint";
   hint.textContent =
-    "Печатаются сверху и снизу каждой страницы и сохраняются в .xlsx. Номера страниц выводит Excel; в печати OpenGrid они пока пустые.";
+    "Печатаются сверху и снизу каждой страницы и сохраняются в .xlsx. Номера страниц в печати OpenGrid пока не выводятся.";
   body.appendChild(hint);
 
   let lastFocused: HTMLInputElement | null = null;
