@@ -97,7 +97,7 @@ func TestWave2_3_ByRowByColMakeArrayIsOmitted(t *testing.T) {
 	w23AssertNum(t, a, sid, 2, 4, 24, 1e-9)
 	w23AssertEmpty(t, a, sid, 3, 4)
 
-	// BYROW with eta-reduced function (MAX) and Russian alias (СУММ).
+	// BYROW with eta-reduced functions (MAX and SUM).
 	if _, err := a.SetCellInput(sid, 0, 5, "=BYROW(A1:C3, MAX)"); err != nil {
 		t.Fatalf("BYROW eta set: %v", err)
 	}
@@ -105,8 +105,8 @@ func TestWave2_3_ByRowByColMakeArrayIsOmitted(t *testing.T) {
 	w23AssertNum(t, a, sid, 1, 5, 6, 1e-9)
 	w23AssertNum(t, a, sid, 2, 5, 9, 1e-9)
 
-	if _, err := a.SetCellInput(sid, 0, 6, "=BYROW(A1:C3, СУММ)"); err != nil {
-		t.Fatalf("BYROW RU eta set: %v", err)
+	if _, err := a.SetCellInput(sid, 0, 6, "=BYROW(A1:C3, SUM)"); err != nil {
+		t.Fatalf("BYROW SUM eta set: %v", err)
 	}
 	w23AssertNum(t, a, sid, 0, 6, 6, 1e-9)
 	w23AssertNum(t, a, sid, 2, 6, 24, 1e-9)
@@ -394,8 +394,8 @@ func TestWave2_3_GroupBy(t *testing.T) {
 	w23AssertStr(t, a, sid, 3, 8, "Total")
 	w23AssertNum(t, a, sid, 3, 9, 800, 1e-9)
 
-	// 3) Grand total at top (-1) + PERCENTOF (and Russian alias ДОЛЯ) + field_headers=2 (generated headers).
-	if _, err := a.SetCellInput(sid, 6, 5, "=GROUPBY(A2:A7, C2:C7, ДОЛЯ, 2, -1)"); err != nil {
+	// 3) Grand total at top (-1) + PERCENTOF + field_headers=2 (generated headers).
+	if _, err := a.SetCellInput(sid, 6, 5, "=GROUPBY(A2:A7, C2:C7, PERCENTOF, 2, -1)"); err != nil {
 		t.Fatalf("GROUPBY PERCENTOF: %v", err)
 	}
 	w23AssertStr(t, a, sid, 6, 5, "Row Field 1")

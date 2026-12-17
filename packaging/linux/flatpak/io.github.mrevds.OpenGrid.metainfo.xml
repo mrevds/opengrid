@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.mrevds.OpenGrid</id>
+  <name>OpenGrid</name>
+  <summary>Fast open-source desktop spreadsheet editor</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+
+  <developer id="io.github.mrevds">
+    <name>mrevds</name>
+  </developer>
+
+  <description>
+    <p>
+      OpenGrid is a fast, clean, open-source desktop spreadsheet editor built with Go,
+      Wails v2, and an HTML5 Canvas virtualized grid engine.
+    </p>
+    <p>Features include:</p>
+    <ul>
+      <li>High-performance 1,048,576 x 16,384 sparse grid with HiDPI rendering</li>
+      <li>200+ Excel-compatible formula functions, dynamic arrays, and parallel DAG recalculation</li>
+      <li>Native .xlsx, .xlsm, .xls, .ods, .csv, and .tsv support</li>
+      <li>Pivot tables, live charts, conditional formatting, sorting, filtering, and SQL console</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">io.github.mrevds.OpenGrid.desktop</launchable>
+
+  <url type="homepage">https://github.com/mrevds/opengrid</url>
+  <url type="bugtracker">https://github.com/mrevds/opengrid/issues</url>
+  <url type="vcs-browser">https://github.com/mrevds/opengrid</url>
+
+  <provides>
+    <binary>opengrid</binary>
+  </provides>
+
+  <categories>
+    <category>Office</category>
+    <category>Spreadsheet</category>
+  </categories>
+
+  <content_rating type="oars-1.1" />
+
+  <releases>
+    <release version="0.4.0" date="2026-12-15" />
+  </releases>
+</component>

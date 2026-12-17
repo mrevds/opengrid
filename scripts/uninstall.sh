@@ -17,7 +17,7 @@ confirm() {
   printf '%s [y/N] ' "$1" > /dev/tty
   local a
   read -r a < /dev/tty || a=""
-  case "${a}" in y|Y|yes|д|Д|да) return 0 ;; *) return 1 ;; esac
+  case "${a}" in y|Y|yes|YES) return 0 ;; *) return 1 ;; esac
 }
 
 # Paths written by the installer, or the default locations when there is no manifest.
@@ -54,7 +54,7 @@ main() {
       --purge) PURGE=1; shift ;;
       -y|--yes) YES=1; shift ;;
       -h|--help) sed -n '2,5p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-      *) warn "неизвестный параметр: $1"; exit 1 ;;
+      *) warn "unknown option: $1"; exit 1 ;;
     esac
   done
 
@@ -63,10 +63,10 @@ main() {
   if [ "${mode}" = system ] && [ "$(id -u)" != 0 ]; then sudo=sudo; fi
 
   if pgrep -x opengrid >/dev/null 2>&1; then
-    warn "OpenGrid запущен. Сохраните файлы и закройте программу."
-    confirm "Продолжить удаление?" || exit 1
+    warn "OpenGrid is running. Save your files and close the app."
+    confirm "Continue uninstalling?" || exit 1
   fi
-  confirm "Удалить OpenGrid?" || { say "Отменено"; exit 0; }
+  confirm "Uninstall OpenGrid?" || { say "Cancelled"; exit 0; }
 
   local p removed=0
   while IFS= read -r p; do
@@ -74,7 +74,7 @@ main() {
     case "${p}" in /|"$HOME"|/usr|/usr/local|/usr/local/bin|/opt|/Applications) continue ;; esac
     if [ -e "${p}" ] || [ -L "${p}" ]; then
       ${sudo} rm -rf -- "${p}"
-      say "Удалено: ${p}"
+      say "Removed: ${p}"
       removed=$((removed + 1))
     fi
   done < <(installed_paths)
@@ -87,15 +87,15 @@ main() {
   rm -rf -- "${STATE}"
 
   if [ "${PURGE}" = 1 ]; then
-    if confirm "Удалить также настройки, автосохранения и историю версий файлов?"; then
+    if confirm "Also remove settings, autosaves, and file version history?"; then
       while IFS= read -r p; do
-        if [ -e "${p}" ]; then rm -rf -- "${p}"; say "Удалено: ${p}"; fi
+        if [ -e "${p}" ]; then rm -rf -- "${p}"; say "Removed: ${p}"; fi
       done < <(user_data_paths)
     fi
   else
-    say "Настройки и история версий оставлены. Удалить их: opengrid-uninstall --purge"
+    say "Settings and version history kept. To remove them: opengrid-uninstall --purge"
   fi
-  [ "${removed}" -gt 0 ] && say "OpenGrid удалён. Ваши таблицы не тронуты." || warn "Установленный OpenGrid не найден"
+  [ "${removed}" -gt 0 ] && say "OpenGrid uninstalled. Your spreadsheets were not touched." || warn "Installed OpenGrid not found"
 }
 
 main "$@"

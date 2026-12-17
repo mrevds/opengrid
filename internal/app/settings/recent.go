@@ -18,7 +18,7 @@ const recentFileName = "recent.json"
 type RecentFile struct {
 	Path     string    `json:"path"`
 	OpenedAt time.Time `json:"openedAt"`
-	// Pinned files stay on top and are not removed by the limit or "Очистить".
+	// Pinned files stay on top and are not removed by the limit or "Clear".
 	Pinned bool `json:"pinned,omitempty"`
 }
 
@@ -85,7 +85,7 @@ func (r *Recent) SetPinned(path string, pinned bool) error {
 			return r.write(list, MaxRecentFiles)
 		}
 	}
-	return fmt.Errorf("файла нет в списке: %s", path)
+	return fmt.Errorf("file not in recent list: %s", path)
 }
 
 // Remove drops path from the list.

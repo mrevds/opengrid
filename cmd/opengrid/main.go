@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"runtime"
+	"runtime/debug"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/menu"
@@ -23,13 +24,28 @@ func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
 		Level: slog.LevelInfo,
 	}))
+	if err := run(logger); err != nil {
+		logger.Error("wails runtime exited with error", "err", err)
+		os.Exit(1)
+	}
+}
 
+func run(logger *slog.Logger) error {
 	var initialFile string
 	if len(os.Args) > 1 {
 		initialFile = os.Args[1]
 	}
 
 	env := platform.NewEnvironment()
+	defer func() {
+		if r := recover(); r != nil {
+			stack := debug.Stack()
+			if wErr := app.WriteCrashReport(env, r, stack); wErr != nil {
+				logger.Error("failed to write crash report", "err", wErr)
+			}
+			panic(r)
+		}
+	}()
 	application := app.New(env, logger, initialFile)
 
 	var appMenu *menu.Menu
@@ -37,47 +53,47 @@ func main() {
 		appMenu = menu.NewMenu()
 		appMenu.Append(menu.AppMenu())
 
-		fileMenu := appMenu.AddSubmenu("Файл")
-		fileMenu.AddText("Создать книгу", keys.CmdOrCtrl("n"), func(_ *menu.CallbackData) {
+		fileMenu := appMenu.AddSubmenu("File")
+		fileMenu.AddText("New Workbook", keys.CmdOrCtrl("n"), func(_ *menu.CallbackData) {
 			application.EmitMenuAction("file:new")
 		})
-		fileMenu.AddText("Открыть...", keys.CmdOrCtrl("o"), func(_ *menu.CallbackData) {
+		fileMenu.AddText("Open...", keys.CmdOrCtrl("o"), func(_ *menu.CallbackData) {
 			application.EmitMenuAction("file:open")
 		})
 		fileMenu.AddSeparator()
-		fileMenu.AddText("Сохранить", keys.CmdOrCtrl("s"), func(_ *menu.CallbackData) {
+		fileMenu.AddText("Save", keys.CmdOrCtrl("s"), func(_ *menu.CallbackData) {
 			application.EmitMenuAction("file:save")
 		})
-		fileMenu.AddText("Сохранить как...", keys.Combo("s", keys.CmdOrCtrlKey, keys.ShiftKey), func(_ *menu.CallbackData) {
+		fileMenu.AddText("Save As...", keys.Combo("s", keys.CmdOrCtrlKey, keys.ShiftKey), func(_ *menu.CallbackData) {
 			application.EmitMenuAction("file:saveas")
 		})
 		fileMenu.AddSeparator()
-		fileMenu.AddText("Печать / PDF...", keys.CmdOrCtrl("p"), func(_ *menu.CallbackData) {
+		fileMenu.AddText("Print / PDF...", keys.CmdOrCtrl("p"), func(_ *menu.CallbackData) {
 			application.EmitMenuAction("file:print")
 		})
 
 		appMenu.Append(menu.EditMenu())
 
-		viewMenu := appMenu.AddSubmenu("Вид")
-		viewMenu.AddText("Найти и заменить", keys.CmdOrCtrl("f"), func(_ *menu.CallbackData) {
+		viewMenu := appMenu.AddSubmenu("View")
+		viewMenu.AddText("Find & Replace", keys.CmdOrCtrl("f"), func(_ *menu.CallbackData) {
 			application.EmitMenuAction("edit:find")
 		})
 		viewMenu.AddSeparator()
-		viewMenu.AddText("Закрепить / открепить области", nil, func(_ *menu.CallbackData) {
+		viewMenu.AddText("Freeze / Unfreeze Panes", nil, func(_ *menu.CallbackData) {
 			application.EmitMenuAction("view:freeze")
 		})
-		viewMenu.AddText("Показать формулы", nil, func(_ *menu.CallbackData) {
+		viewMenu.AddText("Show Formulas", nil, func(_ *menu.CallbackData) {
 			application.EmitMenuAction("view:formulas")
 		})
 		viewMenu.AddSeparator()
-		viewMenu.AddText("Светлая / тёмная тема", nil, func(_ *menu.CallbackData) {
+		viewMenu.AddText("Light / Dark Theme", nil, func(_ *menu.CallbackData) {
 			application.EmitMenuAction("view:theme")
 		})
 
 		appMenu.Append(menu.WindowMenu())
 	}
 
-	err := wails.Run(&options.App{
+	return wails.Run(&options.App{
 		Title:            "OpenGrid",
 		Width:            1360,
 		Height:           860,
@@ -109,8 +125,4 @@ func main() {
 			OnFileOpen: application.HandleOSFileOpen,
 		},
 	})
-	if err != nil {
-		logger.Error("wails runtime exited with error", "err", err)
-		os.Exit(1)
-	}
 }

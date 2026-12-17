@@ -19,10 +19,10 @@ interface Toggle {
 }
 
 const TOGGLES: Toggle[] = [
-  { key: "matchCase", label: "Aa", title: "Учитывать регистр" },
-  { key: "wholeCell", label: "[ab]", title: "Ячейка целиком" },
-  { key: "regex", label: ".*", title: "Регулярное выражение ($1 — группа в замене)" },
-  { key: "allSheets", label: "Книга", title: "Искать во всей книге" }
+  { key: "matchCase", label: "Match case", title: "Match case" },
+  { key: "wholeCell", label: "Match entire cell contents", title: "Match entire cell contents" },
+  { key: "regex", label: "Regex", title: "Regular expression ($1 — capture group in Replace)" },
+  { key: "allSheets", label: "Within: Workbook", title: "Search the entire workbook (off: Within Sheet)" }
 ];
 
 /** Find & Replace bar: whole workbook, regex, match case, values or formulas. */
@@ -43,17 +43,17 @@ export class FindBar {
     this.el.style.display = "none";
 
     this.findInput = document.createElement("input");
-    this.findInput.placeholder = "Найти...";
-    this.findInput.setAttribute("aria-label", "Найти");
+    this.findInput.placeholder = "Find...";
+    this.findInput.setAttribute("aria-label", "Find");
     this.replaceInput = document.createElement("input");
-    this.replaceInput.placeholder = "Заменить на...";
-    this.replaceInput.setAttribute("aria-label", "Заменить на");
+    this.replaceInput.placeholder = "Replace with...";
+    this.replaceInput.setAttribute("aria-label", "Replace with");
     this.status = document.createElement("span");
     this.status.className = "og-find-status";
 
     this.lookIn = document.createElement("select");
-    this.lookIn.title = "Где искать";
-    for (const [v, t] of [["values", "Значения"], ["formulas", "Формулы"]] as const) {
+    this.lookIn.title = "Look in";
+    for (const [v, t] of [["values", "Values"], ["formulas", "Formulas"]] as const) {
       const o = document.createElement("option");
       o.value = v;
       o.textContent = t;
@@ -109,12 +109,12 @@ export class FindBar {
       this.findInput,
       ...toggles,
       this.lookIn,
-      btn("Найти далее", "Следующее совпадение (Enter, Shift+Enter — назад)", () => { void this.next(1); }),
+      btn("Find Next", "Next match (Enter, Shift+Enter — previous)", () => { void this.next(1); }),
       this.replaceInput,
-      btn("Заменить", "Заменить в текущей ячейке и перейти к следующей", () => { void this.replaceOne(); }),
-      btn("Заменить все", "Заменить все совпадения одним действием (отменяется Ctrl+Z)", () => { void this.replaceAll(); }),
+      btn("Replace", "Replace in current cell and move to next", () => { void this.replaceOne(); }),
+      btn("Replace All", "Replace all matches in one undoable action (Ctrl+Z)", () => { void this.replaceAll(); }),
       this.status,
-      btn("✕", "Закрыть (Esc)", () => { this.hide(); })
+      btn("✕", "Close (Esc)", () => { this.hide(); })
     );
   }
 
@@ -168,7 +168,7 @@ export class FindBar {
     }
     this.idx = -1;
     this.stale = false;
-    if (this.hits.length === 0) this.status.textContent = "Не найдено";
+    if (this.hits.length === 0) this.status.textContent = "Not found";
     return this.hits.length > 0;
   }
 
@@ -178,7 +178,7 @@ export class FindBar {
     this.idx = (this.idx + dir + this.hits.length) % this.hits.length;
     const hit = this.hits[this.idx];
     if (!hit) return;
-    this.status.textContent = `${String(this.idx + 1)} из ${String(this.hits.length)}` +
+    this.status.textContent = `${String(this.idx + 1)} of ${String(this.hits.length)}` +
       (hit.sheetName && this.flags.allSheets ? ` · ${hit.sheetName}!${hit.addr}` : "");
     this.host.jump(hit);
   }
@@ -210,7 +210,7 @@ export class FindBar {
     try {
       const res = await this.api.ReplaceAll(this.request());
       this.host.afterMutation(res.mutation);
-      this.status.textContent = res.count > 0 ? `Заменено: ${String(res.count)}` : "Не найдено";
+      this.status.textContent = res.count > 0 ? `Replaced: ${String(res.count)}` : "Not found";
       this.stale = true;
     } catch (err) {
       this.status.textContent = String(err).replace(/^Error:\s*/, "");

@@ -1,11 +1,8 @@
 package xlsxio
 
 import (
-	"archive/zip"
 	"bytes"
-	"encoding/xml"
 	"fmt"
-	"io"
 	"regexp"
 	"strconv"
 	"strings"
@@ -51,98 +48,6 @@ func accountingUnderlineCells(wb *workbook.Workbook) map[int]map[string]string {
 			}
 			return true
 		})
-	}
-	return out
-}
-
-// extractStyleUnderlines reads xl/styles.xml from zipBytes and returns map[xfIndex] -> underlineVal
-// for every cell style whose font has a non-empty underline (including accounting underlines).
-func extractStyleUnderlines(zipBytes []byte) map[int]string {
-	zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
-	if err != nil {
-		return nil
-	}
-	var stylesData []byte
-	for _, f := range zr.File {
-		if f.Name == "xl/styles.xml" {
-			rc, err := f.Open()
-			if err != nil {
-				return nil
-			}
-			stylesData, _ = io.ReadAll(rc)
-			_ = rc.Close()
-			break
-		}
-	}
-	if len(stylesData) == 0 {
-		return nil
-	}
-
-	dec := xml.NewDecoder(bytes.NewReader(stylesData))
-	var fontUnderlines []string
-	xfFontIDs := []int{}
-	inFonts, inFont, inCellXfs := false, false, false
-	curFontU := ""
-
-	for {
-		tok, err := dec.Token()
-		if err != nil {
-			break
-		}
-		switch el := tok.(type) {
-		case xml.StartElement:
-			switch el.Name.Local {
-			case "fonts":
-				inFonts = true
-			case "font":
-				if inFonts {
-					inFont = true
-					curFontU = ""
-				}
-			case "u":
-				if inFont {
-					curFontU = style.UnderlineSingle
-					for _, a := range el.Attr {
-						if a.Name.Local == "val" {
-							curFontU = normalizeExcelUnderline(a.Value)
-						}
-					}
-				}
-			case "cellXfs":
-				inCellXfs = true
-			case "xf":
-				if inCellXfs {
-					fid := 0
-					for _, a := range el.Attr {
-						if a.Name.Local == "fontId" {
-							if n, e := strconv.Atoi(a.Value); e == nil {
-								fid = n
-							}
-						}
-					}
-					xfFontIDs = append(xfFontIDs, fid)
-				}
-			}
-		case xml.EndElement:
-			switch el.Name.Local {
-			case "fonts":
-				inFonts = false
-			case "font":
-				if inFont {
-					fontUnderlines = append(fontUnderlines, curFontU)
-					inFont = false
-				}
-			case "cellXfs":
-				inCellXfs = false
-			}
-		}
-	}
-
-	out := make(map[int]string)
-	for xfIdx, fid := range xfFontIDs {
-		if fid >= 0 && fid < len(fontUnderlines) && fontUnderlines[fid] != "" {
-			out[xfIdx] = fontUnderlines[fid]
-		}
 	}
 	return out
 }

@@ -10,22 +10,22 @@ export function openUpdateDialog(info: UpdateInfo, h: { onCopy(text: string): vo
   const head = document.createElement("div");
   head.className = "og-modal-head";
   const title = document.createElement("span");
-  title.textContent = "Обновления";
+  title.textContent = "Updates";
   head.appendChild(title);
   const body = document.createElement("div");
   body.className = "og-modal-body og-update";
   const status = document.createElement("p");
   status.className = "og-update-status";
   if (info.newer) {
-    status.textContent = `Доступна версия ${info.latest}. У вас ${info.current}.`;
+    status.textContent = `Version ${info.latest} is available. You have ${info.current}.`;
   } else {
-    status.textContent = `У вас последняя версия: ${info.current}.`;
+    status.textContent = `You have the latest version: ${info.current}.`;
   }
   body.appendChild(status);
   if (info.newer) {
     const how = document.createElement("p");
     how.className = "og-an-note";
-    how.textContent = "Закройте OpenGrid и выполните в терминале — ставит новую версию поверх, настройки и файлы сохраняются:";
+    how.textContent = "Close OpenGrid and run this in your terminal — it installs the update in place while keeping your settings and files:";
     const cmd = document.createElement("div");
     cmd.className = "og-update-cmd";
     const code = document.createElement("code");
@@ -33,7 +33,7 @@ export function openUpdateDialog(info: UpdateInfo, h: { onCopy(text: string): vo
     const copy = document.createElement("button");
     copy.type = "button";
     copy.className = "og-btn og-btn-sm";
-    copy.textContent = "Копировать";
+    copy.textContent = "Copy";
     copy.addEventListener("click", () => { h.onCopy(info.command); });
     cmd.append(code, copy);
     body.append(how, cmd);
@@ -61,14 +61,14 @@ export function openUpdateDialog(info: UpdateInfo, h: { onCopy(text: string): vo
     const page = document.createElement("button");
     page.type = "button";
     page.className = "og-btn";
-    page.textContent = "Что нового";
+    page.textContent = "Release notes";
     page.addEventListener("click", () => { h.onOpenRelease(info.url); });
     footer.appendChild(page);
   }
   const ok = document.createElement("button");
   ok.type = "button";
   ok.className = "og-btn og-btn-primary";
-  ok.textContent = "Закрыть";
+  ok.textContent = "Close";
   ok.addEventListener("click", close);
   footer.appendChild(ok);
   backdrop.addEventListener("click", (e) => { if (e.target === backdrop) close(); });

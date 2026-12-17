@@ -68,7 +68,7 @@ func (a *App) ReplaceAll(req dto.FindRequest) (dto.ReplaceResult, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if req.Query == "" {
-		return dto.ReplaceResult{}, fmt.Errorf("введите, что искать")
+		return dto.ReplaceResult{}, fmt.Errorf("enter search text")
 	}
 	sheets, err := a.findSheetsLocked(req)
 	if err != nil {
@@ -93,7 +93,7 @@ func (a *App) ReplaceAll(req dto.FindRequest) (dto.ReplaceResult, error) {
 				continue
 			}
 			if sh.Protected && !sh.UnlockedCells[h.Ref] {
-				return dto.ReplaceResult{}, fmt.Errorf("лист «%s» защищён: ячейка %s заблокирована", sh.Name, h.Ref)
+				return dto.ReplaceResult{}, fmt.Errorf("sheet %q is protected: cell %s is locked", sh.Name, h.Ref)
 			}
 			if vErr := analysis.ValidateInput(a.wb, sh.ID, sh.Validations, h.Ref, next); vErr != nil {
 				return dto.ReplaceResult{}, vErr
@@ -137,7 +137,7 @@ func (a *App) PasteHTML(sheetID string, startRow, startCol int32, htmlText strin
 				continue
 			}
 			if sh.Protected && !sh.UnlockedCells[ref] {
-				return dto.PasteHTMLResult{}, fmt.Errorf("лист «%s» защищён: ячейка %s заблокирована", sh.Name, ref)
+				return dto.PasteHTMLResult{}, fmt.Errorf("sheet %q is protected: cell %s is locked", sh.Name, ref)
 			}
 			if vErr := analysis.ValidateInput(a.wb, sheetID, sh.Validations, ref, cell.Raw); vErr != nil {
 				return dto.PasteHTMLResult{}, vErr

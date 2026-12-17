@@ -19,7 +19,7 @@ import (
 // FuzzyOptions configures fuzzy text matching for deduplication and table JOINs.
 type FuzzyOptions struct {
 	Threshold    float64 // Minimum similarity in (0, 1], default 0.85
-	NormalizeOrg bool    // Strip Russian/international legal forms (ООО, АО, ИП, LLC...), quotes, punctuation, ё→е
+	NormalizeOrg bool    // Strip international legal forms (LLC, Ltd, Inc, Corp, GmbH...), quotes, punctuation
 }
 
 // NormalizeFuzzyOptions fills defaults and validates FuzzyOptions.
@@ -28,41 +28,33 @@ func NormalizeFuzzyOptions(opts FuzzyOptions) (FuzzyOptions, error) {
 		opts.Threshold = 0.85
 	}
 	if opts.Threshold <= 0 || opts.Threshold > 1 {
-		return FuzzyOptions{}, fmt.Errorf("порог совпадения должен быть от 1%% до 100%%")
+		return FuzzyOptions{}, fmt.Errorf("match threshold must be between 1%% and 100%%")
 	}
 	return opts, nil
 }
 
 // multiWordLegalForms are stripped before single-word legal forms (longest first).
 var multiWordLegalForms = []string{
-	"общество с ограниченной ответственностью",
-	"публичное акционерное общество",
-	"закрытое акционерное общество",
-	"открытое акционерное общество",
-	"индивидуальный предприниматель",
-	"акционерное общество",
-	"торговый дом",
+	"limited liability company",
+	"limited liability partnership",
+	"public limited company",
+	"incorporated",
+	"corporation",
 }
 
-// singleWordLegalForms lists Russian and international legal-entity tokens stripped when NormalizeOrg is enabled.
+// singleWordLegalForms lists international legal-entity tokens stripped when NormalizeOrg is enabled.
 var singleWordLegalForms = map[string]struct{}{
-	"ооо": {}, "оао": {}, "зао": {}, "пао": {}, "ао": {}, "ип": {},
-	"тд": {}, "фгуп": {}, "муп": {}, "гуп": {}, "нко": {}, "ано": {},
-	"снт": {}, "тсж": {}, "чп": {}, "кфх": {}, "пк": {}, "спк": {},
-	"гбу": {}, "фгбу": {}, "мбу": {}, "гку": {}, "мбоу": {},
-	"ooo": {}, "oao": {}, "zao": {}, "pao": {}, "ao": {}, "ip": {},
-	"llc": {}, "ltd": {}, "inc": {}, "corp": {}, "gmbh": {}, "co": {},
+	"llc": {}, "ltd": {}, "inc": {}, "corp": {}, "gmbh": {}, "co": {}, "plc": {}, "lp": {}, "llp": {},
 }
 
-// NormalizeEntity normalizes a string (e.g. a counterparty name like `ООО «Ромашка»` or `Ромашка ООО`)
-// by lowercasing, mapping ё→е, stripping quotes/punctuation, collapsing whitespace, and optionally
+// NormalizeEntity normalizes a string (e.g. a company name like `Acme LLC` or `LLC "Acme"`)
+// by lowercasing, stripping quotes/punctuation, collapsing whitespace, and optionally
 // removing legal-entity forms.
 func NormalizeEntity(raw string, normalizeOrg bool) string {
 	s := strings.ToLower(strings.TrimSpace(raw))
 	if s == "" {
 		return ""
 	}
-	s = strings.ReplaceAll(s, "ё", "е")
 
 	// Replace quotes and punctuation with spaces while keeping letters and digits.
 	var b strings.Builder
@@ -93,7 +85,7 @@ func NormalizeEntity(raw string, normalizeOrg bool) string {
 		filtered = append(filtered, tok)
 	}
 	if len(filtered) == 0 {
-		// Keep cleaned text if the cell consisted solely of a legal-form word (e.g. "ООО").
+		// Keep cleaned text if the cell consisted solely of a legal-form word (e.g. "LLC").
 		return cleaned
 	}
 	return strings.Join(filtered, " ")
@@ -356,7 +348,7 @@ func RemoveDuplicatesFuzzy(
 			)
 		}
 	}
-	if _, err := hist.Execute(wb, &command.BatchCommand{Name: "Нечёткое удаление дубликатов", Commands: cmds}); err != nil {
+	if _, err := hist.Execute(wb, &command.BatchCommand{Name: "Fuzzy Remove Duplicates", Commands: cmds}); err != nil {
 		return 0, err
 	}
 	return removed, nil
@@ -371,7 +363,7 @@ type FuzzyJoinResult struct {
 // JoinSheetsFuzzy performs an INNER or LEFT JOIN between two sheets using fuzzy key matching
 // (organization/quote normalization + Levenshtein similarity >= opts.Threshold).
 // Each left row joins against the highest-similarity right key(s) meeting the threshold,
-// appending a "Совпадение" (0..1) column and the matched right key column for verification.
+// appending a "Match" (0..1) column and the matched right key column for verification.
 func JoinSheetsFuzzy(
 	wb *workbook.Workbook,
 	leftSheetID, rightSheetID, leftKeyCol, rightKeyCol, joinType string,
@@ -392,7 +384,7 @@ func JoinSheetsFuzzy(
 	lb, lok := leftSh.Grid.UsedBounds()
 	rb, rok := rightSh.Grid.UsedBounds()
 	if !lok || !rok {
-		return FuzzyJoinResult{}, fmt.Errorf("оба листа должны содержать данные")
+		return FuzzyJoinResult{}, fmt.Errorf("both sheets must contain data")
 	}
 
 	readHeaders := func(sh *workbook.Sheet, b coord.RangeRef) []string {
@@ -420,11 +412,11 @@ func JoinSheetsFuzzy(
 	rightHeaders := readHeaders(rightSh, rb)
 	lkIdx := findIdx(leftHeaders, leftKeyCol)
 	if lkIdx < 0 {
-		return FuzzyJoinResult{}, fmt.Errorf("ключевой столбец «%s» не найден на листе «%s»", leftKeyCol, leftSh.Name)
+		return FuzzyJoinResult{}, fmt.Errorf("key column %q not found on sheet %q", leftKeyCol, leftSh.Name)
 	}
 	rkIdx := findIdx(rightHeaders, rightKeyCol)
 	if rkIdx < 0 {
-		return FuzzyJoinResult{}, fmt.Errorf("ключевой столбец «%s» не найден на листе «%s»", rightKeyCol, rightSh.Name)
+		return FuzzyJoinResult{}, fmt.Errorf("key column %q not found on sheet %q", rightKeyCol, rightSh.Name)
 	}
 
 	type rightBucket struct {
@@ -454,7 +446,7 @@ func JoinSheetsFuzzy(
 		}
 	}
 
-	// Output columns: all left columns, "Совпадение", then all right columns (including matched right key for transparency).
+	// Output columns: all left columns, "Match", then all right columns (including matched right key for transparency).
 	leftNameSet := make(map[string]struct{}, len(leftHeaders)+1)
 	outHeaders := make([]string, 0, len(leftHeaders)+len(rightHeaders)+1)
 	for _, h := range leftHeaders {
@@ -462,8 +454,8 @@ func JoinSheetsFuzzy(
 		outHeaders = append(outHeaders, h)
 	}
 	scoreCol := len(outHeaders)
-	outHeaders = append(outHeaders, "Совпадение")
-	leftNameSet["совпадение"] = struct{}{}
+	outHeaders = append(outHeaders, "Match")
+	leftNameSet["match"] = struct{}{}
 
 	for _, h := range rightHeaders {
 		if _, dup := leftNameSet[strings.ToLower(h)]; dup {

@@ -23,8 +23,8 @@ func TestWave4_ForecastSheet_LinearSeasonalUndoAndRecalc(t *testing.T) {
 	sid := a.GetWorkbookMeta().ActiveSheetID
 
 	// Put linear series with header in A1:B13.
-	_, _ = a.SetCellInput(sid, 0, 0, "Период")
-	_, _ = a.SetCellInput(sid, 0, 1, "Продажи")
+	_, _ = a.SetCellInput(sid, 0, 0, "Period")
+	_, _ = a.SetCellInput(sid, 0, 1, "Sales")
 	for i := 1; i <= 12; i++ {
 		_, _ = a.SetCellInput(sid, int32(i), 0, fmt.Sprintf("%d", i))
 		_, _ = a.SetCellInput(sid, int32(i), 1, fmt.Sprintf("%d", 10+5*i))
@@ -75,8 +75,8 @@ func TestWave4_ForecastSheet_LinearSeasonalUndoAndRecalc(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fcSh.Name != "Прогноз" {
-		t.Fatalf("sheet name = %q, want Прогноз", fcSh.Name)
+	if fcSh.Name != "Forecast" {
+		t.Fatalf("sheet name = %q, want Forecast", fcSh.Name)
 	}
 
 	numAt := func(r, c int32) float64 {
@@ -155,9 +155,9 @@ func TestWave4_ForecastSheet_LinearSeasonalUndoAndRecalc(t *testing.T) {
 	// Seasonal series in D1:E17 (m=4) with a noisy companion in F1:F17 to verify positive confidence bounds.
 	seasonPattern := []float64{-20, 30, -10, 0}
 	noise := []float64{3, -4, 2, -1, -3, 5, -2, 1, 4, -3, 1, -2, -1, 3, -2, 2}
-	_, _ = a.SetCellInput(sid, 0, 3, "Квартал")
-	_, _ = a.SetCellInput(sid, 0, 4, "Сезон")
-	_, _ = a.SetCellInput(sid, 0, 5, "Шум")
+	_, _ = a.SetCellInput(sid, 0, 3, "Quarter")
+	_, _ = a.SetCellInput(sid, 0, 4, "Season")
+	_, _ = a.SetCellInput(sid, 0, 5, "Noise")
 	for i := 1; i <= 16; i++ {
 		base := 100 + 2*float64(i) + seasonPattern[(i-1)%4]
 		_, _ = a.SetCellInput(sid, int32(i), 3, fmt.Sprintf("%d", i))
@@ -178,8 +178,8 @@ func TestWave4_ForecastSheet_LinearSeasonalUndoAndRecalc(t *testing.T) {
 		t.Fatalf("CreateForecastSheet seasonal: %v", err)
 	}
 	sSh, _ := a.wb.SheetByID(sResp.Meta.ActiveSheetID)
-	if sSh.Name != "Прогноз 2" {
-		t.Fatalf("second forecast sheet name = %q, want Прогноз 2", sSh.Name)
+	if sSh.Name != "Forecast 2" {
+		t.Fatalf("second forecast sheet name = %q, want Forecast 2", sSh.Name)
 	}
 	wantSeasonal := []float64{114, 166, 128, 140}
 	for k, w := range wantSeasonal {
@@ -226,8 +226,8 @@ func TestWave4_ForecastSheet_MonthlyXLSXRoundtrip(t *testing.T) {
 	sid := a.GetWorkbookMeta().ActiveSheetID
 
 	// Monthly dates (2024-01-01..2024-12-01), linear values 100..210 -> 2025-01-01 = 220, 2025-02-01 = 230.
-	_, _ = a.SetCellInput(sid, 0, 0, "Дата")
-	_, _ = a.SetCellInput(sid, 0, 1, "Доход")
+	_, _ = a.SetCellInput(sid, 0, 0, "Date")
+	_, _ = a.SetCellInput(sid, 0, 1, "Revenue")
 	for m := 1; m <= 12; m++ {
 		_, _ = a.SetCellInput(sid, int32(m), 0, fmt.Sprintf("2024-%02d-01", m))
 		_, _ = a.SetCellInput(sid, int32(m), 1, fmt.Sprintf("%d", 90+10*m))
@@ -261,11 +261,11 @@ func TestWave4_ForecastSheet_MonthlyXLSXRoundtrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("excelize.OpenFile: %v", err)
 	}
-	fC14, err := ef.GetCellFormula("Прогноз", "C14")
+	fC14, err := ef.GetCellFormula("Forecast", "C14")
 	if err != nil || !strings.Contains(fC14, "_xlfn.FORECAST.ETS(") {
 		t.Fatalf("exported C14 formula = %q (err=%v), want _xlfn.FORECAST.ETS(...)", fC14, err)
 	}
-	fD14, err := ef.GetCellFormula("Прогноз", "D14")
+	fD14, err := ef.GetCellFormula("Forecast", "D14")
 	if err != nil || !strings.Contains(fD14, "_xlfn.FORECAST.ETS.CONFINT(") {
 		t.Fatalf("exported D14 formula = %q (err=%v), want _xlfn.FORECAST.ETS.CONFINT(...)", fD14, err)
 	}
@@ -276,9 +276,9 @@ func TestWave4_ForecastSheet_MonthlyXLSXRoundtrip(t *testing.T) {
 	if _, err := b.OpenFile(outPath); err != nil {
 		t.Fatalf("OpenFile: %v", err)
 	}
-	reSh, err := b.wb.SheetByName("Прогноз")
+	reSh, err := b.wb.SheetByName("Forecast")
 	if err != nil {
-		t.Fatalf("reopened sheet Прогноз missing: %v", err)
+		t.Fatalf("reopened sheet Forecast missing: %v", err)
 	}
 	reJan := reSh.ValueAt(coord.CellRef{Row: 13, Col: 2})
 	if reJan.Kind != value.KindNumber || math.Abs(reJan.Num-220) > 1e-3 {

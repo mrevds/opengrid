@@ -99,11 +99,13 @@ type FreezePanes struct {
 
 // Sheet represents a single worksheet inside a Workbook.
 type Sheet struct {
-	ID              string
-	Name            string
-	Revision        uint64
-	Hidden          bool
-	Protected       bool
+	ID        string
+	Name      string
+	Revision  uint64
+	Hidden    bool
+	Protected bool
+	// Protection holds the Protect Sheet options and password hash (meaningful when Protected).
+	Protection      SheetProtection
 	TabColor        string
 	Grid            *storage.SparseGrid
 	RowMeta         map[int32]RowProps
@@ -111,8 +113,11 @@ type Sheet struct {
 	Merges          []coord.RangeRef
 	Freeze          FreezePanes
 	Comments        map[coord.CellRef]string
+	Threads         map[coord.CellRef]*ThreadComment
+	RichTexts       map[coord.CellRef]RichText
 	Hyperlinks      map[coord.CellRef]string
 	Spills          map[coord.CellRef]coord.RangeRef // anchor cell -> active dynamic array spill range
+	DynamicArrays   map[coord.CellRef]bool           // dynamic array anchor cells (cm="1" / XLDAPR, including 1x1)
 	AutoFilterRange *coord.RangeRef
 	ColumnFilters   map[int32]map[string]struct{} // active multi-column AutoFilter selections (AND)
 	CFRules         []CFRule
@@ -121,20 +126,28 @@ type Sheet struct {
 	Images          []ImageSpec
 	Shapes          []ShapeSpec
 	Slicers         []SlicerSpec
+	Equations       []EquationSpec
+	SmartArts       []SmartArtSpec
+	EmbeddedObjects []EmbeddedObjectSpec
 	PageHF          PageHeaderFooter
 	PageSetup       PageSetup
 	Background      string // Optional tiled background image as data URL ("data:image/...;base64,...")
 	BackgroundExt   string // File extension of Background (e.g. ".png", ".jpg")
 	Pivot           *PivotMeta
-	Tables          []TableSpec
-	DataTables      []DataTable
-	Scenarios       []Scenario
-	RowGroups       []OutlineGroup
-	ColGroups       []OutlineGroup
-	Sparklines      map[coord.CellRef]SparklineSpec
-	UnlockedCells   map[coord.CellRef]bool // when Protected=true, only unlocked cells are editable
-	formulas        []string               // index 0 is unused (meaning no formula)
-	formulaIdx      map[string]uint32
+	// EmbeddedPivots are PivotTables placed on an existing worksheet ("Existing Worksheet" in Excel).
+	EmbeddedPivots []EmbeddedPivot
+	IsDashboard    bool
+	KPICards       []KPICardSpec
+	BigData        *BigDataTable
+	Tables         []TableSpec
+	DataTables     []DataTable
+	Scenarios      []Scenario
+	RowGroups      []OutlineGroup
+	ColGroups      []OutlineGroup
+	Sparklines     map[coord.CellRef]SparklineSpec
+	UnlockedCells  map[coord.CellRef]bool // when Protected=true, only unlocked cells are editable
+	formulas       []string               // index 0 is unused (meaning no formula)
+	formulaIdx     map[string]uint32
 }
 
 // NewSheet creates an empty Sheet with a stable ID and initial name.
@@ -147,8 +160,11 @@ func NewSheet(id, name string) *Sheet {
 		RowMeta:       make(map[int32]RowProps),
 		ColMeta:       make(map[int32]ColProps),
 		Comments:      make(map[coord.CellRef]string),
+		Threads:       make(map[coord.CellRef]*ThreadComment),
+		RichTexts:     make(map[coord.CellRef]RichText),
 		Hyperlinks:    make(map[coord.CellRef]string),
 		Spills:        make(map[coord.CellRef]coord.RangeRef),
+		DynamicArrays: make(map[coord.CellRef]bool),
 		ColumnFilters: make(map[int32]map[string]struct{}),
 		Sparklines:    make(map[coord.CellRef]SparklineSpec),
 		UnlockedCells: make(map[coord.CellRef]bool),
@@ -162,6 +178,8 @@ func (s *Sheet) Touch() {
 	s.Revision++
 }
 
+const maxInternedFormulas = 16384
+
 // InternFormula registers a raw formula string (starting with '=') and returns its FormulaID.
 func (s *Sheet) InternFormula(raw string) uint32 {
 	if raw == "" {
@@ -172,7 +190,9 @@ func (s *Sheet) InternFormula(raw string) uint32 {
 	}
 	id := uint32(len(s.formulas))
 	s.formulas = append(s.formulas, raw)
-	s.formulaIdx[raw] = id
+	if len(s.formulaIdx) < maxInternedFormulas {
+		s.formulaIdx[raw] = id
+	}
 	return id
 }
 

@@ -69,12 +69,12 @@ func TestSubtotalsApplyAndRemove(t *testing.T) {
 	a := New(testEnv{dir: t.TempDir()}, nil, "")
 	sid := a.GetWorkbookMeta().ActiveSheetID
 	rows := [][]string{
-		{"Контрагент", "Сумма", "Кол-во"},
-		{"Альфа", "100", "1"},
-		{"Альфа", "-40", "2"},
-		{"Бета", "250", "3"},
-		{"Гамма", "30", "4"},
-		{"Гамма", "70", "5"},
+		{"Party", "Amount", "Qty"},
+		{"Alpha", "100", "1"},
+		{"Alpha", "-40", "2"},
+		{"Beta", "250", "3"},
+		{"Gamma", "30", "4"},
+		{"Gamma", "70", "5"},
 	}
 	for r, row := range rows {
 		for c, v := range row {
@@ -90,8 +90,8 @@ func TestSubtotalsApplyAndRemove(t *testing.T) {
 	}
 	sh, _ := a.wb.SheetByID(sid)
 	at := func(r, c int32) string { return sh.ValueAt(coord.CellRef{Row: r, Col: c}).DisplayString() }
-	// Альфа 100, -40, «Альфа Итог» 60, Бета 250, «Бета Итог» 250, Гамма 30, 70, «Гамма Итог» 100, «Общий итог» 410
-	want := map[int32][2]string{3: {"Альфа Итог", "60"}, 5: {"Бета Итог", "250"}, 8: {"Гамма Итог", "100"}, 9: {"Общий итог", "410"}}
+	// Alpha 100, -40, "Alpha Total" 60, Beta 250, "Beta Total" 250, Gamma 30, 70, "Gamma Total" 100, "Grand Total" 410
+	want := map[int32][2]string{3: {"Alpha Total", "60"}, 5: {"Beta Total", "250"}, 8: {"Gamma Total", "100"}, 9: {"Grand Total", "410"}}
 	for r, w := range want {
 		if at(r, 0) != w[0] || at(r, 1) != w[1] {
 			t.Fatalf("row %d = %q %q, want %v", r+1, at(r, 0), at(r, 1), w)
@@ -103,15 +103,15 @@ func TestSubtotalsApplyAndRemove(t *testing.T) {
 	if _, err := a.RemoveSubtotals(sid, 0, 0, 9, 2); err != nil {
 		t.Fatal(err)
 	}
-	if at(3, 0) != "Бета" || at(5, 1) != "70" || at(6, 0) != "" || len(sh.RowGroups) != 0 {
+	if at(3, 0) != "Beta" || at(5, 1) != "70" || at(6, 0) != "" || len(sh.RowGroups) != 0 {
 		t.Fatalf("after remove: %q %q %q groups %v", at(3, 0), at(5, 1), at(6, 0), sh.RowGroups)
 	}
 	_, _ = a.Undo()
-	if at(9, 0) != "Общий итог" {
+	if at(9, 0) != "Grand Total" {
 		t.Fatal("undo of remove must bring subtotals back")
 	}
 	_, _ = a.Undo()
-	if at(3, 0) != "Бета" || at(6, 0) != "" || len(sh.RowGroups) != 0 {
+	if at(3, 0) != "Beta" || at(6, 0) != "" || len(sh.RowGroups) != 0 {
 		t.Fatalf("undo of apply must restore the table: row4=%q row7=%q", at(3, 0), at(6, 0))
 	}
 }

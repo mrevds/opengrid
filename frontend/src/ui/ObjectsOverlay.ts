@@ -23,7 +23,7 @@ export interface ObjectsOverlayCallbacks {
   onSlicerDelete(id: string): void;
 }
 
-const MONTHS = ["янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /**
  * Floating layer for shapes, text boxes, slicers and timelines. Cards are absolutely positioned
@@ -447,27 +447,27 @@ export class ObjectsOverlay {
     };
     if (sp.kind !== "line") {
       bar.append(
-        btn("Ж", "Полужирный", () => { this.cb.onShapeEdit({ ...sp, bold: !sp.bold }); }),
-        btn("A+", "Крупнее", () => { this.cb.onShapeEdit({ ...sp, fontSize: Math.min(96, (sp.fontSize ?? 11) + 2) }); }),
-        btn("A−", "Мельче", () => { this.cb.onShapeEdit({ ...sp, fontSize: Math.max(6, (sp.fontSize ?? 11) - 2) }); }),
-        color("Цвет текста", sp.color ?? "#111827", (v) => ({ ...sp, color: v })),
-        color("Заливка", sp.fill ?? "#ffffff", (v) => ({ ...sp, fill: v })),
-        btn("∅", "Без заливки", () => { this.cb.onShapeEdit({ ...sp, fill: "" }); })
+        btn("B", "Bold", () => { this.cb.onShapeEdit({ ...sp, bold: !sp.bold }); }),
+        btn("A+", "Larger", () => { this.cb.onShapeEdit({ ...sp, fontSize: Math.min(96, (sp.fontSize ?? 11) + 2) }); }),
+        btn("A−", "Smaller", () => { this.cb.onShapeEdit({ ...sp, fontSize: Math.max(6, (sp.fontSize ?? 11) - 2) }); }),
+        color("Text Color", sp.color ?? "#111827", (v) => ({ ...sp, color: v })),
+        color("Fill", sp.fill ?? "#ffffff", (v) => ({ ...sp, fill: v })),
+        btn("∅", "No Fill", () => { this.cb.onShapeEdit({ ...sp, fill: "" }); })
       );
     }
     bar.append(
-      color("Контур", sp.line ?? "#334155", (v) => ({ ...sp, line: v })),
-      btn("▲", "На передний план", () => {
+      color("Outline", sp.line ?? "#334155", (v) => ({ ...sp, line: v })),
+      btn("▲", "Bring to Front", () => {
         this.cb.onShapeArrange?.(this.getSelectedShapeIds().length ? this.getSelectedShapeIds() : [sp.id], "front");
       }),
-      btn("▼", "На задний план", () => {
+      btn("▼", "Send to Back", () => {
         this.cb.onShapeArrange?.(this.getSelectedShapeIds().length ? this.getSelectedShapeIds() : [sp.id], "back");
       }),
-      btn(sp.groupId ? "⊟" : "⊞", sp.groupId ? "Разгруппировать" : "Группировать выделенные (Ctrl+клик)", () => {
+      btn(sp.groupId ? "⊟" : "⊞", sp.groupId ? "Ungroup" : "Group selected (Ctrl+click)", () => {
         const ids = this.getSelectedShapeIds().length ? this.getSelectedShapeIds() : [sp.id];
         this.cb.onShapeGroup?.(ids, Boolean(sp.groupId));
       }),
-      btn("✕", "Удалить (Delete)", () => {
+      btn("✕", "Delete (Delete)", () => {
         const ids = this.getSelectedShapeIds();
         if (ids.length > 1 && this.cb.onShapesDelete) this.cb.onShapesDelete(ids);
         else this.cb.onShapeDelete(sp.id);
@@ -504,8 +504,8 @@ export class ObjectsOverlay {
     head.append(
       title,
       ...extra,
-      mk("⨯", "Снять фильтр", onClear, !filtered),
-      mk("✕", sp.kind === "timeline" ? "Удалить временную шкалу" : "Удалить срез", () => { this.cb.onSlicerDelete(sp.id); })
+      mk("⨯", "Clear Filter", onClear, !filtered),
+      mk("✕", sp.kind === "timeline" ? "Delete Timeline" : "Delete Slicer", () => { this.cb.onSlicerDelete(sp.id); })
     );
     const body = document.createElement("div");
     body.className = "og-slicer-body";
@@ -533,8 +533,8 @@ export class ObjectsOverlay {
       b.className = "og-slicer-item";
       b.classList.toggle("selected", sv.filtered && it.selected);
       b.classList.toggle("nodata", !it.hasData);
-      b.textContent = it.value === "" ? "(пусто)" : it.value;
-      b.title = it.value === "" ? "Пустые ячейки" : it.value;
+      b.textContent = it.value === "" ? "(blank)" : it.value;
+      b.title = it.value === "" ? "Blank cells" : it.value;
       b.addEventListener("click", (e) => {
         let next: string[];
         if (e.metaKey || e.ctrlKey) {
@@ -551,7 +551,7 @@ export class ObjectsOverlay {
     if (!sv.error && sv.items.length === 0) {
       const empty = document.createElement("div");
       empty.className = "og-slicer-error";
-      empty.textContent = "В столбце нет значений";
+      empty.textContent = "No values in column";
       body.appendChild(empty);
     }
     return card;
@@ -562,7 +562,7 @@ export class ObjectsOverlay {
     const level = sp.level ?? "month";
     const levelSel = document.createElement("select");
     levelSel.className = "og-select og-select-sm";
-    for (const [v, label] of [["month", "Месяцы"], ["quarter", "Кварталы"], ["year", "Годы"]] as const) {
+    for (const [v, label] of [["month", "Months"], ["quarter", "Quarters"], ["year", "Years"]] as const) {
       const o = document.createElement("option");
       o.value = v;
       o.textContent = label;
@@ -578,7 +578,7 @@ export class ObjectsOverlay {
     });
     const summary = document.createElement("div");
     summary.className = "og-timeline-summary";
-    summary.textContent = sp.from ? periodLabel(sp.from, sp.to ?? sp.from) : "Все периоды";
+    summary.textContent = sp.from ? periodLabel(sp.from, sp.to ?? sp.from) : "All Periods";
     body.appendChild(summary);
 
     const strip = document.createElement("div");
@@ -638,7 +638,7 @@ export function timelinePeriods(months: string[], level: string): Period[] {
   }
   if (level === "quarter") {
     for (let y = y0, q = Math.floor((m0 - 1) / 3); y < y1 || (y === y1 && q <= Math.floor((m1 - 1) / 3)); ) {
-      out.push({ from: ym(y, q * 3 + 1), to: ym(y, q * 3 + 3), label: `${String(q + 1)} кв ${String(y)}` });
+      out.push({ from: ym(y, q * 3 + 1), to: ym(y, q * 3 + 3), label: `Q${String(q + 1)} ${String(y)}` });
       q++;
       if (q === 4) {
         q = 0;

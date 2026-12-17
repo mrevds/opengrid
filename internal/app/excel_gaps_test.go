@@ -38,7 +38,7 @@ func TestExcelGapFunctions(t *testing.T) {
 	}{
 		{"=DB(1000000,100000,6,1,7)", 186083.33, 0.01},
 		{"=DB(1000000,100000,6,2,7)", 259639.42, 0.01},
-		{"=ФУО(1000000,100000,6,7,7)", 15845.10, 0.01},
+		{"=DB(1000000,100000,6,7,7)", 15845.10, 0.01},
 		{"=VDB(2400,300,120,6,18)", 396.306, 0.001},
 		{"=VDB(2400,300,120,6,18,1.5)", 311.809, 0.001},
 		{"=VDB(2400,300,10,0,0.875,1.5)", 315, 0.001},
@@ -47,7 +47,7 @@ func TestExcelGapFunctions(t *testing.T) {
 		{"=DISC(DATE(2018,1,25),DATE(2018,6,15),97.975,100,1)", 0.052420213, 1e-8},
 		{"=INTRATE(DATE(2008,2,15),DATE(2008,5,15),1000000,1014420,2)", 0.05768, 1e-5},
 		{"=SKEW(C1:C10)", 0.359543, 1e-6},
-		{"=ЭКСЦЕСС(C1:C10)", -0.151799637, 1e-8},
+		{"=KURT(C1:C10)", -0.151799637, 1e-8},
 		{"=PEARSON(H1:H5,I1:I5)", 0.699379, 1e-6},
 		{"=T.DIST(60,1,TRUE)", 0.99469533, 1e-8},
 		{"=T.DIST(8,3,FALSE)", 0.00073691, 1e-8},
@@ -77,9 +77,9 @@ func TestExcelGapFunctions(t *testing.T) {
 			t.Errorf("%s = %v (%s), want %v", tc.f, v.Num, v.DisplayString(), tc.want)
 		}
 	}
-	_, _ = a.SetCellInput(sid, 40, 0, "=РУБЛЬ(1234.567)")
+	_, _ = a.SetCellInput(sid, 40, 0, "=DOLLAR(1234.567)")
 	sh, _ := a.wb.SheetByID(sid)
-	if s := sh.ValueAt(coord.CellRef{Row: 40, Col: 0}).DisplayString(); !strings.Contains(s, "₽") || !strings.Contains(s, "57") {
+	if s := sh.ValueAt(coord.CellRef{Row: 40, Col: 0}).DisplayString(); !strings.Contains(s, "$") || !strings.Contains(s, "57") {
 		t.Errorf("DOLLAR = %q", s)
 	}
 }

@@ -128,6 +128,18 @@ func excelChartType(t workbook.ChartType) excelize.ChartType {
 		return excelize.ColStacked
 	case workbook.ChartArea:
 		return excelize.Area
+	case workbook.ChartAreaStacked:
+		return excelize.AreaStacked
+	case workbook.ChartColumnStacked100:
+		return excelize.ColPercentStacked
+	case workbook.ChartBarStacked100:
+		return excelize.BarPercentStacked
+	case workbook.ChartRadar:
+		return excelize.Radar
+	case workbook.ChartBubble:
+		return excelize.Bubble
+	case workbook.ChartFunnel:
+		return excelize.Bar
 	case workbook.ChartPie:
 		return excelize.Pie
 	case workbook.ChartDoughnut:
@@ -143,21 +155,45 @@ func exportCharts(f *excelize.File, sh *workbook.Sheet) {
 	q := coord.QuoteSheetName(sh.Name)
 	for _, ch := range sh.Charts {
 		rg := ch.DataRange.Normalize()
-		if rg.End.Row <= rg.Start.Row || rg.End.Col <= rg.Start.Col {
+		row0, col0 := rg.Start.Row+1, rg.Start.Col+1
+		if ch.FirstRowData {
+			row0 = rg.Start.Row
+		}
+		if ch.FirstColData {
+			col0 = rg.Start.Col
+		}
+		if row0 > rg.End.Row || col0 > rg.End.Col {
 			continue
 		}
-		catRange := fmt.Sprintf("%s!%s:%s", q,
-			coord.CellRef{Row: rg.Start.Row + 1, Col: rg.Start.Col}.String(),
-			coord.CellRef{Row: rg.End.Row, Col: rg.Start.Col}.String())
+		catRange := ""
+		if !ch.FirstColData {
+			catRange = fmt.Sprintf("%s!%s:%s", q,
+				coord.CellRef{Row: row0, Col: rg.Start.Col}.String(),
+				coord.CellRef{Row: rg.End.Row, Col: rg.Start.Col}.String())
+		}
 		var series []excelize.ChartSeries
-		for c := rg.Start.Col + 1; c <= rg.End.Col; c++ {
+		for c := col0; c <= rg.End.Col; c++ {
+			name := ""
+			if !ch.FirstRowData {
+				name = fmt.Sprintf("%s!%s", q, coord.CellRef{Row: rg.Start.Row, Col: c}.String())
+			}
 			series = append(series, excelize.ChartSeries{
-				Name:       fmt.Sprintf("%s!%s", q, coord.CellRef{Row: rg.Start.Row, Col: c}.String()),
+				Name:       name,
 				Categories: catRange,
 				Values: fmt.Sprintf("%s!%s:%s", q,
-					coord.CellRef{Row: rg.Start.Row + 1, Col: c}.String(),
+					coord.CellRef{Row: row0, Col: c}.String(),
 					coord.CellRef{Row: rg.End.Row, Col: c}.String()),
 			})
+		}
+		if ch.Type == workbook.ChartBubble && len(series) >= 2 {
+			// Our layout: label column, then X, Y and (optionally) size columns.
+			bs := excelize.ChartSeries{Name: series[1].Name, Categories: series[0].Values, Values: series[1].Values}
+			if len(series) >= 3 {
+				bs.Sizes = series[2].Values
+			} else {
+				bs.Sizes = series[1].Values
+			}
+			series = []excelize.ChartSeries{bs}
 		}
 		anchor, offX, offY := pixelToAnchor(sh, ch.X, ch.Y)
 		if ch.X == 0 && ch.Y == 0 {
@@ -552,12 +588,6 @@ func importSlicers(f *excelize.File, sh *workbook.Sheet, nextID *int) {
 	}
 }
 
-func importHeaderFooter(f *excelize.File, sh *workbook.Sheet) {
-	if hf, err := f.GetHeaderFooter(sh.Name); err == nil && hf != nil {
-		sh.PageHF = workbook.PageHeaderFooter{Header: hf.OddHeader, Footer: hf.OddFooter}
-	}
-}
-
 func importTimelines(f *excelize.File, wb *workbook.Workbook) {
 	props, err := f.GetCustomProps()
 	if err != nil {
@@ -644,7 +674,7 @@ func importXMLObjects(sh *workbook.Sheet, meta worksheetXMLMeta, nextID *int) {
 		sh.Sparklines[cell] = workbook.SparklineSpec{Cell: cell, DataRange: rg, Type: typ, Color: color}
 	}
 	for _, ch := range meta.charts {
-		rg, ok := chartDataRange(sh.Name, ch)
+		rg, firstRowData, firstColData, ok := chartDataRange(sh.Name, ch)
 		if !ok {
 			continue
 		}
@@ -655,15 +685,17 @@ func importXMLObjects(sh *workbook.Sheet, meta worksheetXMLMeta, nextID *int) {
 		}
 		*nextID++
 		sh.Charts = append(sh.Charts, workbook.ChartSpec{
-			ID:        fmt.Sprintf("chart-imp-%d", *nextID),
-			SheetID:   sh.ID,
-			Title:     ch.title,
-			Type:      ch.typ,
-			DataRange: rg,
-			X:         x,
-			Y:         y,
-			Width:     max(240, w),
-			Height:    max(160, h),
+			ID:           fmt.Sprintf("chart-imp-%d", *nextID),
+			SheetID:      sh.ID,
+			Title:        ch.title,
+			Type:         ch.typ,
+			DataRange:    rg,
+			FirstRowData: firstRowData,
+			FirstColData: firstColData,
+			X:            x,
+			Y:            y,
+			Width:        max(240, w),
+			Height:       max(160, h),
 		})
 	}
 }
@@ -687,36 +719,46 @@ func splitSheetRef(ref string) (string, coord.RangeRef, error) {
 	return sheet, rg.Normalize(), err
 }
 
-func chartDataRange(sheetName string, ch xmlChart) (coord.RangeRef, bool) {
+func chartDataRange(sheetName string, ch xmlChart) (rg coord.RangeRef, firstRowData, firstColData, ok bool) {
+	fail := func() (coord.RangeRef, bool, bool, bool) { return coord.RangeRef{}, false, false, false }
 	if len(ch.values) == 0 || !workbook.ValidChartType(ch.typ) {
-		return coord.RangeRef{}, false
+		return fail()
 	}
 	same := func(s string) bool { return s == "" || strings.EqualFold(s, sheetName) }
 	var first coord.RangeRef
 	for i, v := range ch.values {
-		s, rg, err := splitSheetRef(v)
-		if err != nil || !same(s) || rg.Start.Col != rg.End.Col {
-			return coord.RangeRef{}, false
+		s, r, err := splitSheetRef(v)
+		if err != nil || !same(s) || r.Start.Col != r.End.Col {
+			return fail()
 		}
 		if i == 0 {
-			first = rg
-		} else if rg.Start.Row != first.Start.Row || rg.End.Row != first.End.Row || rg.Start.Col != first.Start.Col+int32(i) {
-			return coord.RangeRef{}, false
+			first = r
+		} else if r.Start.Row != first.Start.Row || r.End.Row != first.End.Row || r.Start.Col != first.Start.Col+int32(i) {
+			return fail()
 		}
 	}
-	if first.Start.Row < 1 || first.Start.Col < 1 {
-		return coord.RangeRef{}, false
+	firstRowData = !ch.hasNames
+	firstColData = ch.categories == ""
+	startRow := first.Start.Row
+	if !firstRowData {
+		startRow--
 	}
-	catCol := first.Start.Col - 1
-	if ch.categories != "" {
-		s, rg, err := splitSheetRef(ch.categories)
-		if err != nil || !same(s) || rg.Start.Col != catCol || rg.End.Col != catCol ||
-			rg.Start.Row != first.Start.Row || rg.End.Row != first.End.Row {
-			return coord.RangeRef{}, false
+	startCol := first.Start.Col
+	if !firstColData {
+		startCol--
+	}
+	if startRow < 0 || startCol < 0 {
+		return fail()
+	}
+	if !firstColData {
+		s, r, err := splitSheetRef(ch.categories)
+		if err != nil || !same(s) || r.Start.Col != startCol || r.End.Col != startCol ||
+			r.Start.Row != first.Start.Row || r.End.Row != first.End.Row {
+			return fail()
 		}
 	}
 	return coord.RangeRef{
-		Start: coord.CellRef{Row: first.Start.Row - 1, Col: catCol},
+		Start: coord.CellRef{Row: startRow, Col: startCol},
 		End:   coord.CellRef{Row: first.End.Row, Col: first.Start.Col + int32(len(ch.values)-1)},
-	}, true
+	}, firstRowData, firstColData, true
 }

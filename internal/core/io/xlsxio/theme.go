@@ -167,7 +167,7 @@ func extractThemeXML(zr *zip.Reader) workbook.Theme {
 		th.ID = strings.ToLower(strings.ReplaceAll(th.Name, " ", "_"))
 	} else {
 		th.ID = "custom"
-		th.Name = "Пользовательская"
+		th.Name = "Custom"
 	}
 	return th
 }

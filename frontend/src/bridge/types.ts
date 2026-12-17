@@ -14,6 +14,7 @@ export interface SheetTab {
   name: string;
   tabColor?: string;
   isPivot?: boolean;
+  isBigData?: boolean;
   hidden?: boolean;
 }
 
@@ -38,6 +39,7 @@ export interface WorkbookMeta {
   autoRecalc: boolean;
   iterativeCalc?: boolean;
   workbookProtected?: boolean;
+  pythonBlocked?: boolean;
   theme?: WorkbookTheme;
   defaultFontFamily?: string;
   defaultFontSize?: number;
@@ -81,16 +83,58 @@ export interface CellDTO {
   s?: number;
   f?: boolean;
   cm?: string;
+  th?: boolean;
+  thr?: boolean;
+  thc?: number;
+  thp?: string;
   hl?: string;
   cf?: CFOverlay;
   sp?: SparklineDTO;
   dd?: boolean;
+  errHint?: string;
+  al?: string;
+  ar?: string;
+  af?: string;
+  pl?: string;
+  pr?: string;
+  rt?: RichRunDTO[];
+}
+
+/** One formatted span of a cell's rich text. */
+export interface RichRunDTO {
+  t: string;
+  f?: FontStyle;
 }
 
 export interface TraceResult {
   origin: { r: number; c: number };
   precedents: Array<{ r: number; c: number }>;
   dependents: Array<{ r: number; c: number }>;
+}
+
+export interface ThreadReplyDTO {
+  id: string;
+  author: string;
+  text: string;
+  createdAt: string;
+}
+
+export interface ThreadCommentDTO {
+  row: number;
+  col: number;
+  addr: string;
+  id: string;
+  author: string;
+  text: string;
+  createdAt: string;
+  resolved: boolean;
+  replies: ThreadReplyDTO[];
+}
+
+export interface FormulaSuggestion {
+  hasSuggestion: boolean;
+  suggested: string;
+  reason: string;
 }
 
 export interface BorderSide {
@@ -130,6 +174,15 @@ export interface CellStyle {
   borders?: Borders;
   align?: AlignmentStyle;
   numFmt?: string;
+}
+
+export interface NamedCellStyle {
+  id: string;
+  name: string;
+  category: string;
+  builtIn: boolean;
+  builtInId?: number;
+  style: CellStyle;
 }
 
 export interface MergeDTO {
@@ -191,6 +244,8 @@ export interface MutationResponse {
   meta: WorkbookMeta;
   revision: number;
   fullViewport: boolean;
+  /** Set when the user dismissed a native dialog and nothing changed. */
+  cancelled?: boolean;
 }
 
 export interface AdvancedFilterRequest {
@@ -504,6 +559,18 @@ export interface ReplaceResult {
   count: number;
 }
 
+export interface PivotValueField {
+  col: number;
+  agg?: string;
+  label?: string;
+  showAs?: string;
+}
+
+export interface PivotCalcField {
+  name: string;
+  formula: string;
+}
+
 export interface PivotRequest {
   sourceSheetId: string;
   r1: number;
@@ -519,6 +586,13 @@ export interface PivotRequest {
   agg: string;
   showAs: string;
   dateGroup: string;
+  sourceTable?: string;
+  rowFieldCols?: number[];
+  colFieldCols?: number[];
+  valueFields?: PivotValueField[];
+  calcFields?: PivotCalcField[];
+  sortByCol?: number;
+  sortDesc?: boolean;
 }
 
 export interface RangeRefJSON {
@@ -529,7 +603,20 @@ export interface RangeRefJSON {
 export interface CFRule {
   id?: string;
   range: RangeRefJSON;
-  kind: "greater" | "less" | "between" | "equal" | "contains" | "duplicates" | "color_scale" | "data_bar" | "formula" | "icon_set";
+  kind:
+    | "greater"
+    | "less"
+    | "between"
+    | "equal"
+    | "contains"
+    | "duplicates"
+    | "color_scale"
+    | "data_bar"
+    | "formula"
+    | "icon_set"
+    | "top_n"
+    | "above_avg"
+    | "time_period";
   val1?: number;
   val2?: number;
   text?: string;
@@ -539,18 +626,47 @@ export interface CFRule {
   midColor?: string;
   maxColor?: string;
   barColor?: string;
+  priority?: number;
+  stopIfTrue?: boolean;
+  percent?: boolean;
+  bottom?: boolean;
+  below?: boolean;
+  equalAvg?: boolean;
+  timePeriod?: string;
 }
+
+export type ValidationKind =
+  | "list"
+  | "range"
+  | "number_between"
+  | "text_len_max"
+  | "any"
+  | "whole"
+  | "decimal"
+  | "date"
+  | "time"
+  | "text_length"
+  | "custom";
 
 export interface ValidationRule {
   id?: string;
   range: RangeRefJSON;
-  kind: "list" | "range" | "number_between" | "text_len_max";
+  kind: ValidationKind;
   options?: string[];
   min?: number;
   max?: number;
   allowBlank: boolean;
   strict: boolean;
   errorMessage?: string;
+  errorTitle?: string;
+  operator?: string;
+  formula1?: string;
+  formula2?: string;
+  inputTitle?: string;
+  inputMessage?: string;
+  alertStyle?: "stop" | "warning" | "information";
+  noErrorAlert?: boolean;
+  hideDropdown?: boolean;
 }
 
 export type ChartType =
@@ -567,7 +683,13 @@ export type ChartType =
   | "waterfall"
   | "pareto"
   | "histogram"
-  | "boxWhisker";
+  | "boxWhisker"
+  | "columnStacked100"
+  | "barStacked100"
+  | "areaStacked"
+  | "radar"
+  | "funnel"
+  | "bubble";
 
 export interface ChartSpec {
   id?: string;
@@ -582,6 +704,8 @@ export interface ChartSpec {
   showDataLabels?: boolean;
   showTrendline?: boolean;
   secondaryAxis?: boolean;
+  firstRowData?: boolean;
+  firstColData?: boolean;
 }
 
 export interface ChartSeries {
@@ -627,7 +751,7 @@ export interface PrintOptions {
   showGridlines: boolean;
   repeatHeaderRow: boolean;
   pageSubtotals?: boolean;
-  oneCPageNumbers?: boolean;
+  pageNumbers?: boolean;
   /** Paper size key (A4, A3, A5, Letter, Legal); empty keeps the sheet's. */
   paper?: string;
   /** Margin preset: normal, narrow or wide; empty keeps the sheet's. */
@@ -760,16 +884,6 @@ export interface BankImportResponse {
   totalDebit: number;
 }
 
-export interface EDOImportResponse {
-  mutation: MutationResponse;
-  sheetId: string;
-  sheetName: string;
-  docKind: string;
-  docNumber: string;
-  itemCount: number;
-  total: number;
-}
-
 export interface ReconcileRequest {
   leftSheetId: string;
   rightSheetId: string;
@@ -794,14 +908,6 @@ export interface ReconcileResponse {
   leftOnlyCount: number;
   rightOnlyCount: number;
   netDiff: number;
-}
-
-export interface TemplateInfo {
-  id: string;
-  name: string;
-  category: string;
-  description: string;
-  sheetName: string;
 }
 
 export interface SlicerSpec {
@@ -902,6 +1008,7 @@ export interface EvalStep {
   subExpr: string;
   result: string;
   isError: boolean;
+  explanation?: string;
 }
 
 export type FormulaIssueKind = "error" | "number_as_text" | "inconsistent_formula" | "empty_ref";
@@ -930,11 +1037,17 @@ export interface WatchItemDTO {
   formula?: string;
 }
 
-export type NumberLocale = "en" | "ru";
-
 export type EnterMove = "down" | "right" | "up" | "left" | "none";
 
 export type ThemeMode = "light" | "dark" | "system";
+
+export interface WorkbookTabInfo {
+  id: string;
+  title: string;
+  filePath: string;
+  dirty: boolean;
+  active: boolean;
+}
 
 export interface UserSettings {
   // General
@@ -950,9 +1063,10 @@ export interface UserSettings {
   maxIterations: number;
   maxChange: number;
   formulaAutocomplete: boolean;
+  r1c1?: boolean;
+  allowLocalPython: boolean;
   // Editing
   enterMove: EnterMove;
-  numberLocale: NumberLocale;
   tourDone: boolean;
   keepVersions: number;
   // View
@@ -965,6 +1079,10 @@ export interface UserSettings {
   autoSaveMinutes: number;
   defaultFolder: string;
   recentLimit: number;
+  // Wave 15.2: Excel-like UX & keymap
+  excelLikeMode: boolean;
+  keymapPreset: string;
+  customShortcuts?: Record<string, string>;
 }
 
 export interface UpdateInfo {
@@ -1092,4 +1210,164 @@ export interface AboutInfo {
   version: string;
   developer: string;
   repoUrl: string;
+}
+
+export interface DiagnosticReport {
+  kind: "crash" | "file-issue";
+  title: string;
+  body: string;
+  issueUrl: string;
+  timestamp?: string;
+  hasRedacted?: boolean;
+}
+
+export interface QueryStep {
+  kind: string;
+  column?: string;
+  operator?: string;
+  value?: string;
+  columns?: string[];
+  desc?: boolean;
+  idCols?: number;
+  rightSheet?: string;
+  leftKey?: string;
+  rightKey?: string;
+  joinType?: string;
+  groupCol?: string;
+  aggCol?: string;
+  aggFunc?: string;
+  newCol?: string;
+  expr?: string;
+}
+
+export interface PowerQuery {
+  id: string;
+  name: string;
+  sourceSheet?: string;
+  sourceTable?: string;
+  sourceRange?: string;
+  targetSheet?: string;
+  steps: QueryStep[];
+}
+
+export interface KPICardSpec {
+  id: string;
+  title: string;
+  valueRef: string;
+  prevRef?: string;
+  sparklineRange?: string;
+  numFmt?: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  accent?: string;
+}
+
+export interface KPICardDTO {
+  id: string;
+  title: string;
+  valueRef: string;
+  prevRef?: string;
+  sparklineRange?: string;
+  numFmt?: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  accent?: string;
+  displayValue: string;
+  deltaText?: string;
+  deltaPositive?: boolean;
+  sparkline?: number[];
+}
+
+export type DBDriver = "sqlite" | "postgres" | "mysql" | "clickhouse" | "mssql";
+
+export interface DBConnectionSpec {
+  id: string;
+  name: string;
+  driver: DBDriver;
+  host?: string;
+  port?: number;
+  database?: string;
+  username?: string;
+  sslMode?: string;
+  filePath?: string;
+  savedQuery: string;
+  targetSheet?: string;
+}
+
+export interface BigDataSheetInfo {
+  sheetId: string;
+  isBigData: boolean;
+  sourcePath?: string;
+  format?: string;
+  rowCount: number;
+  visibleRows: number;
+  colCount: number;
+  headers?: string[];
+}
+
+export interface EquationDTO {
+  id: string;
+  latex: string;
+  omml?: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  fontSize?: number;
+  color?: string;
+}
+
+export interface SmartArtNodeDTO {
+  id: string;
+  text: string;
+  level: number;
+}
+
+export interface SmartArtDTO {
+  id: string;
+  layout: string;
+  category: string;
+  palette?: string;
+  nodes: SmartArtNodeDTO[];
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  cachedShapes?: ShapeSpec[];
+  readOnly?: boolean;
+}
+
+export interface EmbeddedObjectDTO {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  label: string;
+  sizeBytes: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Protect Sheet options (true = the action stays allowed on a protected sheet). */
+export interface SheetProtectionOptions {
+  formatCells?: boolean;
+  formatColumns?: boolean;
+  formatRows?: boolean;
+  insertColumns?: boolean;
+  insertRows?: boolean;
+  insertHyperlinks?: boolean;
+  deleteColumns?: boolean;
+  deleteRows?: boolean;
+  sort?: boolean;
+  autoFilter?: boolean;
+  pivotTables?: boolean;
+  objects?: boolean;
+  scenarios?: boolean;
+  noSelectLocked?: boolean;
+  noSelectUnlocked?: boolean;
 }

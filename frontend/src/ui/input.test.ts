@@ -25,7 +25,8 @@ describe("whole-line selection", () => {
 
   it("maps Ctrl+Shift+digit to Excel number formats", () => {
     expect(NUMFMT_SHORTCUTS.Digit5).toBe("0%");
-    expect(NUMFMT_SHORTCUTS.Digit3).toBe("dd.mm.yyyy");
+    expect(NUMFMT_SHORTCUTS.Digit3).toBe("d-mmm-yy");
+    expect(NUMFMT_SHORTCUTS.Digit2).toBe("h:mm AM/PM");
     expect(NUMFMT_SHORTCUTS.Backquote).toBe("");
   });
 });
@@ -33,17 +34,17 @@ describe("whole-line selection", () => {
 describe("command palette", () => {
   const run = vi.fn();
   const cmds: PaletteCommand[] = [
-    { label: "Объединить и поместить в центре", where: "Главная › Выравнивание", run },
-    { label: "Фильтр", where: "Данные › Сортировка и фильтр", run },
-    { label: "Закрепить области", where: "Вид › Окно", run },
-    { label: "Удалить дубликаты", where: "Данные › Работа с данными", run }
+    { label: "Merge & Center", where: "Home › Alignment", run },
+    { label: "Filter", where: "Data › Sort & Filter", run },
+    { label: "Freeze Panes", where: "View › Window", run },
+    { label: "Remove Duplicates", where: "Data › Data Tools", run }
   ];
 
   it("finds by any word, best match first", () => {
-    expect(filterCommands(cmds, "закреп").map((c) => c.label)).toEqual(["Закрепить области"]);
-    expect(filterCommands(cmds, "данные").map((c) => c.label)).toEqual(["Фильтр", "Удалить дубликаты"]);
-    expect(filterCommands(cmds, "фильтр данные")[0]?.label).toBe("Фильтр");
-    expect(filterCommands(cmds, "нет такого")).toEqual([]);
+    expect(filterCommands(cmds, "freeze").map((c) => c.label)).toEqual(["Freeze Panes"]);
+    expect(filterCommands(cmds, "data").map((c) => c.label)).toEqual(["Filter", "Remove Duplicates"]);
+    expect(filterCommands(cmds, "filter data")[0]?.label).toBe("Filter");
+    expect(filterCommands(cmds, "nonexistent")).toEqual([]);
   });
 
   it("runs the highlighted command with the keyboard", () => {
@@ -51,7 +52,7 @@ describe("command palette", () => {
     openCommandPalette(cmds, onClose);
     const input = document.querySelector<HTMLInputElement>(".og-palette-input");
     if (!input) throw new Error("no input");
-    input.value = "дубл";
+    input.value = "dupl";
     input.dispatchEvent(new Event("input"));
     expect(document.querySelectorAll(".og-palette-item")).toHaveLength(1);
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
@@ -64,8 +65,8 @@ describe("command palette", () => {
 describe("find bar", () => {
   const mutation = { sheetId: "s1" } as unknown as MutationResponse;
   const hits: FindMatchDTO[] = [
-    { sheetId: "s1", sheetName: "Альфа", ref: { r: 0, c: 0 }, addr: "A1", text: "Альфа" },
-    { sheetId: "s2", sheetName: "Бета", ref: { r: 3, c: 1 }, addr: "B4", text: "Альфа-2" }
+    { sheetId: "s1", sheetName: "Alpha", ref: { r: 0, c: 0 }, addr: "A1", text: "Alpha" },
+    { sheetId: "s2", sheetName: "Beta", ref: { r: 3, c: 1 }, addr: "B4", text: "Alpha-2" }
   ];
 
   function setup() {
@@ -85,18 +86,18 @@ describe("find bar", () => {
   it("sends regex, case and workbook flags and walks hits across sheets", async () => {
     const { bar, findAll, jump } = setup();
     bar.show(false);
-    bar.findInput.value = "Альф.";
+    bar.findInput.value = "Alph.";
     for (const flag of ["regex", "allSheets", "matchCase"]) {
       bar.el.querySelector<HTMLButtonElement>(`[data-flag="${flag}"]`)?.click();
     }
     await bar.next(1);
     expect(findAll).toHaveBeenCalledWith(expect.objectContaining({
-      query: "Альф.", regex: true, allSheets: true, matchCase: true, wholeCell: false, lookIn: "values"
+      query: "Alph.", regex: true, allSheets: true, matchCase: true, wholeCell: false, lookIn: "values"
     }));
     expect(jump).toHaveBeenLastCalledWith(hits[0]);
     await bar.next(1);
     expect(jump).toHaveBeenLastCalledWith(hits[1]);
-    expect(bar.status.textContent).toBe("2 из 2 · Бета!B4");
+    expect(bar.status.textContent).toBe("2 of 2 · Beta!B4");
     // Wraps around without searching again.
     await bar.next(1);
     expect(jump).toHaveBeenLastCalledWith(hits[0]);
@@ -105,22 +106,22 @@ describe("find bar", () => {
 
   it("replace all reports the count; a bad regex shows the error", async () => {
     const { bar, replaceAll, findAll } = setup();
-    bar.findInput.value = "Альфа";
-    bar.replaceInput.value = "Гамма";
+    bar.findInput.value = "Alpha";
+    bar.replaceInput.value = "Gamma";
     await bar.replaceAll();
-    expect(replaceAll).toHaveBeenCalledWith(expect.objectContaining({ query: "Альфа", replace: "Гамма" }));
-    expect(bar.status.textContent).toBe("Заменено: 2");
+    expect(replaceAll).toHaveBeenCalledWith(expect.objectContaining({ query: "Alpha", replace: "Gamma" }));
+    expect(bar.status.textContent).toBe("Replaced: 2");
 
-    findAll.mockRejectedValueOnce(new Error("неверное регулярное выражение: missing )"));
+    findAll.mockRejectedValueOnce(new Error("invalid regular expression: missing )"));
     bar.findInput.value = "(";
     bar.findInput.dispatchEvent(new Event("input"));
     await bar.next(1);
-    expect(bar.status.textContent).toBe("неверное регулярное выражение: missing )");
+    expect(bar.status.textContent).toBe("invalid regular expression: missing )");
   });
 
   it("replace one targets only the current cell", async () => {
     const { bar, replaceAll } = setup();
-    bar.findInput.value = "Альфа";
+    bar.findInput.value = "Alpha";
     await bar.next(1);
     await bar.replaceOne();
     expect(replaceAll).toHaveBeenCalledWith(expect.objectContaining({ sheetId: "s1", allSheets: false, onlyCell: { r: 0, c: 0 } }));

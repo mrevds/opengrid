@@ -8,27 +8,27 @@ export const CM_PER_INCH = 2.54;
 export const MARGIN_PRESETS: Array<{ id: string; label: string; m: PageMargins }> = [
   {
     id: "normal",
-    label: "Обычные",
+    label: "Normal",
     m: { top: 0.75, bottom: 0.75, left: 0.7, right: 0.7, header: 0.3, footer: 0.3 }
   },
   {
     id: "wide",
-    label: "Широкие",
+    label: "Wide",
     m: { top: 1, bottom: 1, left: 1, right: 1, header: 0.5, footer: 0.5 }
   },
   {
     id: "narrow",
-    label: "Узкие",
+    label: "Narrow",
     m: { top: 0.75, bottom: 0.75, left: 0.25, right: 0.25, header: 0.3, footer: 0.3 }
   }
 ];
 
 export const PAPERS: Array<[string, string]> = [
-  ["A4", "21 × 29,7 см"],
-  ["A3", "29,7 × 42 см"],
-  ["A5", "14,8 × 21 см"],
-  ["Letter", "21,6 × 27,9 см"],
-  ["Legal", "21,6 × 35,6 см"]
+  ["A4", "21 × 29.7 cm"],
+  ["A3", "29.7 × 42 cm"],
+  ["A5", "14.8 × 21 cm"],
+  ["Letter", "21.6 × 27.9 cm"],
+  ["Legal", "21.6 × 35.6 cm"]
 ];
 
 export function cm(inches: number): string {
@@ -81,10 +81,10 @@ export function parseRowSpan(text: string): [number, number] | null {
   const t = text.replace(/\$/g, "").trim();
   if (!t) return null;
   const m = /^(\d+)(?::(\d+))?$/.exec(t);
-  if (!m) throw new Error(`Строки «${text}» не распознаны — пример: 1:2`);
+  if (!m) throw new Error(`Invalid row range "${text}" — example: 1:2`);
   const a = Number(m[1]);
   const b = Number(m[2] ?? m[1]);
-  if (a < 1 || b < 1) throw new Error("Номера строк начинаются с 1");
+  if (a < 1 || b < 1) throw new Error("Row numbers start at 1");
   return [Math.min(a, b) - 1, Math.max(a, b) - 1];
 }
 
@@ -99,7 +99,7 @@ export function parseColSpan(text: string): [number, number] | null {
   const t = text.replace(/\$/g, "").trim();
   if (!t) return null;
   const m = /^([A-Za-z]{1,3})(?::([A-Za-z]{1,3}))?$/.exec(t);
-  if (!m?.[1]) throw new Error(`Столбцы «${text}» не распознаны — пример: A:B`);
+  if (!m?.[1]) throw new Error(`Invalid column range "${text}" — example: A:B`);
   const a = colIndex(m[1]);
   const b = colIndex(m[2] ?? m[1]);
   return [Math.min(a, b), Math.max(a, b)];
@@ -126,7 +126,7 @@ function parseArea(text: string): PageSetup["printArea"] {
   const [s, e] = t.includes(":") ? t.split(":") : [t, t];
   const p1 = parseA1(s ?? "");
   const p2 = parseA1(e ?? "");
-  if (!p1 || !p2) throw new Error(`Диапазон «${text}» не распознан — пример: A1:F40`);
+  if (!p1 || !p2) throw new Error(`Invalid range "${text}" — example: A1:F40`);
   return {
     start: { r: Math.min(p1.r, p2.r), c: Math.min(p1.c, p2.c) },
     end: { r: Math.max(p1.r, p2.r), c: Math.max(p1.c, p2.c) }
@@ -177,23 +177,26 @@ function section(title: string): HTMLDivElement {
 }
 
 /**
- * "Параметры страницы": everything on one form (page, margins in cm, sheet: area/titles/print options).
- * `selection` is offered by the "из выделения" buttons.
+ * Page Setup modal: everything on one form (page, margins in cm, sheet: area/titles/print options).
+ * `selection` is offered by the "from selection" buttons.
  */
 export function openPageSetupModal(opts: {
   setup: PageSetup;
   selection: { r1: number; c1: number; r2: number; c2: number };
   focus?: "titles";
+  /** Current header/footer text; when given the dialog shows Excel's Header/Footer tab. */
+  headerFooter?: { header: string; footer: string };
+  onApplyHeaderFooter?: (header: string, footer: string) => void;
   onApply: (ps: PageSetup) => void;
 }): void {
   const ps = editablePageSetup(opts.setup);
   const { body, footer, close, backdrop } = modalShell(
-    opts.focus === "titles" ? "Печатать заголовки" : "Параметры страницы"
+    opts.focus === "titles" ? "Print Titles" : "Page Setup"
   );
   backdrop.querySelector(".og-modal-card")?.classList.add("og-modal-pagesetup");
 
   // Page
-  const page = section("Страница");
+  const page = section("Page");
   const paper = document.createElement("select");
   paper.className = "og-select";
   for (const [id, size] of PAPERS) {
@@ -206,8 +209,8 @@ export function openPageSetupModal(opts: {
   const orient = document.createElement("select");
   orient.className = "og-select";
   for (const [v, l] of [
-    ["portrait", "Книжная"],
-    ["landscape", "Альбомная"]
+    ["portrait", "Portrait"],
+    ["landscape", "Landscape"]
   ] as const) {
     const o = document.createElement("option");
     o.value = v;
@@ -218,8 +221,8 @@ export function openPageSetupModal(opts: {
   const mode = document.createElement("select");
   mode.className = "og-select";
   for (const [v, l] of [
-    ["scale", "Установить масштаб"],
-    ["fit", "Разместить не более чем на"]
+    ["scale", "Adjust to"],
+    ["fit", "Fit to"]
   ] as const) {
     const o = document.createElement("option");
     o.value = v;
@@ -240,23 +243,23 @@ export function openPageSetupModal(opts: {
       scaleRow.append(
         mode,
         fw,
-        document.createTextNode(" стр. в ширину и "),
+        document.createTextNode(" page(s) wide by "),
         fh,
-        document.createTextNode(" стр. в высоту (0 — авто)")
+        document.createTextNode(" tall (0 = auto)")
       );
     } else {
-      scaleRow.append(mode, scale, document.createTextNode(" % от натуральной величины"));
+      scaleRow.append(mode, scale, document.createTextNode(" % normal size"));
     }
   };
   mode.addEventListener("change", syncMode);
   syncMode();
   const pageRow = document.createElement("div");
   pageRow.className = "og-ps-row";
-  pageRow.append(field("Бумага", paper), field("Ориентация", orient));
+  pageRow.append(field("Paper size", paper), field("Orientation", orient));
   page.append(pageRow, scaleRow);
 
   // Margins in cm
-  const marg = section("Поля, см");
+  const marg = section("Margins (cm)");
   const m = effectiveMargins(ps);
   const mk = (v: number): HTMLInputElement => {
     const i = input(cm(v), "64px");
@@ -274,52 +277,52 @@ export function openPageSetupModal(opts: {
   const mRow1 = document.createElement("div");
   mRow1.className = "og-ps-row";
   mRow1.append(
-    field("Верхнее", mi.top),
-    field("Нижнее", mi.bottom),
-    field("Левое", mi.left),
-    field("Правое", mi.right)
+    field("Top", mi.top),
+    field("Bottom", mi.bottom),
+    field("Left", mi.left),
+    field("Right", mi.right)
   );
   const mRow2 = document.createElement("div");
   mRow2.className = "og-ps-row";
-  const cH = checkbox("Центрировать по горизонтали", ps.centerH);
-  const cV = checkbox("по вертикали", ps.centerV);
+  const cH = checkbox("Center horizontally", ps.centerH);
+  const cV = checkbox("vertically", ps.centerV);
   mRow2.append(
-    field("Верхний колонтитул", mi.header),
-    field("Нижний колонтитул", mi.footer),
+    field("Header", mi.header),
+    field("Footer", mi.footer),
     cH.el,
     cV.el
   );
   marg.append(mRow1, mRow2);
 
   // Sheet
-  const sheet = section("Лист");
+  const sheet = section("Sheet");
   const area = input(formatArea(ps), "140px");
-  area.placeholder = "весь лист";
+  area.placeholder = "entire sheet";
   const rows = input(formatRowSpan(ps.titleRows), "90px");
   rows.placeholder = "$1:$1";
   const cols = input(formatColSpan(ps.titleCols), "90px");
   cols.placeholder = "$A:$A";
   const s = opts.selection;
   const fromSel = (target: HTMLInputElement, kind: "area" | "rows" | "cols"): HTMLButtonElement =>
-    button("из выделения", "og-btn og-btn-sm", () => {
+    button("from selection", "og-btn og-btn-sm", () => {
       if (kind === "area") target.value = `${cellToA1(s.r1, s.c1)}:${cellToA1(s.r2, s.c2)}`;
       if (kind === "rows") target.value = formatRowSpan([s.r1, s.r2]);
       if (kind === "cols") target.value = formatColSpan([s.c1, s.c2]);
     });
   const sRow1 = document.createElement("div");
   sRow1.className = "og-ps-row";
-  sRow1.append(field("Область печати", area), fromSel(area, "area"));
+  sRow1.append(field("Print area", area), fromSel(area, "area"));
   const sRow2 = document.createElement("div");
   sRow2.className = "og-ps-row";
   sRow2.append(
-    field("Сквозные строки", rows, "повторяются сверху на каждой странице"),
+    field("Rows to repeat at top", rows, "repeated at top of each page"),
     fromSel(rows, "rows"),
-    field("Сквозные столбцы", cols, "повторяются слева"),
+    field("Columns to repeat at left", cols, "repeated on the left"),
     fromSel(cols, "cols")
   );
-  const grid = checkbox("Печатать сетку", ps.printGridlines);
+  const grid = checkbox("Print gridlines", ps.printGridlines);
   const heads = checkbox(
-    "Печатать заголовки строк и столбцов (1, 2, 3… / A, B, C…)",
+    "Print row and column headings (1, 2, 3… / A, B, C…)",
     ps.printHeadings
   );
   const sRow3 = document.createElement("div");
@@ -330,10 +333,37 @@ export function openPageSetupModal(opts: {
   const err = document.createElement("div");
   err.className = "og-field-hint og-ps-error";
 
+  const hfSection = section("Header/Footer");
+  const hfHeader = input(opts.headerFooter?.header ?? "", "100%");
+  const hfFooter = input(opts.headerFooter?.footer ?? "", "100%");
+  const hfRow1 = document.createElement("div");
+  hfRow1.className = "og-ps-row";
+  hfRow1.append(field("Header", hfHeader, "&L left &C center &R right; &P page, &N pages, &D date, &F file, &A sheet"));
+  const hfRow2 = document.createElement("div");
+  hfRow2.className = "og-ps-row";
+  hfRow2.append(field("Footer", hfFooter));
+  hfSection.append(hfRow1, hfRow2);
+
   if (opts.focus === "titles") {
     body.append(sheet, err);
   } else {
-    body.append(page, marg, sheet, err);
+    // Excel's Page Setup tabs: Page / Margins / Header/Footer / Sheet.
+    const tabs: Array<[string, HTMLElement]> = [["Page", page], ["Margins", marg]];
+    if (opts.headerFooter) tabs.push(["Header/Footer", hfSection]);
+    tabs.push(["Sheet", sheet]);
+    const bar = document.createElement("div");
+    bar.className = "og-fmt-tabs";
+    bar.style.display = "flex";
+    bar.style.gap = "4px";
+    const show = (idx: number): void => {
+      tabs.forEach(([, el], i) => { el.style.display = i === idx ? "" : "none"; });
+      Array.from(bar.children).forEach((b, i) => { b.classList.toggle("active", i === idx); });
+    };
+    tabs.forEach(([name], i) => {
+      bar.appendChild(button(name, "og-btn", () => { show(i); }));
+    });
+    body.append(bar, ...tabs.map(([, el]) => el), err);
+    show(0);
   }
   setTimeout(() => {
     (opts.focus === "titles" ? rows : paper).focus();
@@ -342,7 +372,7 @@ export function openPageSetupModal(opts: {
   const num = (i: HTMLInputElement, what: string): number => {
     const v = Number(i.value.replace(",", ".").trim());
     if (!Number.isFinite(v) || v < 0 || v > 25)
-      throw new Error(`${what}: введите число сантиметров от 0 до 25`);
+      throw new Error(`${what}: enter a number in cm from 0 to 25`);
     return v / CM_PER_INCH;
   };
   const apply = (): void => {
@@ -357,17 +387,17 @@ export function openPageSetupModal(opts: {
           out.fitHeight = Math.max(0, Math.round(Number(fh.value) || 0));
         } else {
           const sc = Math.round(Number(scale.value));
-          if (!(sc >= 10 && sc <= 400)) throw new Error("Масштаб: от 10 до 400 %");
+          if (!(sc >= 10 && sc <= 400)) throw new Error("Scale: 10 to 400%");
           out.fitToPage = false;
           out.scale = sc === 100 ? 0 : sc;
         }
         out.margins = {
-          top: num(mi.top, "Верхнее поле"),
-          bottom: num(mi.bottom, "Нижнее поле"),
-          left: num(mi.left, "Левое поле"),
-          right: num(mi.right, "Правое поле"),
-          header: num(mi.header, "Верхний колонтитул"),
-          footer: num(mi.footer, "Нижний колонтитул")
+          top: num(mi.top, "Top margin"),
+          bottom: num(mi.bottom, "Bottom margin"),
+          left: num(mi.left, "Left margin"),
+          right: num(mi.right, "Right margin"),
+          header: num(mi.header, "Header margin"),
+          footer: num(mi.footer, "Footer margin")
         };
         out.centerH = cH.box.checked;
         out.centerV = cV.box.checked;
@@ -379,6 +409,7 @@ export function openPageSetupModal(opts: {
       out.printHeadings = heads.box.checked;
       close();
       opts.onApply(out);
+      if (opts.headerFooter && opts.focus !== "titles") opts.onApplyHeaderFooter?.(hfHeader.value, hfFooter.value);
     } catch (e) {
       err.textContent = e instanceof Error ? e.message : String(e);
     }
@@ -386,16 +417,16 @@ export function openPageSetupModal(opts: {
   body.addEventListener("keydown", (e) => {
     if (e.key === "Enter") apply();
   });
-  footer.append(button("Отмена", "og-btn", close), button("ОК", "og-btn og-btn-primary", apply));
+  footer.append(button("Cancel", "og-btn", close), button("OK", "og-btn og-btn-primary", apply));
 }
 
-/** Data → «Промежуточные итоги» dialog (Excel's Subtotal). */
+/** Data → Subtotal dialog. */
 export function openSubtotalModal(opts: {
   fields: SubtotalField[];
   onApply: (groupCol: number, fn: string, totalCols: number[], replace: boolean) => void;
   onRemoveAll: () => void;
 }): void {
-  const { body, footer, close } = modalShell("Промежуточные итоги");
+  const { body, footer, close } = modalShell("Subtotal");
   const mkSelect = (items: Array<[string, string]>): HTMLSelectElement => {
     const sel = document.createElement("select");
     sel.className = "og-select";
@@ -407,16 +438,16 @@ export function openSubtotalModal(opts: {
     }
     return sel;
   };
-  const name = (f: SubtotalField): string => f.header || `Столбец ${String(f.offset + 1)}`;
+  const name = (f: SubtotalField): string => f.header || `Column ${String(f.offset + 1)}`;
   const group = mkSelect(opts.fields.map((f) => [String(f.offset), name(f)]));
   const firstText = opts.fields.find((f) => !f.numeric);
   if (firstText) group.value = String(firstText.offset);
   const fn = mkSelect([
-    ["SUM", "Сумма"],
-    ["COUNT", "Количество"],
-    ["AVERAGE", "Среднее"],
-    ["MAX", "Максимум"],
-    ["MIN", "Минимум"]
+    ["SUM", "Sum"],
+    ["COUNT", "Count"],
+    ["AVERAGE", "Average"],
+    ["MAX", "Max"],
+    ["MIN", "Min"]
   ]);
   const checks = document.createElement("div");
   checks.className = "og-st-checks";
@@ -426,27 +457,27 @@ export function openSubtotalModal(opts: {
     boxes.push([f.offset, c.box]);
     checks.appendChild(c.el);
   }
-  const replace = checkbox("Заменить текущие итоги", true);
+  const replace = checkbox("Replace current subtotals", true);
   const hint = document.createElement("div");
   hint.className = "og-field-hint";
   hint.textContent =
-    "Строки должны быть отсортированы по столбцу группировки: итог вставляется там, где значение меняется. " +
-    "Слева появятся кнопки −/+ для сворачивания групп.";
+    "Rows must be sorted by the grouping column: a subtotal is inserted whenever the value changes. " +
+    "Outline buttons (−/+) will appear on the left to collapse/expand groups.";
   const err = document.createElement("div");
   err.className = "og-field-hint og-ps-error";
-  body.append(field("При каждом изменении в:", group), field("Операция:", fn), field("Добавить итоги по:", checks), replace.el, hint, err);
-  const remove = button("Убрать все", "og-btn", () => {
+  body.append(field("At each change in:", group), field("Use function:", fn), field("Add subtotal to:", checks), replace.el, hint, err);
+  const remove = button("Remove All", "og-btn", () => {
     close();
     opts.onRemoveAll();
   });
   remove.classList.add("og-picker-extra");
   footer.append(
     remove,
-    button("Отмена", "og-btn", close),
-    button("ОК", "og-btn og-btn-primary", () => {
+    button("Cancel", "og-btn", close),
+    button("OK", "og-btn og-btn-primary", () => {
       const cols = boxes.filter(([, b]) => b.checked).map(([o]) => o);
       if (cols.length === 0) {
-        err.textContent = "Отметьте хотя бы один столбец";
+        err.textContent = "Select at least one column";
         return;
       }
       close();

@@ -1,0 +1,45 @@
+id: io.github.mrevds.OpenGrid
+runtime: org.gnome.Platform
+runtime-version: '47'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.golang
+  - org.freedesktop.Sdk.Extension.node22
+command: opengrid
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  - --filesystem=home
+
+modules:
+  - name: opengrid
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/golang/bin:/usr/lib/sdk/node22/bin
+      env:
+        CGO_ENABLED: '1'
+    build-commands:
+      - |
+        if [ ! -x build/bin/opengrid ]; then
+          npm --prefix frontend ci
+          npm --prefix frontend run build
+          mkdir -p build/bin
+          go build -tags production,webkit2_41 -ldflags "-s -w" -o build/bin/opengrid ./cmd/opengrid
+        fi
+      - install -Dm755 build/bin/opengrid /app/bin/opengrid
+      - install -Dm644 packaging/linux/opengrid.desktop /app/share/applications/io.github.mrevds.OpenGrid.desktop
+      - sed -i 's/^Icon=opengrid$/Icon=io.github.mrevds.OpenGrid/' /app/share/applications/io.github.mrevds.OpenGrid.desktop
+      - install -Dm644 packaging/linux/opengrid-mime.xml /app/share/mime/packages/io.github.mrevds.OpenGrid.xml
+      - install -Dm644 packaging/linux/icons/opengrid.svg /app/share/icons/hicolor/scalable/apps/io.github.mrevds.OpenGrid.svg
+      - install -Dm644 packaging/linux/flatpak/io.github.mrevds.OpenGrid.metainfo.xml /app/share/metainfo/io.github.mrevds.OpenGrid.metainfo.xml
+      - install -Dm644 LICENSE /app/share/licenses/io.github.mrevds.OpenGrid/LICENSE
+    sources:
+      - type: dir
+        path: ../../..
+        skip:
+          - .git
+          - .flatpak-builder
+          - dist
+          - frontend/node_modules

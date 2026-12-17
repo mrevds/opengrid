@@ -37,11 +37,11 @@ export function openCommandPalette(cmds: PaletteCommand[], onClose?: () => void)
   const box = document.createElement("div");
   box.className = "og-palette";
   box.setAttribute("role", "dialog");
-  box.setAttribute("aria-label", "Палитра команд");
+  box.setAttribute("aria-label", "Command Palette");
   const input = document.createElement("input");
   input.className = "og-palette-input";
-  input.placeholder = "Найти команду: «объединить», «фильтр», «закрепить»...";
-  input.setAttribute("aria-label", "Команда");
+  input.placeholder = "Search commands: \"merge\", \"filter\", \"freeze\"...";
+  input.setAttribute("aria-label", "Command");
   const list = document.createElement("div");
   list.className = "og-palette-list";
   list.setAttribute("role", "listbox");
@@ -67,7 +67,7 @@ export function openCommandPalette(cmds: PaletteCommand[], onClose?: () => void)
     if (shown.length === 0) {
       const empty = document.createElement("div");
       empty.className = "og-palette-empty";
-      empty.textContent = "Ничего не найдено";
+      empty.textContent = "No matching commands";
       list.appendChild(empty);
       return;
     }

@@ -4,8 +4,13 @@ import (
 	"fmt"
 	"strings"
 
+	"opengrid/internal/core/coord"
+	"opengrid/internal/core/formula/ast"
+	"opengrid/internal/core/formula/eval"
 	"opengrid/internal/core/formula/funcs"
+	"opengrid/internal/core/formula/parser"
 	"opengrid/internal/core/value"
+	"opengrid/internal/core/workbook"
 )
 
 // Advanced Filter criteria, Excel semantics: the first row of the criteria range holds column
@@ -22,11 +27,13 @@ type AdvFilterCell struct {
 }
 
 type advCond struct {
-	col     int
-	op      string
-	operand string
-	num     float64
-	isNum   bool
+	col        int
+	op         string
+	operand    string
+	num        float64
+	isNum      bool
+	formulaAST ast.Expr
+	critRow    int32
 }
 
 // AdvancedFilter is a compiled criteria range.
@@ -51,7 +58,7 @@ func CompileAdvancedFilter(listHeaders, critHeaders []string, critRows [][]strin
 			}
 		}
 		if colOf[j] < 0 {
-			return nil, fmt.Errorf("заголовок «%s» из диапазона условий не найден в исходном диапазоне", strings.TrimSpace(h))
+			return nil, fmt.Errorf("criteria header %q not found in source range", strings.TrimSpace(h))
 		}
 	}
 	f := &AdvancedFilter{}
@@ -62,11 +69,69 @@ func CompileAdvancedFilter(listHeaders, critHeaders []string, critRows [][]strin
 				continue
 			}
 			if colOf[j] < 0 {
-				return nil, fmt.Errorf("над условием «%s» нет заголовка столбца", text)
+				return nil, fmt.Errorf("missing column header above criteria %q", text)
 			}
 			alt = append(alt, parseAdvCond(colOf[j], text))
 		}
 		f.alts = append(f.alts, alt)
+	}
+	return f, nil
+}
+
+// CompileAdvancedFilterWithFormulas compiles criteria supporting both column-header criteria and
+// computed formula criteria (columns whose header is blank or does not match any list header and
+// whose criteria cells hold formulas starting with "=").
+func CompileAdvancedFilterWithFormulas(listHeaders, critHeaders []string, critInputs [][]string) (*AdvancedFilter, error) {
+	colOf := make([]int, len(critHeaders))
+	for j, h := range critHeaders {
+		colOf[j] = -1
+		key := strings.ToLower(strings.TrimSpace(h))
+		if key == "" {
+			continue
+		}
+		for i, lh := range listHeaders {
+			if strings.ToLower(strings.TrimSpace(lh)) == key {
+				colOf[j] = i
+				break
+			}
+		}
+	}
+	hasFormula := make([]bool, len(critHeaders))
+	f := &AdvancedFilter{}
+	for r, row := range critInputs {
+		var alt []advCond
+		for j, text := range row {
+			if j >= len(colOf) || text == "" {
+				continue
+			}
+			if colOf[j] >= 0 {
+				alt = append(alt, parseAdvCond(colOf[j], text))
+				continue
+			}
+			if strings.HasPrefix(text, "=") {
+				parsed, err := parser.Parse(text)
+				if err != nil {
+					return nil, fmt.Errorf("criteria formula %q: %w", text, err)
+				}
+				hasFormula[j] = true
+				alt = append(alt, advCond{
+					col:        -1,
+					formulaAST: parsed,
+					critRow:    int32(r),
+				})
+				continue
+			}
+			if h := strings.TrimSpace(critHeaders[j]); h != "" {
+				return nil, fmt.Errorf("criteria header %q not found in source range", h)
+			}
+			return nil, fmt.Errorf("missing column header above criteria %q", text)
+		}
+		f.alts = append(f.alts, alt)
+	}
+	for j, h := range critHeaders {
+		if colOf[j] < 0 && strings.TrimSpace(h) != "" && !hasFormula[j] {
+			return nil, fmt.Errorf("criteria header %q not found in source range", strings.TrimSpace(h))
+		}
 	}
 	return f, nil
 }
@@ -92,13 +157,36 @@ func parseAdvCond(col int, text string) advCond {
 // Match reports whether a list row satisfies the criteria. A filter with no alternatives, or with
 // an alternative that has no conditions, accepts every row.
 func (f *AdvancedFilter) Match(row []AdvFilterCell) bool {
+	return f.MatchWithRow(nil, "", 0, 0, row)
+}
+
+// MatchWithRow reports whether data row rowIdx (0-based relative to listStartRow) satisfies the
+// criteria, evaluating any computed formula criteria against wb/sheetID.
+func (f *AdvancedFilter) MatchWithRow(wb *workbook.Workbook, sheetID string, listStartRow int32, rowIdx int, row []AdvFilterCell) bool {
 	if f == nil || len(f.alts) == 0 {
 		return true
 	}
+	var ev *eval.Evaluator
 	for _, alt := range f.alts {
 		ok := true
 		for _, c := range alt {
-			if c.col >= len(row) || !c.match(row[c.col]) {
+			if c.formulaAST != nil {
+				if wb == nil {
+					ok = false
+					break
+				}
+				if ev == nil {
+					ev = eval.New(nil)
+				}
+				shifted := ast.ShiftRefs(c.formulaAST, int32(rowIdx), 0)
+				res := ev.Eval(wb, sheetID, coord.CellRef{Row: listStartRow + int32(rowIdx)}, shifted)
+				if !((res.Kind == value.KindBool && res.Bool) || (res.Kind == value.KindNumber && res.Num != 0)) {
+					ok = false
+					break
+				}
+				continue
+			}
+			if c.col < 0 || c.col >= len(row) || !c.match(row[c.col]) {
 				ok = false
 				break
 			}

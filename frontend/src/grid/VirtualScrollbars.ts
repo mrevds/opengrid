@@ -26,6 +26,9 @@ export class VirtualScrollbars {
   private dragAxis: "none" | "v" | "h" = "none";
   private dragStartPos = 0;
   private dragStartIndex = 0;
+  // Scroll extents are frozen while a thumb is dragged: otherwise they grow with topRow/leftCol
+  // and the thumb drifts away from the pointer.
+  private dragMax = 1;
 
   constructor(host: HTMLElement, cb: ScrollCallbacks) {
     this.cb = cb;
@@ -59,8 +62,12 @@ export class VirtualScrollbars {
     this.visRows = Math.max(1, visRows);
     this.visCols = Math.max(1, visCols);
     // Smooth dynamic scroll extent: grows as you scroll or add data, up to MAX_ROWS / MAX_COLS.
-    this.maxRow = Math.min(MAX_ROWS - 1, Math.max(200, usedEndRow + 100, topRow + this.visRows * 2));
-    this.maxCol = Math.min(MAX_COLS - 1, Math.max(40, usedEndCol + 20, leftCol + this.visCols * 2));
+    if (this.dragAxis !== "v") {
+      this.maxRow = Math.min(MAX_ROWS - 1, Math.max(200, usedEndRow + 100, topRow + this.visRows * 2));
+    }
+    if (this.dragAxis !== "h") {
+      this.maxCol = Math.min(MAX_COLS - 1, Math.max(40, usedEndCol + 20, leftCol + this.visCols * 2));
+    }
 
     const vTrackH = Math.max(40, this.vTrack.clientHeight);
     const vThumbH = Math.max(28, Math.min(vTrackH, (this.visRows / this.maxRow) * vTrackH));
@@ -78,50 +85,58 @@ export class VirtualScrollbars {
   }
 
   private bindEvents(): void {
-    this.vThumb.addEventListener("mousedown", (e) => {
+    const startDrag = (axis: "v" | "h", e: PointerEvent, thumb: HTMLElement): void => {
       e.preventDefault();
       e.stopPropagation();
-      this.dragAxis = "v";
-      this.dragStartPos = e.clientY;
-      this.dragStartIndex = this.topRow;
-    });
+      this.dragAxis = axis;
+      this.dragStartPos = axis === "v" ? e.clientY : e.clientX;
+      this.dragStartIndex = axis === "v" ? this.topRow : this.leftCol;
+      this.dragMax = axis === "v" ? this.maxRow : this.maxCol;
+      thumb.setPointerCapture(e.pointerId);
+      thumb.classList.add("og-dragging");
+    };
 
-    this.hThumb.addEventListener("mousedown", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      this.dragAxis = "h";
-      this.dragStartPos = e.clientX;
-      this.dragStartIndex = this.leftCol;
-    });
-
-    this.vTrack.addEventListener("mousedown", (e) => {
-      if (e.target === this.vThumb) return;
-      const rect = this.vTrack.getBoundingClientRect();
-      const ratio = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
-      this.cb.onScrollRow(Math.floor(ratio * this.maxRow));
-    });
-
-    this.hTrack.addEventListener("mousedown", (e) => {
-      if (e.target === this.hThumb) return;
-      const rect = this.hTrack.getBoundingClientRect();
-      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
-      this.cb.onScrollCol(Math.floor(ratio * this.maxCol));
-    });
-
-    window.addEventListener("mousemove", (e) => {
-      if (this.dragAxis === "v") {
-        const trackH = Math.max(1, this.vTrack.clientHeight - this.vThumb.clientHeight);
-        const deltaRows = Math.round(((e.clientY - this.dragStartPos) / trackH) * this.maxRow);
-        this.cb.onScrollRow(Math.max(0, Math.min(MAX_ROWS - 1, this.dragStartIndex + deltaRows)));
-      } else if (this.dragAxis === "h") {
-        const trackW = Math.max(1, this.hTrack.clientWidth - this.hThumb.clientWidth);
-        const deltaCols = Math.round(((e.clientX - this.dragStartPos) / trackW) * this.maxCol);
-        this.cb.onScrollCol(Math.max(0, Math.min(MAX_COLS - 1, this.dragStartIndex + deltaCols)));
+    const moveDrag = (axis: "v" | "h", e: PointerEvent): void => {
+      if (this.dragAxis !== axis) return;
+      if (axis === "v") {
+        const trackH = Math.max(1, this.vTrack.clientHeight - this.vThumb.offsetHeight);
+        const delta = Math.round(((e.clientY - this.dragStartPos) / trackH) * this.dragMax);
+        this.cb.onScrollRow(Math.max(0, Math.min(MAX_ROWS - 1, this.dragStartIndex + delta)));
+      } else {
+        const trackW = Math.max(1, this.hTrack.clientWidth - this.hThumb.offsetWidth);
+        const delta = Math.round(((e.clientX - this.dragStartPos) / trackW) * this.dragMax);
+        this.cb.onScrollCol(Math.max(0, Math.min(MAX_COLS - 1, this.dragStartIndex + delta)));
       }
+    };
+
+    const endDrag = (thumb: HTMLElement, e: PointerEvent): void => {
+      this.dragAxis = "none";
+      thumb.classList.remove("og-dragging");
+      if (thumb.hasPointerCapture(e.pointerId)) thumb.releasePointerCapture(e.pointerId);
+    };
+
+    this.vThumb.addEventListener("pointerdown", (e) => { startDrag("v", e, this.vThumb); });
+    this.hThumb.addEventListener("pointerdown", (e) => { startDrag("h", e, this.hThumb); });
+    this.vThumb.addEventListener("pointermove", (e) => { moveDrag("v", e); });
+    this.hThumb.addEventListener("pointermove", (e) => { moveDrag("h", e); });
+    for (const t of [this.vThumb, this.hThumb]) {
+      t.addEventListener("pointerup", (e) => { endDrag(t, e); });
+      t.addEventListener("pointercancel", (e) => { endDrag(t, e); });
+    }
+
+    // Clicking the empty track pages toward the click (like a native scrollbar).
+    this.vTrack.addEventListener("pointerdown", (e) => {
+      if (e.target === this.vThumb) return;
+      const above = e.clientY < this.vThumb.getBoundingClientRect().top;
+      const page = Math.max(1, this.visRows - 1);
+      this.cb.onScrollRow(Math.max(0, Math.min(MAX_ROWS - 1, this.topRow + (above ? -page : page))));
     });
 
-    window.addEventListener("mouseup", () => {
-      this.dragAxis = "none";
+    this.hTrack.addEventListener("pointerdown", (e) => {
+      if (e.target === this.hThumb) return;
+      const left = e.clientX < this.hThumb.getBoundingClientRect().left;
+      const page = Math.max(1, this.visCols - 1);
+      this.cb.onScrollCol(Math.max(0, Math.min(MAX_COLS - 1, this.leftCol + (left ? -page : page))));
     });
   }
 }

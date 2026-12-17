@@ -7,19 +7,22 @@ import (
 
 // sheetObjects is a deep copy of a sheet's floating and table layer (charts, pictures, shapes, slicers, tables, autofilter, print header/footer).
 type sheetObjects struct {
-	charts        []workbook.ChartSpec
-	images        []workbook.ImageSpec
-	shapes        []workbook.ShapeSpec
-	slicers       []workbook.SlicerSpec
-	tables        []workbook.TableSpec
-	autoFilter    *coord.RangeRef
-	pageHF        workbook.PageHeaderFooter
-	pageSetup     workbook.PageSetup
-	background    string
-	backgroundExt string
-	rowGroups     []workbook.OutlineGroup
-	dataTables    []workbook.DataTable
-	scenarios     []workbook.Scenario
+	charts          []workbook.ChartSpec
+	images          []workbook.ImageSpec
+	shapes          []workbook.ShapeSpec
+	slicers         []workbook.SlicerSpec
+	equations       []workbook.EquationSpec
+	smartArts       []workbook.SmartArtSpec
+	embeddedObjects []workbook.EmbeddedObjectSpec
+	tables          []workbook.TableSpec
+	autoFilter      *coord.RangeRef
+	pageHF          workbook.PageHeaderFooter
+	pageSetup       workbook.PageSetup
+	background      string
+	backgroundExt   string
+	rowGroups       []workbook.OutlineGroup
+	dataTables      []workbook.DataTable
+	scenarios       []workbook.Scenario
 }
 
 func captureObjects(sh *workbook.Sheet) *sheetObjects {
@@ -29,19 +32,22 @@ func captureObjects(sh *workbook.Sheet) *sheetObjects {
 		afCopy = &rg
 	}
 	return &sheetObjects{
-		charts:        append([]workbook.ChartSpec(nil), sh.Charts...),
-		images:        append([]workbook.ImageSpec(nil), sh.Images...),
-		shapes:        append([]workbook.ShapeSpec(nil), sh.Shapes...),
-		slicers:       append([]workbook.SlicerSpec(nil), sh.Slicers...),
-		tables:        append([]workbook.TableSpec(nil), sh.Tables...),
-		autoFilter:    afCopy,
-		pageHF:        sh.PageHF,
-		pageSetup:     sh.PageSetup.Clone(),
-		background:    sh.Background,
-		backgroundExt: sh.BackgroundExt,
-		rowGroups:     append([]workbook.OutlineGroup(nil), sh.RowGroups...),
-		dataTables:    workbook.CloneDataTables(sh.DataTables),
-		scenarios:     workbook.CloneScenarios(sh.Scenarios),
+		charts:          append([]workbook.ChartSpec(nil), sh.Charts...),
+		images:          append([]workbook.ImageSpec(nil), sh.Images...),
+		shapes:          append([]workbook.ShapeSpec(nil), sh.Shapes...),
+		slicers:         append([]workbook.SlicerSpec(nil), sh.Slicers...),
+		equations:       workbook.CloneEquations(sh.Equations),
+		smartArts:       workbook.CloneSmartArts(sh.SmartArts),
+		embeddedObjects: workbook.CloneEmbeddedObjects(sh.EmbeddedObjects),
+		tables:          append([]workbook.TableSpec(nil), sh.Tables...),
+		autoFilter:      afCopy,
+		pageHF:          sh.PageHF,
+		pageSetup:       sh.PageSetup.Clone(),
+		background:      sh.Background,
+		backgroundExt:   sh.BackgroundExt,
+		rowGroups:       append([]workbook.OutlineGroup(nil), sh.RowGroups...),
+		dataTables:      workbook.CloneDataTables(sh.DataTables),
+		scenarios:       workbook.CloneScenarios(sh.Scenarios),
 	}
 }
 
@@ -50,6 +56,9 @@ func (o *sheetObjects) restore(sh *workbook.Sheet) {
 	sh.Images = append([]workbook.ImageSpec(nil), o.images...)
 	sh.Shapes = append([]workbook.ShapeSpec(nil), o.shapes...)
 	sh.Slicers = append([]workbook.SlicerSpec(nil), o.slicers...)
+	sh.Equations = workbook.CloneEquations(o.equations)
+	sh.SmartArts = workbook.CloneSmartArts(o.smartArts)
+	sh.EmbeddedObjects = workbook.CloneEmbeddedObjects(o.embeddedObjects)
 	sh.Tables = append([]workbook.TableSpec(nil), o.tables...)
 	if o.autoFilter != nil {
 		rg := *o.autoFilter
@@ -202,9 +211,9 @@ type SetWorkbookProtectedCommand struct {
 // Label returns the undo caption.
 func (c *SetWorkbookProtectedCommand) Label() string {
 	if c.Protected {
-		return "Защитить структуру книги"
+		return "Protect Workbook"
 	}
-	return "Снять защиту книги"
+	return "Unprotect Workbook"
 }
 
 // Do applies the requested workbook protection flag.
@@ -233,7 +242,7 @@ type SetWorkbookThemeCommand struct {
 
 // Label returns the undo caption.
 func (c *SetWorkbookThemeCommand) Label() string {
-	return "Тема оформления"
+	return "Theme"
 }
 
 // Do applies the new theme and updates the workbook's default font family.
@@ -270,7 +279,7 @@ func (c *AddPopulatedSheetCommand) Label() string {
 	if c.LabelText != "" {
 		return c.LabelText
 	}
-	return "Добавить лист"
+	return "Insert Sheet"
 }
 
 // Do appends Sheet, activates it, and recalculates formulas.

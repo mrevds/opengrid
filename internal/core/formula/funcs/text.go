@@ -2,6 +2,7 @@ package funcs
 
 import (
 	"math"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -135,7 +136,9 @@ func fnTrim(_ Context, args []Arg) value.Value {
 	if e != value.ErrNone {
 		return value.Error(e)
 	}
-	return value.String(strings.Join(strings.Fields(s), " "))
+	// Excel's TRIM only removes ASCII spaces (a non-breaking space stays) and collapses inner runs to one.
+	parts := strings.FieldsFunc(s, func(r rune) bool { return r == ' ' })
+	return value.String(strings.Join(parts, " "))
 }
 
 func fnLower(_ Context, args []Arg) value.Value {
@@ -392,13 +395,45 @@ func fnValue(_ Context, args []Arg) value.Value {
 	if n, e := ToNumber(sc); e == value.ErrNone {
 		return value.Number(n)
 	}
+	if sc.Kind == value.KindError {
+		return sc
+	}
 	if sc.Kind == value.KindString {
 		parsed := value.ParseUserInputWithLocale(sc.Str, true)
 		if parsed.Value.Kind == value.KindNumber {
 			return parsed.Value
 		}
+		if n, ok := parseAccountingNumber(sc.Str); ok {
+			return value.Number(n)
+		}
 	}
 	return value.Error(value.ErrValue)
+}
+
+// parseAccountingNumber reads "$1,000", "(5)", "-$5.50" and "1,234.5" like VALUE does.
+func parseAccountingNumber(s string) (float64, bool) {
+	t := strings.TrimSpace(s)
+	neg := false
+	if strings.HasPrefix(t, "(") && strings.HasSuffix(t, ")") {
+		neg, t = true, strings.TrimSpace(t[1:len(t)-1])
+	}
+	if strings.HasPrefix(t, "-") {
+		neg, t = !neg, strings.TrimSpace(t[1:])
+	}
+	t = strings.TrimLeft(t, "$€£¥")
+	t = strings.TrimSpace(t)
+	if t == "" || strings.ContainsAny(t, " ") {
+		return 0, false
+	}
+	t = strings.ReplaceAll(t, ",", "")
+	f, err := strconv.ParseFloat(t, 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, false
+	}
+	if neg {
+		f = -f
+	}
+	return f, true
 }
 
 func fnExact(_ Context, args []Arg) value.Value {

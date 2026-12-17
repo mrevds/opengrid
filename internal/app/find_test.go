@@ -4,9 +4,7 @@ import (
 	"testing"
 
 	"opengrid/internal/app/dto"
-	"opengrid/internal/app/settings"
 	"opengrid/internal/core/coord"
-	"opengrid/internal/core/numfmt"
 )
 
 func TestFindReplaceWorkbookRegex(t *testing.T) {
@@ -110,9 +108,8 @@ func TestPasteHTMLKeepsFormattingAndUndoesInOneStep(t *testing.T) {
 	}
 }
 
-func TestNumberLocaleSetting(t *testing.T) {
+func TestNumberLocaleDisplay(t *testing.T) {
 	a := New(testEnv{dir: t.TempDir()}, nil, "")
-	t.Cleanup(func() { numfmt.SetRussianDisplay(false) })
 	sid := a.GetWorkbookMeta().ActiveSheetID
 	if _, err := a.SetCellInput(sid, 0, 0, "1 234,5"); err != nil {
 		t.Fatal(err)
@@ -134,18 +131,14 @@ func TestNumberLocaleSetting(t *testing.T) {
 		return ""
 	}
 	if got := display(); got != "1,234.50" {
-		t.Fatalf("en display %q", got)
+		t.Fatalf("standard en display = %q, want 1,234.50", got)
 	}
-	s := a.GetSettings()
-	s.NumberLocale = settings.LocaleRU
-	if _, err := a.SaveSettings(s); err != nil {
+	// Explicit [$-419] locale formats remain supported for Excel files.
+	ruCode := "[$-419]#,##0.00"
+	if _, err := a.ApplyStylePatch(sid, 0, 0, 0, 0, dto.StylePatch{NumFmt: &ruCode}); err != nil {
 		t.Fatal(err)
 	}
 	if got := display(); got != "1 234,50" {
-		t.Fatalf("ru display %q", got)
-	}
-	s.NumberLocale = "de"
-	if _, err := a.SaveSettings(s); err == nil {
-		t.Fatal("unknown locale must be rejected")
+		t.Fatalf("explicit [$-419] display = %q, want 1 234,50", got)
 	}
 }

@@ -495,21 +495,46 @@ func fnLookup(_ Context, args []Arg) value.Value {
 		return value.Error(value.ErrValue)
 	}
 	needle := args[0].AsScalar()
-	lv := args[1].Matrix.Data
-	rv := lv
-	if len(args) == 3 && args[2].IsRange {
-		rv = args[2].Matrix.Data
+	if needle.IsError() {
+		return needle
 	}
-	best := -1
-	for i, v := range lv {
-		if v.Kind == needle.Kind && Compare(v, needle) <= 0 {
-			best = i
+	mat := args[1].Matrix
+	// Vector form: 3rd argument provided and not omitted.
+	if len(args) == 3 && !args[2].Omitted {
+		if !args[2].IsRange {
+			return value.Error(value.ErrValue)
 		}
+		resMat := args[2].Matrix
+		if (mat.Rows > 1 && mat.Cols > 1) || (resMat.Rows > 1 && resMat.Cols > 1) {
+			return value.Error(value.ErrNA)
+		}
+		lv := mat.Data
+		rv := resMat.Data
+		best := excelBinarySearch(len(lv), func(i int) (int, bool) {
+			return lookupComparable(lv[i], needle)
+		}, true)
+		if best < 0 || best >= len(rv) {
+			return value.Error(value.ErrNA)
+		}
+		return rv[best]
 	}
-	if best < 0 || best >= len(rv) {
+	// Array form: 2 arguments (or 3rd omitted).
+	if mat.Cols > mat.Rows {
+		best := excelBinarySearch(mat.Cols, func(i int) (int, bool) {
+			return lookupComparable(mat.At(0, i), needle)
+		}, true)
+		if best < 0 {
+			return value.Error(value.ErrNA)
+		}
+		return mat.At(mat.Rows-1, best)
+	}
+	best := excelBinarySearch(mat.Rows, func(i int) (int, bool) {
+		return lookupComparable(mat.At(i, 0), needle)
+	}, true)
+	if best < 0 {
 		return value.Error(value.ErrNA)
 	}
-	return rv[best]
+	return mat.At(best, mat.Cols-1)
 }
 
 func fnArrayTranspose(_ Context, args []Arg) (Matrix, value.ErrorCode) {
@@ -701,10 +726,41 @@ func fnFixed(_ Context, args []Arg) value.Value {
 	}
 	dec := 2
 	if len(args) >= 2 && !args[1].Omitted {
-		df, _ := ToNumber(args[1].AsScalar())
-		dec = max(0, int(math.Trunc(df)))
+		df, de := ToNumber(args[1].AsScalar())
+		if de != value.ErrNone {
+			return value.Error(de)
+		}
+		dec = int(math.Trunc(df))
 	}
-	return value.String(strconv.FormatFloat(n, 'f', dec, 64))
+	noCommas := false
+	if len(args) == 3 && !args[2].Omitted {
+		b, be := ToBool(args[2].AsScalar())
+		if be != value.ErrNone {
+			return value.Error(be)
+		}
+		noCommas = b
+	}
+	rounded := value.ExcelRound(math.Abs(n), dec)
+	digits := max(dec, 0)
+	text := strconv.FormatFloat(rounded, 'f', digits, 64)
+	if !noCommas {
+		whole, frac, hasFrac := strings.Cut(text, ".")
+		var b strings.Builder
+		for i, c := range whole {
+			if i > 0 && (len(whole)-i)%3 == 0 {
+				b.WriteByte(',')
+			}
+			b.WriteRune(c)
+		}
+		text = b.String()
+		if hasFrac {
+			text += "." + frac
+		}
+	}
+	if n < 0 && rounded != 0 {
+		text = "-" + text
+	}
+	return value.String(text)
 }
 
 func fnUniChar(_ Context, args []Arg) value.Value {
@@ -730,11 +786,35 @@ func fnDateValue(_ Context, args []Arg) value.Value {
 	if e != value.ErrNone {
 		return value.Error(e)
 	}
+	if serial, ok := parseDateWords(s); ok {
+		return value.Number(serial)
+	}
 	parsed := value.ParseUserInput(s)
 	if parsed.IsDate {
 		return value.Number(math.Floor(parsed.Value.Num))
 	}
 	return value.Error(value.ErrValue)
+}
+
+// parseDateWords reads dates written with month names ("March 15, 2024", "15-Mar-2024", "Mar 15").
+func parseDateWords(s string) (float64, bool) {
+	s = strings.TrimSpace(s)
+	layouts := []string{
+		"2006/1/2", "2006-1-2",
+		"January 2, 2006", "Jan 2, 2006", "January 2 2006", "Jan 2 2006", "2 January 2006", "2 Jan 2006",
+		"2-Jan-2006", "2-Jan-06", "2-January-2006", "Monday, January 2, 2006", "January 2006", "Jan 2006",
+	}
+	for _, l := range layouts {
+		if t, err := time.Parse(l, s); err == nil {
+			return math.Floor(DateToSerial(t)), true
+		}
+	}
+	for _, l := range []string{"January 2", "Jan 2", "2 January", "2 Jan", "2-Jan"} { // current year
+		if t, err := time.Parse(l, s); err == nil {
+			return math.Floor(DateToSerial(time.Date(time.Now().Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC))), true
+		}
+	}
+	return 0, false
 }
 
 func fnTimeValue(_ Context, args []Arg) value.Value {

@@ -20,7 +20,7 @@ func TestWave3_PreviewFormulaAndEvaluateSteps(t *testing.T) {
 	_, _ = a.SetCellInput(sid, 0, 1, "5")
 
 	// 1. PreviewFormula evaluates without modifying cell C1.
-	prev := a.PreviewFormula(sid, 0, 2, "=СУММ(A1:A3)*2+B1")
+	prev := a.PreviewFormula(sid, 0, 2, "=SUM(A1:A3)*2+B1")
 	if prev.IsError || prev.Value != "125" {
 		t.Fatalf("PreviewFormula: got %+v, want 125", prev)
 	}

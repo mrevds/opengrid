@@ -10,18 +10,18 @@ import (
 	"opengrid/internal/core/workbook"
 )
 
-// ledger fills A1:D7 with a small journal: Дата | Контрагент | Сумма | Статья.
+// ledger fills A1:D7 with a small journal: Date | Party | Amount | Category.
 func ledger(t *testing.T, a *App) string {
 	t.Helper()
 	sid := a.GetWorkbookMeta().ActiveSheetID
 	rows := [][]string{
-		{"Дата", "Контрагент", "Сумма", "Статья"},
-		{"2026-10-03", "Альфа", "100", "Аренда"},
-		{"2026-10-15", "Бета", "250", "Связь"},
-		{"2026-11-02", "Альфа", "-40", "Аренда"},
-		{"2026-11-20", "Гамма", "300", "Связь"},
-		{"2026-12-01", "Бета", "75", "Аренда"},
-		{"2026-12-09", "Альфа", "60", "Связь"},
+		{"Date", "Party", "Amount", "Category"},
+		{"2026-10-03", "Alpha", "100", "Rent"},
+		{"2026-10-15", "Beta", "250", "Telecom"},
+		{"2026-11-02", "Alpha", "-40", "Rent"},
+		{"2026-11-20", "Gamma", "300", "Telecom"},
+		{"2026-12-01", "Beta", "75", "Rent"},
+		{"2026-12-09", "Alpha", "60", "Telecom"},
 	}
 	for r, row := range rows {
 		for c, v := range row {
@@ -50,18 +50,18 @@ func TestRecommendChartsAndPivots(t *testing.T) {
 
 	// Dates in the first column → a line chart comes first.
 	charts, err := a.RecommendCharts(sid, 0, 0, 6, 2)
-	if err != nil || len(charts) == 0 || charts[0].Type != workbook.ChartLine || charts[0].Title != "Динамика: Сумма" {
+	if err != nil || len(charts) == 0 || charts[0].Type != workbook.ChartLine || charts[0].Title != "Trend: Amount" {
 		t.Fatalf("dates → line first; got %+v, %v", charts, err)
 	}
 	if _, err := a.RecommendCharts(sid, 0, 0, 6, 1); err == nil {
 		t.Error("labels without numbers must be refused")
 	}
-	_, _ = a.SetCellInput(sid, 0, 5, "Месяц")
-	for r, v := range []string{"Окт", "Ноя", "Дек"} {
+	_, _ = a.SetCellInput(sid, 0, 5, "Month")
+	for r, v := range []string{"Oct", "Nov", "Dec"} {
 		_, _ = a.SetCellInput(sid, int32(r+1), 5, v)
 		_, _ = a.SetCellInput(sid, int32(r+1), 6, []string{"10", "20", "30"}[r])
 	}
-	_, _ = a.SetCellInput(sid, 0, 6, "Выручка")
+	_, _ = a.SetCellInput(sid, 0, 6, "Revenue")
 	charts, err = a.RecommendCharts(sid, 0, 5, 3, 6)
 	if err != nil || len(charts) == 0 || charts[0].Type != workbook.ChartPie {
 		t.Fatalf("3 positive categories, one series → pie first; got %+v, %v", charts, err)
@@ -73,7 +73,7 @@ func TestRecommendChartsAndPivots(t *testing.T) {
 	}
 	first := pivots[0]
 	if first.Agg != "SUM" || first.Value != 2 {
-		t.Fatalf("first suggestion should total «Сумма»: %+v", first)
+		t.Fatalf("first suggestion should total \"Amount\": %+v", first)
 	}
 	hasMonthly := slices.ContainsFunc(pivots, func(p analysis.PivotSuggestion) bool { return p.DateGrp == "month" && p.RowField == 0 })
 	if !hasMonthly {
@@ -99,7 +99,7 @@ func TestCreatePivotChartSkipsGrandTotal(t *testing.T) {
 	if ch.Spec.Type != workbook.ChartBar || len(ch.Categories) != 3 {
 		t.Fatalf("pivot chart = %+v (categories %v)", ch.Spec, ch.Categories)
 	}
-	if slices.Contains(ch.Categories, "Общий итог") {
+	if slices.Contains(ch.Categories, "Grand Total") {
 		t.Errorf("Grand Total must not be a bar: %v", ch.Categories)
 	}
 }
@@ -128,7 +128,7 @@ func TestChartsAndPicturesAreUndoableAndProtected(t *testing.T) {
 	if len(a.GetCharts(sid)) != 1 {
 		t.Fatal("undo must bring a deleted chart back")
 	}
-	if _, err := a.AddChart(workbook.ChartSpec{SheetID: sid, Type: "radar", DataRange: rangeOf(0, 1, 3, 2)}); err == nil {
+	if _, err := a.AddChart(workbook.ChartSpec{SheetID: sid, Type: "hologram", DataRange: rangeOf(0, 1, 3, 2)}); err == nil {
 		t.Error("unknown chart type must be refused")
 	}
 
@@ -157,19 +157,19 @@ func TestShapesAddEditDeleteUndo(t *testing.T) {
 	if _, err := a.AddShape(sid, workbook.ShapeSpec{Kind: "star"}); err == nil {
 		t.Error("unknown shape kind must be refused")
 	}
-	if _, err := a.AddShape(sid, workbook.ShapeSpec{Kind: workbook.ShapeTextBox, X: 100, Y: 100, Width: 200, Height: 60, Text: "Черновик"}); err != nil {
+	if _, err := a.AddShape(sid, workbook.ShapeSpec{Kind: workbook.ShapeTextBox, X: 100, Y: 100, Width: 200, Height: 60, Text: "Draft"}); err != nil {
 		t.Fatal(err)
 	}
 	sp := a.GetSheetObjects(sid).Shapes[0]
-	sp.Text, sp.Bold = "Утверждено", true
+	sp.Text, sp.Bold = "Approved", true
 	if _, err := a.UpdateShape(sid, sp); err != nil {
 		t.Fatal(err)
 	}
-	if got := a.GetSheetObjects(sid).Shapes[0]; got.Text != "Утверждено" || !got.Bold {
+	if got := a.GetSheetObjects(sid).Shapes[0]; got.Text != "Approved" || !got.Bold {
 		t.Fatalf("shape after edit = %+v", got)
 	}
 	_, _ = a.Undo()
-	if got := a.GetSheetObjects(sid).Shapes[0]; got.Text != "Черновик" {
+	if got := a.GetSheetObjects(sid).Shapes[0]; got.Text != "Draft" {
 		t.Fatalf("undo edit → %q", got.Text)
 	}
 	_, _ = a.DeleteShape(sid, sp.ID)
@@ -201,11 +201,11 @@ func TestSlicerCreatesTableAndFilters(t *testing.T) {
 	for _, it := range sv.Items {
 		vals = append(vals, it.Value)
 	}
-	if !slices.Equal(vals, []string{"Альфа", "Бета", "Гамма"}) || sv.Filtered {
+	if !slices.Equal(vals, []string{"Alpha", "Beta", "Gamma"}) || sv.Filtered {
 		t.Fatalf("slicer items = %v filtered=%v", vals, sv.Filtered)
 	}
 
-	if _, err := a.SetSlicerSelection(sid, sv.Spec.ID, []string{"Бета", "Гамма"}); err != nil {
+	if _, err := a.SetSlicerSelection(sid, sv.Spec.ID, []string{"Beta", "Gamma"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := visibleRows(a, sid, 1, 6); !slices.Equal(got, []int32{2, 4, 5}) {
@@ -216,15 +216,15 @@ func TestSlicerCreatesTableAndFilters(t *testing.T) {
 		t.Fatalf("slicer state = %+v", sv.Items)
 	}
 
-	// A second slicer on «Статья» greys out values that the first one already filtered away.
+	// A second slicer on "Category" greys out values that the first one already filtered away.
 	if _, err := a.AddSlicer(sid, 1, 3, 0, 0, 6, 3, "slicer"); err != nil {
 		t.Fatal(err)
 	}
-	_, _ = a.SetSlicerSelection(sid, sv.Spec.ID, []string{"Гамма"})
+	_, _ = a.SetSlicerSelection(sid, sv.Spec.ID, []string{"Gamma"})
 	second := a.GetSheetObjects(sid).Slicers[1]
 	for _, it := range second.Items {
-		if it.Value == "Аренда" && it.HasData {
-			t.Error("«Аренда» has no rows for «Гамма» and should be dimmed")
+		if it.Value == "Rent" && it.HasData {
+			t.Error("\"Rent\" has no rows for \"Gamma\" and should be dimmed")
 		}
 	}
 
@@ -265,10 +265,10 @@ func TestTimelineFiltersByMonth(t *testing.T) {
 func TestPageHeaderFooterUndo(t *testing.T) {
 	a := New(testEnv{dir: t.TempDir()}, nil, "")
 	sid := a.GetWorkbookMeta().ActiveSheetID
-	if _, err := a.SetPageHeaderFooter(sid, "&LООО Ромашка", "&CСтраница &P"); err != nil {
+	if _, err := a.SetPageHeaderFooter(sid, "&LAcme Corp", "&CPage &P"); err != nil {
 		t.Fatal(err)
 	}
-	if hf := a.GetPageHeaderFooter(sid); hf.Header != "&LООО Ромашка" {
+	if hf := a.GetPageHeaderFooter(sid); hf.Header != "&LAcme Corp" {
 		t.Fatalf("header = %+v", hf)
 	}
 	_, _ = a.Undo()
@@ -283,9 +283,9 @@ func TestTableNamesUniqueAcrossWorkbook(t *testing.T) {
 	if _, err := a.CreateTable(sid, "", 0, 0, 6, 3, false); err != nil {
 		t.Fatal(err)
 	}
-	r, _ := a.AddSheet("Второй")
+	r, _ := a.AddSheet("Second")
 	sid2 := r.Meta.ActiveSheetID
-	_, _ = a.SetCellInput(sid2, 0, 0, "Имя")
+	_, _ = a.SetCellInput(sid2, 0, 0, "Name")
 	_, _ = a.SetCellInput(sid2, 1, 0, "x")
 	if _, err := a.CreateTable(sid2, "Table1", 0, 0, 1, 0, false); err == nil {
 		t.Fatal("a second Table1 in the workbook must be refused")
@@ -320,7 +320,7 @@ func TestInsertPreviewsAndPresetShapes(t *testing.T) {
 	if len(pv.Rows) == 0 || len(pv.Rows) > 3 || pv.TotalRows < len(pv.Rows) {
 		t.Fatalf("preview rows = %d of %d", len(pv.Rows), pv.TotalRows)
 	}
-	if last := pv.Rows[len(pv.Rows)-1]; last[0] != "Общий итог" {
+	if last := pv.Rows[len(pv.Rows)-1]; last[0] != "Grand Total" {
 		t.Fatalf("grand total row must stay last: %v", last)
 	}
 	if len(pv.Series) == 0 || len(pv.Categories) == 0 || len(pv.Series[0].Values) != len(pv.Categories) {

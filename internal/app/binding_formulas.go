@@ -18,7 +18,7 @@ import (
 	"opengrid/internal/core/workbook"
 )
 
-// Bindings for Wave 3 ("Формулы" ribbon tab): Function Wizard preview, Evaluate Formula stepper,
+// Bindings for Wave 3 ("Formulas" ribbon tab): Function Wizard preview, Evaluate Formula stepper,
 // Error Checking, Watch Window, and Create Names from Selection.
 
 // PreviewFormula evaluates formula in the context of (sheetID, row, col) without mutating the workbook.
@@ -35,14 +35,14 @@ func (a *App) PreviewFormula(sheetID string, row, col int32, formula string) dto
 	}
 	expr, err := parser.Parse(raw)
 	if err != nil {
-		return dto.FormulaPreview{IsError: true, ErrorMsg: "Синтаксическая ошибка формулы"}
+		return dto.FormulaPreview{IsError: true, ErrorMsg: "Formula syntax error"}
 	}
 	ev := eval.New(nil)
 	res := ev.EvalResult(a.wb, sheetID, coord.CellRef{Row: row, Col: col}, expr)
 	if res.IsArray {
 		top := res.Array.At(0, 0).DisplayString()
 		return dto.FormulaPreview{
-			Value: fmt.Sprintf("%s (массив %d×%d)", top, res.Array.Rows, res.Array.Cols),
+			Value: fmt.Sprintf("%s (array %d×%d)", top, res.Array.Rows, res.Array.Cols),
 		}
 	}
 	if res.Scalar.Kind == value.KindError {
@@ -63,7 +63,7 @@ func (a *App) EvaluateFormulaSteps(sheetID string, row, col int32) ([]eval.Step,
 	ref := coord.CellRef{Row: row, Col: col}
 	raw := sh.RawInputAt(ref)
 	if !strings.HasPrefix(strings.TrimSpace(raw), "=") {
-		return nil, fmt.Errorf("в ячейке %s нет формулы", ref.String())
+		return nil, fmt.Errorf("cell %s does not contain a formula", ref.String())
 	}
 	ev := eval.New(nil)
 	return ev.EvaluateSteps(a.wb, sheetID, ref, raw)
@@ -100,7 +100,7 @@ func (a *App) ConvertTextToNumber(sheetID string, row, col int32) (dto.MutationR
 	}
 	num, ok := analysis.ParseTextNumberCandidate(val.Str)
 	if !ok {
-		return dto.MutationResponse{}, fmt.Errorf("ячейка %s не содержит числового текста", ref.String())
+		return dto.MutationResponse{}, fmt.Errorf("cell %s does not contain numeric text", ref.String())
 	}
 	raw := strconv.FormatFloat(num, 'g', 15, 64)
 	cs, err := a.history.Execute(a.wb, &command.SetCellInputCommand{
@@ -212,7 +212,7 @@ func (a *App) CreateNamesFromSelection(sheetID string, r1, c1, r2, c2 int32, top
 	}
 	rg := rangeOf(r1, c1, r2, c2).Normalize()
 	if !topRow && !leftCol && !bottomRow && !rightCol {
-		return dto.MutationResponse{}, fmt.Errorf("выберите хотя бы одну границу для имён")
+		return dto.MutationResponse{}, fmt.Errorf("select at least one edge to create names from")
 	}
 
 	dataR1, dataR2 := rg.Start.Row, rg.End.Row
@@ -230,7 +230,7 @@ func (a *App) CreateNamesFromSelection(sheetID string, r1, c1, r2, c2 int32, top
 		dataC2--
 	}
 	if dataR1 > dataR2 || dataC1 > dataC2 {
-		return dto.MutationResponse{}, fmt.Errorf("выделенный диапазон слишком мал для создания имён")
+		return dto.MutationResponse{}, fmt.Errorf("selected range is too small to create names")
 	}
 
 	sheetPrefix := coord.QuoteSheetName(sh.Name) + "!"
@@ -275,7 +275,7 @@ func (a *App) CreateNamesFromSelection(sheetID string, r1, c1, r2, c2 int32, top
 	}
 
 	if len(cmds) == 0 {
-		return dto.MutationResponse{}, fmt.Errorf("не найдено подходящих текстовых заголовков для создания имён")
+		return dto.MutationResponse{}, fmt.Errorf("no valid text labels found to create names")
 	}
 	cs, err := a.history.Execute(a.wb, &command.BatchCommand{
 		Name:     "Create Names from Selection",
@@ -287,7 +287,7 @@ func (a *App) CreateNamesFromSelection(sheetID string, r1, c1, r2, c2 int32, top
 	return a.mutationRespLocked(cs.SheetID, true), nil
 }
 
-// sanitizeExcelName turns a cell header string (e.g. "Выручка 2026" or "Q1-Sales") into a valid Excel name.
+// sanitizeExcelName turns a cell header string (e.g. "Revenue 2026" or "Q1-Sales") into a valid defined name.
 func sanitizeExcelName(raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {

@@ -176,10 +176,13 @@ func (c *SetCellInputCommand) Do(wb *workbook.Workbook) (ChangeSet, error) {
 				st.NumFmt = "0%"
 				rec.StyleID = wb.Styles.Intern(st)
 			}
-		} else if parsed.IsDate {
+		} else if parsed.IsDate || parsed.NumFmt != "" {
 			st := wb.Styles.Get(rec.StyleID)
 			if st.NumFmt == "" {
 				st.NumFmt = parsed.DateFormat
+				if parsed.NumFmt != "" {
+					st.NumFmt = parsed.NumFmt
+				}
 				rec.StyleID = wb.Styles.Intern(st)
 			}
 		}

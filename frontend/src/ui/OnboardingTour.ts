@@ -8,33 +8,33 @@ export interface TourStep {
 export const TOUR_STEPS: readonly TourStep[] = [
   {
     target: ".og-ribbon-tabs",
-    title: "Лента",
-    text: "Команды разложены по вкладкам: Главная, Вставка, Разметка страницы, Формулы, Данные, Рецензирование, Вид."
+    title: "Ribbon",
+    text: "Commands are organized by tabs: Home, Insert, Page Layout, Formulas, Data, Review, View."
   },
   {
     target: ".og-ribbon-file-btn",
-    title: "Файл",
-    text: "Открыть, сохранить, история версий и параметры. Последние файлы можно закрепить."
+    title: "File",
+    text: "Open, save, version history, and settings. Recent files can be pinned to the top."
   },
   {
     target: ".og-formula-bar",
-    title: "Строка формул",
-    text: "Формулы пишутся по-русски или по-английски: =СУММ(A1:A10) и =SUM(A1:A10) работают одинаково."
+    title: "Formula Bar",
+    text: "Enter Excel-compatible formulas like =SUM(A1:A10), =XLOOKUP(...), or =FILTER(...) with live syntax hints."
   },
   {
     target: ".og-workspace",
-    title: "Таблица",
-    text: "Привычные сочетания клавиш. Вставка таблиц из других программ и Google Таблиц сохраняет оформление."
+    title: "Worksheet Grid",
+    text: "Familiar spreadsheet shortcuts. Pasting tables from Excel and Google Sheets preserves formatting."
   },
   {
     target: ".og-status-bar",
-    title: "Строка состояния",
-    text: "Сумма, среднее, минимум и максимум выделения. Щелчок по числу копирует его."
+    title: "Status Bar",
+    text: "Sum, average, min, and max for the current selection. Click any value to copy it."
   },
   {
     target: ".og-ribbon-tabs",
-    title: "Не можете найти команду?",
-    text: "Ctrl+Shift+P (на Mac ⌘⇧P) или Alt+Q открывает поиск по всем командам. F1 — шпаргалка по клавишам."
+    title: "Can't find a command?",
+    text: "Press Ctrl+Shift+P (⌘⇧P on Mac) or Alt+Q to search all commands. Press F1 for the keyboard shortcuts sheet."
   }
 ];
 
@@ -56,7 +56,7 @@ export function startTour(steps: readonly TourStep[], onDone: () => void): () =>
   const skip = document.createElement("button");
   skip.type = "button";
   skip.className = "og-btn og-btn-sm";
-  skip.textContent = "Пропустить";
+  skip.textContent = "Skip";
   const next = document.createElement("button");
   next.type = "button";
   next.className = "og-btn og-btn-sm og-btn-primary";
@@ -96,8 +96,8 @@ export function startTour(steps: readonly TourStep[], onDone: () => void): () =>
     card.style.left = `${String(Math.max(12, Math.min(r.left, window.innerWidth - 360)))}px`;
     title.textContent = step.title;
     text.textContent = step.text;
-    counter.textContent = `${String(i + 1)} из ${String(visible.length)}`;
-    next.textContent = i === visible.length - 1 ? "Готово" : "Далее";
+    counter.textContent = `${String(i + 1)} of ${String(visible.length)}`;
+    next.textContent = i === visible.length - 1 ? "Done" : "Next";
   }
   const onKey = (e: KeyboardEvent): void => {
     if (e.key === "Escape") {

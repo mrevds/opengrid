@@ -3,6 +3,7 @@ package settings
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"opengrid/internal/platform"
@@ -17,7 +18,7 @@ func (e env) ConfigDir() (string, error) { return e.dir, nil }
 
 func TestLoadMissingFileGivesDefaults(t *testing.T) {
 	got, err := NewStore(env{dir: t.TempDir()}).Load()
-	if err != nil || got != Defaults() {
+	if err != nil || !reflect.DeepEqual(got, Defaults()) {
 		t.Fatalf("Load() = %+v, %v; want defaults", got, err)
 	}
 }
@@ -25,7 +26,7 @@ func TestLoadMissingFileGivesDefaults(t *testing.T) {
 func TestSaveLoadRoundTrip(t *testing.T) {
 	st := NewStore(env{dir: t.TempDir()})
 	in := Defaults()
-	in.UserName, in.NewSheetCount, in.EnterMove, in.AutoSave, in.AutoSaveMinutes = "  Альфа  ", 3, EnterRight, false, 5
+	in.UserName, in.NewSheetCount, in.EnterMove, in.AutoSave, in.AutoSaveMinutes = "  Alpha  ", 3, EnterRight, false, 5
 	in.Theme, in.Palette, in.FontFamily, in.FontSize = ThemeDark, "teal", "Arial", 10
 	in.ManualCalc, in.Iterative, in.MaxIterations, in.MaxChange = true, true, 50, 0.01
 	in.ShowGridlines, in.DefaultZoom, in.RecentLimit, in.DefaultFolder = false, 125, 5, t.TempDir()
@@ -33,11 +34,11 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if saved.UserName != "Альфа" {
+	if saved.UserName != "Alpha" {
 		t.Fatalf("name must be trimmed, got %q", saved.UserName)
 	}
 	got, err := st.Load()
-	if err != nil || got != saved {
+	if err != nil || !reflect.DeepEqual(got, saved) {
 		t.Fatalf("Load() = %+v, %v; want %+v", got, err, saved)
 	}
 }
@@ -71,7 +72,7 @@ func TestSaveRejectsBadValues(t *testing.T) {
 func TestLoadRepairsHandEditedFile(t *testing.T) {
 	dir := t.TempDir()
 	// Missing fields keep defaults; out-of-range ones are replaced.
-	raw := `{"userName":"Бета","newSheetCount":999,"enterMove":"sideways","theme":"pink","defaultFolder":"/zz-no-such-folder"}`
+	raw := `{"userName":"Beta","newSheetCount":999,"enterMove":"sideways","theme":"pink","defaultFolder":"/zz-no-such-folder"}`
 	if err := os.WriteFile(filepath.Join(dir, fileName), []byte(raw), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -80,8 +81,8 @@ func TestLoadRepairsHandEditedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Defaults()
-	want.UserName = "Бета"
-	if got != want {
+	want.UserName = "Beta"
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Load() = %+v, want %+v", got, want)
 	}
 }
@@ -92,7 +93,7 @@ func TestLoadBrokenFileReportsError(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := NewStore(env{dir: dir}).Load()
-	if err == nil || got != Defaults() {
+	if err == nil || !reflect.DeepEqual(got, Defaults()) {
 		t.Fatalf("Load() = %+v, %v; want defaults and an error", got, err)
 	}
 }

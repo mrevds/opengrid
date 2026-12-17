@@ -2,6 +2,7 @@
 package xlsxio
 
 import (
+	"archive/zip"
 	"bytes"
 	"encoding/base64"
 	"fmt"
@@ -44,26 +45,41 @@ func ReadFileWithPassword(path, password string) (*workbook.Workbook, error) {
 // ReadFileWithProgress opens an .xlsx file and reports live progress via onProgress.
 func ReadFileWithProgress(path, password string, onProgress ProgressFunc) (*workbook.Workbook, error) {
 	if onProgress != nil {
-		onProgress("Распаковка архива .xlsx...", 10)
+		onProgress("Unpacking .xlsx archive...", 10)
 	}
-	var xmlMeta map[int]worksheetXMLMeta
-	if rawBytes, rErr := os.ReadFile(path); rErr == nil {
-		if password == "" {
-			xmlMeta = extractWorksheetXMLMeta(rawBytes)
-		} else if decrypted, dErr := excelize.Decrypt(rawBytes, &excelize.Options{Password: password}); dErr == nil {
-			xmlMeta = extractWorksheetXMLMeta(decrypted)
+	if password == "" {
+		zrc, err := zip.OpenReader(path)
+		if err != nil {
+			// Might be an encrypted .xlsx or malformed file; fall back to excelize for accurate error/decryption.
+			f, eErr := excelize.OpenFile(path)
+			if eErr != nil {
+				return nil, fmt.Errorf("xlsxio: open %q: %w", path, eErr)
+			}
+			_ = f.Close()
+			return nil, fmt.Errorf("xlsxio: open %q: %w", path, err)
 		}
+		defer func() { _ = zrc.Close() }()
+		wb, err := readFromZip(&zrc.Reader, func() (*excelize.File, error) {
+			return excelize.OpenFile(path)
+		}, onProgress)
+		if err != nil {
+			return nil, err
+		}
+		wb.FilePath = path
+		return wb, nil
 	}
-	var opts []excelize.Options
-	if password != "" {
-		opts = append(opts, excelize.Options{Password: password})
-	}
-	f, err := excelize.OpenFile(path, opts...)
+
+	decrypted, err := decryptFileBytes(path, password)
 	if err != nil {
 		return nil, fmt.Errorf("xlsxio: open %q: %w", path, err)
 	}
-	defer func() { _ = f.Close() }()
-	wb, err := fromExcelize(f, xmlMeta, onProgress)
+	zr, err := zip.NewReader(bytes.NewReader(decrypted), int64(len(decrypted)))
+	if err != nil {
+		return nil, fmt.Errorf("xlsxio: open %q: %w", path, err)
+	}
+	wb, err := readFromZip(zr, func() (*excelize.File, error) {
+		return excelize.OpenReader(bytes.NewReader(decrypted))
+	}, onProgress)
 	if err != nil {
 		return nil, err
 	}
@@ -71,19 +87,63 @@ func ReadFileWithProgress(path, password string, onProgress ProgressFunc) (*work
 	return wb, nil
 }
 
+func decryptFileBytes(path, password string) ([]byte, error) {
+	rawBytes, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return excelize.Decrypt(rawBytes, &excelize.Options{Password: password})
+}
+
 // Read parses an .xlsx stream from r into a Workbook.
 func Read(r io.Reader) (*workbook.Workbook, error) {
+	switch src := r.(type) {
+	case *bytes.Reader:
+		zr, err := zip.NewReader(src, src.Size())
+		if err != nil {
+			return nil, fmt.Errorf("xlsxio: open reader: %w", err)
+		}
+		return readFromZip(zr, func() (*excelize.File, error) {
+			if _, sErr := src.Seek(0, io.SeekStart); sErr != nil {
+				return nil, sErr
+			}
+			return excelize.OpenReader(src)
+		}, nil)
+	case *bytes.Buffer:
+		rawBytes := src.Bytes()
+		zr, err := zip.NewReader(bytes.NewReader(rawBytes), int64(len(rawBytes)))
+		if err != nil {
+			return nil, fmt.Errorf("xlsxio: open reader: %w", err)
+		}
+		return readFromZip(zr, func() (*excelize.File, error) {
+			return excelize.OpenReader(bytes.NewReader(rawBytes))
+		}, nil)
+	case *os.File:
+		if fi, sErr := src.Stat(); sErr == nil && fi.Mode().IsRegular() && fi.Size() >= 0 {
+			zr, err := zip.NewReader(src, fi.Size())
+			if err != nil {
+				return nil, fmt.Errorf("xlsxio: open reader: %w", err)
+			}
+			return readFromZip(zr, func() (*excelize.File, error) {
+				if _, seekErr := src.Seek(0, io.SeekStart); seekErr != nil {
+					return nil, seekErr
+				}
+				return excelize.OpenReader(src)
+			}, nil)
+		}
+	}
+
 	rawBytes, err := io.ReadAll(r)
 	if err != nil {
 		return nil, fmt.Errorf("xlsxio: read stream: %w", err)
 	}
-	xmlMeta := extractWorksheetXMLMeta(rawBytes)
-	f, err := excelize.OpenReader(bytes.NewReader(rawBytes))
+	zr, err := zip.NewReader(bytes.NewReader(rawBytes), int64(len(rawBytes)))
 	if err != nil {
 		return nil, fmt.Errorf("xlsxio: open reader: %w", err)
 	}
-	defer func() { _ = f.Close() }()
-	return fromExcelize(f, xmlMeta, nil)
+	return readFromZip(zr, func() (*excelize.File, error) {
+		return excelize.OpenReader(bytes.NewReader(rawBytes))
+	}, nil)
 }
 
 // WriteFileAtomic writes wb to path atomically (write temp file -> sync -> rename).
@@ -114,6 +174,12 @@ func WriteFileAtomicWithPassword(path string, wb *workbook.Workbook, password st
 			return pErr
 		}
 		outBytes = patched
+	}
+	if outBytes, err = patchDynamicArrays(outBytes, wb); err != nil {
+		return err
+	}
+	if outBytes, err = patchSheetProtection(outBytes, wb); err != nil {
+		return err
 	}
 	if outBytes, err = patchSheetExtras(outBytes, wb); err != nil {
 		return err
@@ -189,6 +255,12 @@ func Write(w io.Writer, wb *workbook.Workbook) error {
 		}
 		outBytes = patched
 	}
+	if outBytes, err = patchDynamicArrays(outBytes, wb); err != nil {
+		return err
+	}
+	if outBytes, err = patchSheetProtection(outBytes, wb); err != nil {
+		return err
+	}
 	if outBytes, err = patchSheetExtras(outBytes, wb); err != nil {
 		return err
 	}
@@ -201,538 +273,7 @@ func Write(w io.Writer, wb *workbook.Workbook) error {
 	return nil
 }
 
-func fromExcelize(f *excelize.File, xmlMeta map[int]worksheetXMLMeta, onProgress ProgressFunc) (*workbook.Workbook, error) {
-	sheetNames := f.GetSheetList()
-	if len(sheetNames) == 0 {
-		return workbook.New(), nil
-	}
-
-	wb := &workbook.Workbook{
-		Styles:                style.NewTable(),
-		ProtectStructure:      xmlMeta[0].workbookProtected,
-		Theme:                 xmlMeta[0].theme,
-		IsMacroEnabled:        xmlMeta[0].preserved.isMacroEnabled,
-		PreservedParts:        xmlMeta[0].preserved.parts,
-		PreservedContentTypes: xmlMeta[0].preserved.contentTypes,
-		PreservedWorkbookRels: xmlMeta[0].preserved.workbookRels,
-	}
-	if props, err := f.GetDocProps(); err == nil && props != nil {
-		wb.Creator = props.Creator
-		wb.LastModifiedBy = props.LastModifiedBy
-	}
-	// Style 0 carries the workbook's default ("Normal") font.
-	if st, err := f.GetStyle(0); err == nil && st != nil && st.Font != nil {
-		wb.DefaultFont = style.Font{Family: st.Font.Family, Size: float32(st.Font.Size)}
-	}
-	styleCache := make(map[int]uint32)
-	totalSheets := len(sheetNames)
-	objSeq := 0
-
-	for idx, sName := range sheetNames {
-		basePct := 15 + (idx*65)/totalSheets
-		nextPct := 15 + ((idx+1)*65)/totalSheets
-		if onProgress != nil {
-			onProgress(fmt.Sprintf("Чтение листа «%s» (%d/%d)...", sName, idx+1, totalSheets), basePct)
-		}
-		sh, err := wb.AddSheet(sName)
-		if err != nil {
-			// Fallback if external file has unusual sheet name
-			sh = workbook.NewSheet(fmt.Sprintf("sheet-%d", idx+1), sName)
-			wb.Sheets = append(wb.Sheets, sh)
-		}
-
-		sheetMeta := xmlMeta[idx+1]
-		rowsSeen, err := readSheetCells(f, wb, sh, sheetMeta, styleCache, onProgress, basePct, nextPct)
-		if err != nil {
-			return nil, fmt.Errorf("xlsxio: sheet %q: %w", sName, err)
-		}
-		readSheetGeometry(f, sh, sheetMeta, rowsSeen)
-		importOutlineGroups(f, sh, sheetMeta, rowsSeen)
-		importDataTables(sh, sheetMeta)
-		importScenarios(sh, sheetMeta)
-		importXMLObjects(sh, sheetMeta, &objSeq)
-		importShapes(f, sh, &objSeq)
-		importSlicers(f, sh, &objSeq)
-		importHeaderFooter(f, sh)
-		importPageSetup(f, sh, sheetMeta)
-		if sheetMeta.background != "" {
-			sh.Background = sheetMeta.background
-			sh.BackgroundExt = sheetMeta.backgroundExt
-		}
-		sh.EnsureObjectAnchors()
-	}
-	importTimelines(f, wb)
-	importWatches(f, wb)
-	importShapeGroups(f, wb)
-	importChartExtras(f, wb)
-
-	activeIdx := f.GetActiveSheetIndex()
-	if activeIdx >= 0 && activeIdx < len(wb.Sheets) {
-		wb.ActiveSheetID = wb.Sheets[activeIdx].ID
-	} else if len(wb.Sheets) > 0 {
-		wb.ActiveSheetID = wb.Sheets[0].ID
-	}
-
-	// Import workbook-level defined names (Named Ranges).
-	for _, dn := range f.GetDefinedName() {
-		if dn.Name != "" && dn.RefersTo != "" && !strings.HasPrefix(dn.Name, "_xlnm.") {
-			_ = wb.DefineName(dn.Name, dn.RefersTo)
-		}
-	}
-
-	return wb, nil
-}
-
-func readSheetCells(
-	f *excelize.File,
-	wb *workbook.Workbook,
-	sh *workbook.Sheet,
-	sheetMeta worksheetXMLMeta,
-	styleCache map[int]uint32,
-	onProgress ProgressFunc,
-	basePct, nextPct int,
-) (int32, error) {
-	// Pre-populate dynamic array spill ranges from worksheet XML so secondary cached
-	// spill values are marked Spilled=true and do not cause #SPILL! on RecalcAll.
-	for anchor, rg := range sheetMeta.arraySpills {
-		sh.Spills[anchor] = rg
-	}
-	isSecondarySpillCell := func(ref coord.CellRef) bool {
-		for anchor, rg := range sheetMeta.arraySpills {
-			if ref != anchor && rg.Contains(ref) {
-				return true
-			}
-		}
-		return false
-	}
-	rows, err := f.Rows(sh.Name)
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = rows.Close() }()
-
-	// Estimate total rows from sheet dimension for smooth intra-sheet progress.
-	var estRows int32
-	if dim, dimErr := f.GetSheetDimension(sh.Name); dimErr == nil {
-		if rg, pErr := coord.ParseRangeA1(dim); pErr == nil {
-			estRows = rg.End.Row + 1
-		}
-	}
-
-	var r int32
-	for rows.Next() {
-		if onProgress != nil && r > 0 && r%500 == 0 {
-			pct := basePct
-			if estRows > 0 && nextPct > basePct {
-				frac := min(int(r), int(estRows))
-				pct = basePct + (frac*(nextPct-basePct))/int(estRows)
-			}
-			onProgress(fmt.Sprintf("Лист «%s»: строка %d...", sh.Name, r+1), pct)
-		}
-		cols, err := rows.Columns(excelize.Options{RawCellValue: true})
-		if err != nil {
-			return r, err
-		}
-		for c, rawVal := range cols {
-			if int32(c) >= coord.MaxCols {
-				break
-			}
-			ref := coord.CellRef{Row: r, Col: int32(c)}
-			cellAddr := ref.String()
-
-			formulaStr, _ := f.GetCellFormula(sh.Name, cellAddr)
-			excelStyleID, _ := f.GetCellStyle(sh.Name, cellAddr)
-
-			if rawVal == "" && formulaStr == "" && excelStyleID == 0 {
-				continue
-			}
-
-			var rec storage.CellRecord
-			if excelStyleID > 0 {
-				rec.StyleID = importStyle(f, wb, excelStyleID, styleCache, sheetMeta.styleUnderlines)
-			}
-
-			if formulaStr != "" {
-				if !strings.HasPrefix(formulaStr, "=") {
-					formulaStr = "=" + formulaStr
-				}
-				formulaStr = normalizeImportedFormula(formulaStr)
-				rec.FormulaID = sh.InternFormula(formulaStr)
-			}
-
-			if rawVal != "" {
-				ct, _ := f.GetCellType(sh.Name, cellAddr)
-				v := parseExcelCellValue(rawVal, ct)
-				sh.Grid.ApplyValue(&rec, v)
-				if formulaStr == "" && isSecondarySpillCell(ref) {
-					rec.Spilled = true
-				}
-			}
-
-			sh.Grid.SetRecord(ref, rec)
-		}
-		r++
-		if r >= coord.MaxRows {
-			break
-		}
-	}
-	if err := rows.Error(); err != nil {
-		return r, err
-	}
-	// Cells with only a style (blank form borders, fills) that the row iterator skipped.
-	for ref, excelStyleID := range sheetMeta.styledBlanks {
-		if !ref.Valid() || sh.Grid.GetRecord(ref).StyleID != style.DefaultStyleID {
-			continue
-		}
-		if sid := importStyle(f, wb, excelStyleID, styleCache, sheetMeta.styleUnderlines); sid != style.DefaultStyleID {
-			rec := sh.Grid.GetRecord(ref)
-			rec.StyleID = sid
-			sh.Grid.SetRecord(ref, rec)
-		}
-	}
-	// Whole-column and whole-row styles (<col style>, <row s customFormat>).
-	for c, p := range sheetMeta.cols {
-		if p.style > 0 {
-			if sid := importStyle(f, wb, p.style, styleCache, sheetMeta.styleUnderlines); sid != style.DefaultStyleID {
-				cp := sh.ColMeta[c]
-				cp.StyleID = sid
-				sh.ColMeta[c] = cp
-			}
-		}
-	}
-	for row, p := range sheetMeta.rows {
-		if p.style > 0 {
-			if sid := importStyle(f, wb, p.style, styleCache, sheetMeta.styleUnderlines); sid != style.DefaultStyleID {
-				rp := sh.RowMeta[row]
-				rp.StyleID = sid
-				sh.RowMeta[row] = rp
-			}
-		}
-	}
-	return r, nil
-}
-
-// maxGeometryRows caps per-row height/visibility lookups when the worksheet XML could not be scanned.
-const maxGeometryRows = 4000
-
-func parseExcelCellValue(raw string, ct excelize.CellType) value.Value {
-	switch ct {
-	case excelize.CellTypeBool:
-		return value.Bool(raw == "1" || strings.EqualFold(raw, "TRUE"))
-	case excelize.CellTypeError:
-		if code, ok := value.ParseErrorCode(raw); ok {
-			return value.Error(code)
-		}
-		return value.Error(value.ErrValue)
-	case excelize.CellTypeInlineString, excelize.CellTypeSharedString:
-		return value.String(raw)
-	default:
-		parsed := value.ParseUserInput(raw)
-		if parsed.IsFormula {
-			return value.String(raw)
-		}
-		return parsed.Value
-	}
-}
-
-func importStyle(f *excelize.File, wb *workbook.Workbook, excelID int, cache map[int]uint32, xmlUnderlines map[int]string) uint32 {
-	if sid, ok := cache[excelID]; ok {
-		return sid
-	}
-	es, err := f.GetStyle(excelID)
-	if err != nil || es == nil {
-		cache[excelID] = style.DefaultStyleID
-		return style.DefaultStyleID
-	}
-
-	var st style.Style
-	if es.Font != nil {
-		uStyle := normalizeExcelUnderline(es.Font.Underline)
-		if uXML, ok := xmlUnderlines[excelID]; ok && uXML != "" {
-			uStyle = normalizeExcelUnderline(uXML)
-		}
-		st.Font = style.Font{
-			Family:         es.Font.Family,
-			Size:           float32(es.Font.Size),
-			Bold:           es.Font.Bold,
-			Italic:         es.Font.Italic,
-			Underline:      uStyle != style.UnderlineNone,
-			UnderlineStyle: uStyle,
-			Strikethrough:  es.Font.Strike,
-			Color:          resolveFontColor(es.Font),
-		}
-	} else if uXML, ok := xmlUnderlines[excelID]; ok && uXML != "" {
-		uStyle := normalizeExcelUnderline(uXML)
-		st.Font.Underline = uStyle != style.UnderlineNone
-		st.Font.UnderlineStyle = uStyle
-	}
-	if es.Fill.Type == "pattern" && len(es.Fill.Color) > 0 {
-		st.FillColor = resolveFillColor(es.Fill)
-	}
-	if es.Alignment != nil {
-		switch es.Alignment.Horizontal {
-		case "left":
-			st.Align.Horizontal = style.HAlignLeft
-		case "center":
-			st.Align.Horizontal = style.HAlignCenter
-		case "right":
-			st.Align.Horizontal = style.HAlignRight
-		}
-		switch es.Alignment.Vertical {
-		case "top":
-			st.Align.Vertical = style.VAlignTop
-		case "bottom":
-			st.Align.Vertical = style.VAlignBottom
-		default:
-			st.Align.Vertical = style.VAlignMiddle
-		}
-		st.Align.WrapText = es.Alignment.WrapText
-		if rot := es.Alignment.TextRotation; rot != 0 {
-			if rot > 90 && rot <= 180 {
-				// OOXML encodes clockwise -1..-90 degrees as 91..180.
-				st.Align.Rotation = int16(-(rot - 90))
-			} else if rot >= -90 && rot <= 90 {
-				st.Align.Rotation = int16(rot)
-			}
-		}
-	}
-	if es.CustomNumFmt != nil && *es.CustomNumFmt != "" {
-		st.NumFmt = *es.CustomNumFmt
-	} else if builtin := builtinNumFmt(es.NumFmt); builtin != "" {
-		st.NumFmt = builtin
-	}
-	for _, b := range es.Border {
-		side := style.BorderSide{Line: mapExcelBorderLine(b.Style), Color: normalizeHexColor(b.Color)}
-		switch b.Type {
-		case "top":
-			st.Borders.Top = side
-		case "right":
-			st.Borders.Right = side
-		case "bottom":
-			st.Borders.Bottom = side
-		case "left":
-			st.Borders.Left = side
-		}
-	}
-
-	sid := wb.Styles.Intern(st)
-	cache[excelID] = sid
-	return sid
-}
-
-// readSheetGeometry imports column widths, row heights and hidden rows/columns. rowsSeen is the
-// number of <row> elements the cell reader walked, so hidden or resized rows below the last
-// value (an empty, hidden block at the end of a report) are not lost.
-func readSheetGeometry(f *excelize.File, sh *workbook.Sheet, sheetMeta worksheetXMLMeta, rowsSeen int32) {
-	if sheetMeta.protected {
-		sh.Protected = true
-	} else if prot, err := f.GetSheetProtection(sh.Name); err == nil && prot != (excelize.SheetProtectionOptions{}) {
-		sh.Protected = true
-	}
-	if merges, err := f.GetMergeCells(sh.Name); err == nil {
-		for _, m := range merges {
-			if rg, err := coord.ParseRangeA1(m.GetStartAxis() + ":" + m.GetEndAxis()); err == nil {
-				_ = sh.AddMerge(rg)
-			}
-		}
-	}
-	if comments, err := f.GetComments(sh.Name); err == nil {
-		for _, cm := range comments {
-			if ref, err := coord.ParseA1(cm.Cell); err == nil && cm.Text != "" {
-				sh.Comments[ref] = cm.Text
-			}
-		}
-	}
-	if linkCells, err := f.GetHyperLinkCells(sh.Name, ""); err == nil {
-		for _, cellAddr := range linkCells {
-			if hasLink, target, hErr := f.GetCellHyperLink(sh.Name, cellAddr); hErr == nil && hasLink && target != "" {
-				if ref, pErr := coord.ParseA1(cellAddr); pErr == nil {
-					sh.Hyperlinks[ref] = target
-				}
-			}
-		}
-	}
-	if vis, err := f.GetSheetVisible(sh.Name); err == nil && !vis {
-		sh.Hidden = true
-	}
-	if props, err := f.GetSheetProps(sh.Name); err == nil && props.TabColorRGB != nil && *props.TabColorRGB != "" {
-		sh.TabColor = normalizeHexColor(*props.TabColorRGB)
-	}
-	if bounds, ok := sh.Grid.UsedBounds(); ok {
-		maxCol := min(bounds.End.Col, 256)
-		for c := int32(0); c <= maxCol; c++ {
-			colName := coord.ColToName(c)
-			if w, err := f.GetColWidth(sh.Name, colName); err == nil && w > 0 && math.Abs(w-9.140625) > 0.5 {
-				sh.SetColWidth(c, excelWidthToPixels(w))
-			}
-			if vis, err := f.GetColVisible(sh.Name, colName); err == nil && !vis {
-				props := sh.ColMeta[c]
-				props.Hidden = true
-				sh.ColMeta[c] = props
-			}
-		}
-	}
-	if sheetMeta.scanned {
-		// Fast path: row heights and hidden flags were collected from the worksheet XML, including
-		// rows below the last value (an empty hidden block at the end of a report).
-		for r, p := range sheetMeta.rows {
-			if p.height > 0 && math.Abs(p.height-15.0) > 1.0 {
-				sh.SetRowHeight(r, math.Max(16, math.Round(p.height/0.75)))
-			}
-			if p.hidden {
-				props := sh.RowMeta[r]
-				props.Hidden = true
-				sh.RowMeta[r] = props
-			}
-		}
-	} else {
-		lastRow := rowsSeen - 1
-		if bounds, ok := sh.Grid.UsedBounds(); ok {
-			lastRow = max(lastRow, bounds.End.Row)
-		}
-		maxRow := min(lastRow, maxGeometryRows-1)
-		for r := int32(0); r <= maxRow; r++ {
-			if h, err := f.GetRowHeight(sh.Name, int(r+1)); err == nil && h > 0 && math.Abs(h-15.0) > 1.0 {
-				sh.SetRowHeight(r, math.Max(16, math.Round(h/0.75)))
-			}
-			if vis, err := f.GetRowVisible(sh.Name, int(r+1)); err == nil && !vis {
-				props := sh.RowMeta[r]
-				props.Hidden = true
-				sh.RowMeta[r] = props
-			}
-		}
-	}
-	if panes, err := f.GetPanes(sh.Name); err == nil && panes.Freeze {
-		sh.Freeze = workbook.FreezePanes{
-			Rows: int32(panes.YSplit),
-			Cols: int32(panes.XSplit),
-		}
-	}
-	if dvs, err := f.GetDataValidations(sh.Name); err == nil {
-		for idx, dv := range dvs {
-			rg, err := coord.ParseRangeA1(dv.Sqref)
-			if err != nil {
-				continue
-			}
-			if dv.Type == "list" && dv.Formula1 != "" {
-				raw := strings.Trim(dv.Formula1, `"`)
-				parts := strings.Split(raw, ",")
-				opts := make([]string, 0, len(parts))
-				for _, p := range parts {
-					if trimmed := strings.TrimSpace(p); trimmed != "" {
-						opts = append(opts, trimmed)
-					}
-				}
-				sh.Validations = append(sh.Validations, workbook.ValidationRule{
-					ID:         fmt.Sprintf("val-imp-%d", idx+1),
-					Range:      rg,
-					Kind:       workbook.ValList,
-					Options:    opts,
-					AllowBlank: dv.AllowBlank,
-					Strict:     true,
-				})
-			}
-		}
-	}
-	// Reverse-import Conditional Formatting rules from .xlsx.
-	if cfs, err := f.GetConditionalFormats(sh.Name); err == nil {
-		cfSeq := 0
-		for sqref, rules := range cfs {
-			rg, err := coord.ParseRangeA1(sqref)
-			if err != nil {
-				continue
-			}
-			for _, r := range rules {
-				cfSeq++
-				switch r.Type {
-				case "3_color_scale", "2_color_scale":
-					sh.CFRules = append(sh.CFRules, workbook.CFRule{
-						ID:       fmt.Sprintf("cf-imp-%d", cfSeq),
-						Range:    rg,
-						Kind:     workbook.CFColorScale,
-						MinColor: normalizeHexColor(r.MinColor),
-						MidColor: normalizeHexColor(r.MidColor),
-						MaxColor: normalizeHexColor(r.MaxColor),
-					})
-				case "data_bar":
-					sh.CFRules = append(sh.CFRules, workbook.CFRule{
-						ID:       fmt.Sprintf("cf-imp-%d", cfSeq),
-						Range:    rg,
-						Kind:     workbook.CFDataBar,
-						BarColor: normalizeHexColor(r.BarColor),
-					})
-				case "duplicate":
-					sh.CFRules = append(sh.CFRules, workbook.CFRule{
-						ID:    fmt.Sprintf("cf-imp-%d", cfSeq),
-						Range: rg,
-						Kind:  workbook.CFDuplicates,
-					})
-				}
-			}
-		}
-	}
-	// Import Structured Tables.
-	if tables, err := f.GetTables(sh.Name); err == nil {
-		for _, t := range tables {
-			rg, err := coord.ParseRangeA1(t.Range)
-			if err != nil {
-				continue
-			}
-			hasHdr := true
-			if t.ShowHeaderRow != nil {
-				hasHdr = *t.ShowHeaderRow
-			}
-			stripes := true
-			if t.ShowRowStripes != nil {
-				stripes = *t.ShowRowStripes
-			}
-			sh.Tables = append(sh.Tables, workbook.TableSpec{
-				Name:           t.Name,
-				Range:          rg,
-				HasHeaderRow:   hasHdr,
-				ShowRowStripes: stripes,
-				AccentColor:    "#2563EB",
-			})
-		}
-	}
-	// Import embedded Pictures.
-	if picCells, err := f.GetPictureCells(sh.Name); err == nil {
-		picSeq := 0
-		for _, cell := range picCells {
-			anchor, err := coord.ParseA1(cell)
-			if err != nil {
-				continue
-			}
-			pics, err := f.GetPictures(sh.Name, cell)
-			if err != nil {
-				continue
-			}
-			for _, pic := range pics {
-				if len(pic.File) == 0 {
-					continue
-				}
-				picSeq++
-				ext := pic.Extension
-				if ext == "" {
-					ext = ".png"
-				}
-				dataURL := "data:" + mimeForExt(ext) + ";base64," + base64.StdEncoding.EncodeToString(pic.File)
-				sh.Images = append(sh.Images, workbook.ImageSpec{
-					ID:      fmt.Sprintf("img-imp-%d", picSeq),
-					Anchor:  anchor,
-					X:       float64(anchor.Col)*100 + 20,
-					Y:       float64(anchor.Row)*24 + 20,
-					Width:   220,
-					Height:  140,
-					DataURL: dataURL,
-					Ext:     ext,
-				})
-			}
-		}
-	}
-}
-
-// defaultAuthor is used when the user has not set a name in Settings.
+// authorOf returns the user-configured author name or OpenGrid.
 const defaultAuthor = "OpenGrid"
 
 func authorOf(wb *workbook.Workbook) string {
@@ -742,6 +283,7 @@ func authorOf(wb *workbook.Workbook) string {
 	return defaultAuthor
 }
 
+// toExcelize converts wb into an excelize.File plus a map of cached formula values.
 func toExcelize(wb *workbook.Workbook) (*excelize.File, map[int]map[string]value.Value, error) {
 	f := excelize.NewFile()
 	creator := wb.Creator
@@ -774,16 +316,21 @@ func toExcelize(wb *workbook.Workbook) (*excelize.File, map[int]map[string]value
 			}
 		}
 
-		// Whole-column/row styles go first: excelize's SetColStyle/SetRowStyle restyle existing cells.
-		hasLineStyles := exportLineStyles(f, wb, sh, styleExportCache)
-
 		// Fast StreamWriter export path for giant data sheets (>50,000 cells) without complex overlays.
-		if !hasLineStyles && sh.Grid.Count() > 50_000 && len(sh.Merges) == 0 && len(sh.Charts) == 0 &&
-			len(sh.Comments) == 0 && len(sh.Tables) == 0 && len(sh.Images) == 0 && len(sh.Spills) == 0 &&
-			len(sh.Shapes) == 0 && len(sh.Slicers) == 0 && len(sh.Sparklines) == 0 {
+		useStream := sh.Grid.Count() > 50_000 && len(sh.Charts) == 0 &&
+			len(sh.Comments) == 0 && len(sh.Threads) == 0 && sh.Pivot == nil && len(sh.EmbeddedPivots) == 0 && len(sh.Images) == 0 && len(sh.Spills) == 0 &&
+			len(sh.DynamicArrays) == 0 && len(sh.Shapes) == 0 && len(sh.Slicers) == 0 && len(sh.Sparklines) == 0 &&
+			len(sh.RichTexts) == 0
+		// Whole-column/row styles go first: excelize's SetColStyle/SetRowStyle restyle existing cells.
+		if !useStream {
+			exportLineStyles(f, wb, sh, styleExportCache)
+		}
+		streamed := false // merges, tables and layout of a streamed sheet are written by writeSheetStreaming
+		if useStream {
 			if err := writeSheetStreaming(f, wb, sh, styleExportCache); err != nil {
 				return nil, nil, fmt.Errorf("xlsxio: stream write %q: %w", sh.Name, err)
 			}
+			streamed = true
 		} else {
 			sheetCache := make(map[string]value.Value)
 			var writeErr error
@@ -794,9 +341,12 @@ func toExcelize(wb *workbook.Workbook) (*excelize.File, map[int]map[string]value
 					// Write formula without pre-calling SetCellStr (which would leave an SST index in <v>).
 					// Exact cached values (<v> and type attr t) are patched into worksheet XML below.
 					raw := normalizeExportedFormula(sh.FormulaByID(rec.FormulaID))
-					if spillRg, isSpill := sh.Spills[ref]; isSpill && spillRg.Start != spillRg.End {
+					if isDynamicArrayAnchor(sh, ref, rec, raw) {
 						fType := excelize.STCellFormulaTypeArray
-						refStr := spillRg.Normalize().String()
+						refStr := addr
+						if spillRg, ok := sh.Spills[ref]; ok && spillRg.Start != spillRg.End {
+							refStr = spillRg.Normalize().String()
+						}
 						writeErr = f.SetCellFormula(sh.Name, addr, raw, excelize.FormulaOpts{
 							Type: &fType,
 							Ref:  &refStr,
@@ -816,6 +366,9 @@ func toExcelize(wb *workbook.Workbook) (*excelize.File, map[int]map[string]value
 						writeErr = f.SetCellFloat(sh.Name, addr, v.Num, -1, 64)
 					case value.KindString:
 						writeErr = f.SetCellStr(sh.Name, addr, v.Str)
+						if writeErr == nil {
+							writeErr = exportRichText(f, sh, ref, v.Str)
+						}
 					case value.KindBool:
 						writeErr = f.SetCellBool(sh.Name, addr, v.Bool)
 					case value.KindError:
@@ -843,6 +396,9 @@ func toExcelize(wb *workbook.Workbook) (*excelize.File, map[int]map[string]value
 
 		// Export merges.
 		for _, m := range sh.Merges {
+			if streamed {
+				break
+			}
 			n := m.Normalize()
 			_ = f.MergeCell(sh.Name, n.Start.String(), n.End.String())
 		}
@@ -855,83 +411,19 @@ func toExcelize(wb *workbook.Workbook) (*excelize.File, map[int]map[string]value
 				Text:   text,
 			})
 		}
-		for ref, link := range sh.Hyperlinks {
-			_ = f.SetCellHyperLink(sh.Name, ref.String(), link, "External")
+		if !streamed { // a streamed sheet gets these before its first row, see writeSheetStreaming
+			exportHyperlinksFilterValidations(f, wb, sh)
 		}
 
-		// Export AutoFilter range if active.
-		if sh.AutoFilterRange != nil {
-			n := sh.AutoFilterRange.Normalize()
-			_ = f.AutoFilter(sh.Name, n.Start.String()+":"+n.End.String(), nil)
-		}
-
-		// Export Data Validations.
-		for _, vr := range sh.Validations {
-			n := vr.Range.Normalize()
-			dv := excelize.NewDataValidation(vr.AllowBlank)
-			dv.Sqref = n.String()
-			switch vr.Kind {
-			case workbook.ValList:
-				if err := dv.SetDropList(vr.Options); err == nil {
-					_ = f.AddDataValidation(sh.Name, dv)
-				}
-			case workbook.ValNumberBetween:
-				if err := dv.SetRange(vr.Min, vr.Max, excelize.DataValidationTypeDecimal, excelize.DataValidationOperatorBetween); err == nil {
-					_ = f.AddDataValidation(sh.Name, dv)
-				}
-			}
-		}
-
-		// Export Conditional Formatting rules.
-		for _, cf := range sh.CFRules {
-			n := cf.Range.Normalize()
-			sqref := n.String()
-			switch cf.Kind {
-			case workbook.CFColorScale:
-				_ = f.SetConditionalFormat(sh.Name, sqref, []excelize.ConditionalFormatOptions{{
-					Type:     "3_color_scale",
-					Criteria: "=",
-					MinType:  "min",
-					MidType:  "percentile",
-					MidValue: "50",
-					MaxType:  "max",
-					MinColor: strings.TrimPrefix(nonEmpty(cf.MinColor, "#FCA5A5"), "#"),
-					MidColor: strings.TrimPrefix(nonEmpty(cf.MidColor, "#FEF08A"), "#"),
-					MaxColor: strings.TrimPrefix(nonEmpty(cf.MaxColor, "#86EFAC"), "#"),
-				}})
-			case workbook.CFDataBar:
-				_ = f.SetConditionalFormat(sh.Name, sqref, []excelize.ConditionalFormatOptions{{
-					Type:     "data_bar",
-					Criteria: "=",
-					MinType:  "min",
-					MaxType:  "max",
-					BarColor: strings.TrimPrefix(nonEmpty(cf.BarColor, "#3B82F6"), "#"),
-				}})
-			case workbook.CFDuplicates:
-				if fmtID, err := f.NewConditionalStyle(&excelize.Style{
-					Fill: excelize.Fill{Type: "pattern", Pattern: 1, Color: []string{"FEE2E2"}},
-					Font: &excelize.Font{Color: "991B1B"},
-				}); err == nil {
-					_ = f.SetConditionalFormat(sh.Name, sqref, []excelize.ConditionalFormatOptions{{
-						Type:   "duplicate",
-						Format: &fmtID,
-					}})
-				}
-			}
-		}
+		// Conditional formatting rules are written by condfmt_xml.go in patchSheetExtras
+		// so all rule kinds, dxfs colors, priority, and stopIfTrue roundtrip faithfully.
 
 		// Export Structured Tables.
 		for _, tbl := range sh.Tables {
-			n := tbl.Range.Normalize()
-			showHdr := tbl.HasHeaderRow
-			showStripes := tbl.ShowRowStripes
-			_ = f.AddTable(sh.Name, &excelize.Table{
-				Range:          n.String(),
-				Name:           tbl.Name,
-				StyleName:      "TableStyleMedium9",
-				ShowHeaderRow:  &showHdr,
-				ShowRowStripes: &showStripes,
-			})
+			if streamed {
+				break
+			}
+			_ = f.AddTable(sh.Name, exportTableSpec(tbl))
 		}
 
 		// Export embedded Pictures.
@@ -956,6 +448,9 @@ func toExcelize(wb *workbook.Workbook) (*excelize.File, map[int]map[string]value
 
 		// Export custom column widths and row heights.
 		for c, props := range sh.ColMeta {
+			if streamed {
+				break
+			}
 			colName := coord.ColToName(c)
 			if props.Width > 0 {
 				_ = f.SetColWidth(sh.Name, colName, colName, pixelsToExcelWidth(props.Width))
@@ -965,6 +460,9 @@ func toExcelize(wb *workbook.Workbook) (*excelize.File, map[int]map[string]value
 			}
 		}
 		for r, props := range sh.RowMeta {
+			if streamed {
+				break
+			}
 			if props.Height > 0 {
 				_ = f.SetRowHeight(sh.Name, int(r+1), props.Height*0.75)
 			}
@@ -974,10 +472,12 @@ func toExcelize(wb *workbook.Workbook) (*excelize.File, map[int]map[string]value
 		}
 
 		// Export row & column outline groups (levels 1..7 + collapsed visibility).
-		exportOutlineGroups(f, sh)
+		if !streamed {
+			exportOutlineGroups(f, sh)
+		}
 
 		// Export Freeze Panes.
-		if sh.Freeze.Rows > 0 || sh.Freeze.Cols > 0 {
+		if !streamed && (sh.Freeze.Rows > 0 || sh.Freeze.Cols > 0) {
 			topLeft := coord.CellRef{Row: sh.Freeze.Rows, Col: sh.Freeze.Cols}.String()
 			_ = f.SetPanes(sh.Name, &excelize.Panes{
 				Freeze:      true,
@@ -989,14 +489,14 @@ func toExcelize(wb *workbook.Workbook) (*excelize.File, map[int]map[string]value
 			})
 		}
 
-		if sh.TabColor != "" {
+		if sh.TabColor != "" && !streamed {
 			rgb := strings.TrimPrefix(sh.TabColor, "#")
 			if len(rgb) == 6 {
 				full := "FF" + strings.ToUpper(rgb)
 				_ = f.SetSheetProps(sh.Name, &excelize.SheetPropsOptions{TabColorRGB: &full})
 			}
 		}
-		if sh.Protected {
+		if sh.Protected && !streamed {
 			_ = f.ProtectSheet(sh.Name, &excelize.SheetProtectionOptions{
 				SelectLockedCells:   true,
 				SelectUnlockedCells: true,
@@ -1024,7 +524,7 @@ func toExcelize(wb *workbook.Workbook) (*excelize.File, map[int]map[string]value
 	// Export workbook-level defined names (Named Ranges).
 	for name, refersTo := range wb.Names {
 		_ = f.SetDefinedName(&excelize.DefinedName{
-			Name:     name,
+			Name:     wb.DisplayName(name),
 			RefersTo: refersTo,
 		})
 	}
@@ -1067,6 +567,12 @@ func exportStyle(f *excelize.File, wb *workbook.Workbook, sid uint32, cache map[
 			Underline: st.Font.EffectiveUnderline(),
 			Strike:    st.Font.Strikethrough,
 			Color:     strings.TrimPrefix(st.Font.Color, "#"),
+		}
+		if st.Font.Theme.Set() && themeRefStillMatches(wb.Theme, st.Font.Theme, st.Font.Color) {
+			idx := int(st.Font.Theme.Slot - 1)
+			es.Font.ColorTheme = &idx
+			es.Font.ColorTint = st.Font.Theme.Tint
+			es.Font.Color = ""
 		}
 	}
 	if st.FillColor != "" {
@@ -1153,25 +659,6 @@ func pixelsToExcelWidth(px float64) float64 {
 	return math.Max(2, (px-5)/7.5)
 }
 
-func mapExcelBorderLine(s int) style.BorderLine {
-	switch s {
-	case 1:
-		return style.BorderThin
-	case 2:
-		return style.BorderMedium
-	case 3:
-		return style.BorderDashed
-	case 4:
-		return style.BorderDotted
-	case 5:
-		return style.BorderThick
-	case 6:
-		return style.BorderDouble
-	default:
-		return style.BorderNone
-	}
-}
-
 func mapStyleBorderLine(l style.BorderLine) int {
 	switch l {
 	case style.BorderThin:
@@ -1191,13 +678,6 @@ func mapStyleBorderLine(l style.BorderLine) int {
 	}
 }
 
-func nonEmpty(v, def string) string {
-	if strings.TrimSpace(v) == "" {
-		return def
-	}
-	return v
-}
-
 func builtinNumFmt(id int) string {
 	switch id {
 	case 1:
@@ -1208,14 +688,68 @@ func builtinNumFmt(id int) string {
 		return "#,##0"
 	case 4:
 		return "#,##0.00"
+	case 5:
+		return `"$"#,##0_);("$"#,##0)`
+	case 6:
+		return `"$"#,##0_);[Red]("$"#,##0)`
+	case 7:
+		return `"$"#,##0.00_);("$"#,##0.00)`
+	case 8:
+		return `"$"#,##0.00_);[Red]("$"#,##0.00)`
 	case 9:
 		return "0%"
 	case 10:
 		return "0.00%"
+	case 11:
+		return "0.00E+00"
+	case 12:
+		return "# ?/?"
+	case 13:
+		return "# ??/??"
 	case 14:
 		return "dd.mm.yyyy"
+	case 15:
+		return "d-mmm-yy"
+	case 16:
+		return "d-mmm"
+	case 17:
+		return "mmm-yy"
+	case 18:
+		return "h:mm AM/PM"
+	case 19:
+		return "h:mm:ss AM/PM"
+	case 20:
+		return "h:mm"
+	case 21:
+		return "h:mm:ss"
 	case 22:
 		return "dd.mm.yyyy hh:mm"
+	case 37:
+		return "#,##0 ;(#,##0)"
+	case 38:
+		return "#,##0 ;[Red](#,##0)"
+	case 39:
+		return "#,##0.00;(#,##0.00)"
+	case 40:
+		return "#,##0.00;[Red](#,##0.00)"
+	case 41:
+		return `_(* #,##0_);_(* (#,##0);_(* "-"_);_(@_)`
+	case 42:
+		return `_("$"* #,##0_);_("$"* (#,##0);_("$"* "-"_);_(@_)`
+	case 43:
+		return `_(* #,##0.00_);_(* (#,##0.00);_(* "-"??_);_(@_)`
+	case 44:
+		return `_("$"* #,##0.00_);_("$"* (#,##0.00);_("$"* "-"??_);_(@_)`
+	case 45:
+		return "mm:ss"
+	case 46:
+		return "[h]:mm:ss"
+	case 47:
+		return "mm:ss.0"
+	case 48:
+		return "##0.0E+0"
+	case 49:
+		return "@"
 	default:
 		return ""
 	}
@@ -1249,25 +783,62 @@ func decodeDataURL(dataURL, fallbackExt string) ([]byte, string) {
 	return raw, ext
 }
 
+// exportHyperlinksFilterValidations writes hyperlinks, the AutoFilter range and Data Validation.
+func exportHyperlinksFilterValidations(f *excelize.File, wb *workbook.Workbook, sh *workbook.Sheet) {
+	for ref, link := range sh.Hyperlinks {
+		_ = f.SetCellHyperLink(sh.Name, ref.String(), link, "External")
+	}
+	if sh.AutoFilterRange != nil {
+		n := sh.AutoFilterRange.Normalize()
+		_ = f.AutoFilter(sh.Name, n.Start.String()+":"+n.End.String(), nil)
+	}
+	exportValidations(f, wb, sh)
+}
+
 func writeSheetStreaming(f *excelize.File, wb *workbook.Workbook, sh *workbook.Sheet, styleExportCache map[uint32]int) error {
 	bounds, ok := sh.Grid.UsedBounds()
 	if !ok {
 		return nil
 	}
+	// Sheet-level properties live in the worksheet header that the stream writer emits on its own,
+	// so they must be set before the first row (calling the File methods afterwards is a no-op).
+	exportHyperlinksFilterValidations(f, wb, sh)
+	if sh.TabColor != "" {
+		if rgb := strings.TrimPrefix(sh.TabColor, "#"); len(rgb) == 6 {
+			full := "FF" + strings.ToUpper(rgb)
+			_ = f.SetSheetProps(sh.Name, &excelize.SheetPropsOptions{TabColorRGB: &full})
+		}
+	}
+	if sh.Protected {
+		_ = f.ProtectSheet(sh.Name, &excelize.SheetProtectionOptions{SelectLockedCells: true, SelectUnlockedCells: true})
+	}
 	sw, err := f.NewStreamWriter(sh.Name)
 	if err != nil {
 		return err
 	}
+	rowOpts, extraRows := streamSheetLayout(f, sw, wb, sh, styleExportCache)
 	numCols := int(bounds.End.Col - bounds.Start.Col + 1)
 	rowBuf := make([]any, numCols)
-
-	for r := bounds.Start.Row; r <= bounds.End.Row; r++ {
+	emptyRow := make([]any, numCols)
+	firstRow := bounds.Start.Row
+	if len(extraRows) > 0 && extraRows[0] < firstRow {
+		firstRow = extraRows[0]
+	}
+	lastRow := bounds.End.Row
+	if len(extraRows) > 0 && extraRows[len(extraRows)-1] > lastRow {
+		lastRow = extraRows[len(extraRows)-1]
+	}
+	for r := firstRow; r <= lastRow; r++ {
 		hasAny := false
+		inBounds := r >= bounds.Start.Row && r <= bounds.End.Row
 		for c := 0; c < numCols; c++ {
+			rowBuf[c] = nil
+			if !inBounds {
+				continue
+			}
 			ref := coord.CellRef{Row: r, Col: bounds.Start.Col + int32(c)}
 			rec := sh.Grid.GetRecord(ref)
 			if rec.FormulaID == 0 && rec.Kind == value.KindEmpty && rec.StyleID == style.DefaultStyleID {
-				rowBuf[c] = nil
 				continue
 			}
 			hasAny = true
@@ -1299,26 +870,150 @@ func writeSheetStreaming(f *excelize.File, wb *workbook.Workbook, sh *workbook.S
 				rowBuf[c] = val
 			}
 		}
-		if hasAny {
-			anchor := coord.CellRef{Row: r, Col: bounds.Start.Col}.String()
-			if err := sw.SetRow(anchor, rowBuf); err != nil {
-				return err
-			}
+		opt, hasOpt := rowOpts[r]
+		if !hasAny && !hasOpt {
+			continue
+		}
+		anchor := coord.CellRef{Row: r, Col: bounds.Start.Col}.String()
+		vals := rowBuf
+		if !hasAny {
+			vals = emptyRow
+		}
+		var err error
+		if hasOpt {
+			err = sw.SetRow(anchor, vals, opt)
+		} else {
+			err = sw.SetRow(anchor, vals)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	for _, m := range sh.Merges {
+		n := m.Normalize()
+		if err := sw.MergeCell(n.Start.String(), n.End.String()); err != nil {
+			return err
+		}
+	}
+	for _, tbl := range sh.Tables {
+		if err := sw.AddTable(exportTableSpec(tbl)); err != nil {
+			return err
 		}
 	}
 	return sw.Flush()
 }
 
-func normalizeImportedFormula(raw string) string {
-	if !strings.Contains(strings.ToLower(raw), "_xlfn.") && !strings.Contains(strings.ToLower(raw), "_xlws.") {
-		return raw
+// streamSheetLayout applies column widths/visibility/styles/outline levels and freeze panes to the
+// stream writer, and returns the per-row options (height, hidden, style, outline level) plus the
+// sorted list of rows that only carry such options.
+func streamSheetLayout(f *excelize.File, sw *excelize.StreamWriter, wb *workbook.Workbook, sh *workbook.Sheet, cache map[uint32]int) (map[int32]excelize.RowOpts, []int32) {
+	if sh.Freeze.Rows > 0 || sh.Freeze.Cols > 0 {
+		_ = sw.SetPanes(&excelize.Panes{
+			Freeze:      true,
+			XSplit:      int(sh.Freeze.Cols),
+			YSplit:      int(sh.Freeze.Rows),
+			TopLeftCell: coord.CellRef{Row: sh.Freeze.Rows, Col: sh.Freeze.Cols}.String(),
+			ActivePane:  "bottomRight",
+		})
 	}
-	parsed, err := parser.Parse(raw)
-	if err != nil {
-		return raw
+	colLevels, colCollapsed := outlineLevels(sh.ColGroups)
+	cols := make(map[int32]struct{})
+	for c, p := range sh.ColMeta {
+		if p.Width > 0 || p.Hidden || p.StyleID != 0 {
+			cols[c] = struct{}{}
+		}
 	}
-	cleaned := ast.RewriteFuncNames(parsed, funcs.StripXLFNPrefix)
-	return "=" + cleaned.Format()
+	for c := range colLevels {
+		cols[c] = struct{}{}
+	}
+	for c := range cols {
+		p := sh.ColMeta[c]
+		n := int(c) + 1
+		if p.Width > 0 {
+			_ = sw.SetColWidth(n, n, pixelsToExcelWidth(p.Width))
+		}
+		if p.Hidden || colCollapsed[c] {
+			_ = sw.SetColVisible(n, n, false)
+		}
+		if p.StyleID != 0 {
+			if xid, err := exportStyle(f, wb, p.StyleID, cache); err == nil {
+				_ = sw.SetColStyle(n, n, xid)
+			}
+		}
+		if lvl := colLevels[c]; lvl > 0 {
+			_ = sw.SetColOutlineLevel(n, lvl)
+		}
+	}
+	rowLevels, rowCollapsed := outlineLevels(sh.RowGroups)
+	opts := make(map[int32]excelize.RowOpts)
+	for r, p := range sh.RowMeta {
+		o := excelize.RowOpts{Hidden: p.EffectiveHidden() || rowCollapsed[r]}
+		if p.Height > 0 {
+			o.Height = p.Height * 0.75
+		}
+		if p.StyleID != 0 {
+			if xid, err := exportStyle(f, wb, p.StyleID, cache); err == nil {
+				o.StyleID = xid
+			}
+		}
+		o.OutlineLevel = int(rowLevels[r])
+		if o != (excelize.RowOpts{}) {
+			opts[r] = o
+		}
+	}
+	for r, lvl := range rowLevels {
+		o := opts[r]
+		o.OutlineLevel = int(lvl)
+		o.Hidden = o.Hidden || rowCollapsed[r]
+		opts[r] = o
+	}
+	for r := range rowCollapsed {
+		o := opts[r]
+		o.Hidden = true
+		opts[r] = o
+	}
+	extra := make([]int32, 0, len(opts))
+	for r := range opts {
+		extra = append(extra, r)
+	}
+	slices.Sort(extra)
+	return opts, extra
+}
+
+// outlineLevels returns the nesting level (1..7) of every row/column inside the groups and the
+// set of lines hidden by collapsed groups.
+func outlineLevels(groups []workbook.OutlineGroup) (map[int32]uint8, map[int32]bool) {
+	levels := make(map[int32]uint8)
+	collapsed := make(map[int32]bool)
+	for _, g := range groups {
+		lo, hi := g.Start, g.End
+		if lo > hi {
+			lo, hi = hi, lo
+		}
+		for i := lo; i <= hi; i++ {
+			if levels[i] < maxOutlineLevel {
+				levels[i]++
+			}
+			if g.Collapsed {
+				collapsed[i] = true
+			}
+		}
+	}
+	return levels, collapsed
+}
+
+// exportTableSpec maps a structured table to excelize's table definition.
+func exportTableSpec(tbl workbook.TableSpec) *excelize.Table {
+	n := tbl.Range.Normalize()
+	showHdr := tbl.HasHeaderRow
+	showStripes := tbl.ShowRowStripes
+	return &excelize.Table{
+		Range:          n.String(),
+		Name:           tbl.Name,
+		StyleName:      "TableStyleMedium9",
+		ShowHeaderRow:  &showHdr,
+		ShowRowStripes: &showStripes,
+	}
 }
 
 func normalizeExportedFormula(raw string) string {
@@ -1327,7 +1022,100 @@ func normalizeExportedFormula(raw string) string {
 		return strings.TrimPrefix(raw, "=")
 	}
 	exported := ast.RewriteFuncNames(parsed, funcs.ToXLSXFuncName)
+	exported = prefixLambdaParams(exported)
 	return exported.Format()
+}
+
+// prefixLambdaParams adds the _xlpm. prefix Excel requires on LET variables and LAMBDA
+// parameters in the file format (Excel itself writes _xlfn.LET(_xlpm.x,5,_xlpm.x+1)).
+func prefixLambdaParams(root ast.Expr) ast.Expr {
+	params := map[string]bool{}
+	var collect func(e ast.Expr)
+	collect = func(e ast.Expr) {
+		switch n := e.(type) {
+		case *ast.UnaryExpr:
+			collect(n.Operand)
+		case *ast.BinaryExpr:
+			collect(n.Left)
+			collect(n.Right)
+		case *ast.ParenExpr:
+			collect(n.Inner)
+		case *ast.CallExpr:
+			switch funcs.StripXLFNPrefix(n.Name) {
+			case "LAMBDA":
+				for i := 0; i < len(n.Args)-1; i++ {
+					if nr, ok := n.Args[i].(*ast.NameRefExpr); ok {
+						params[strings.ToUpper(nr.Name)] = true
+					}
+				}
+			case "LET":
+				for i := 0; i+1 < len(n.Args); i += 2 {
+					if nr, ok := n.Args[i].(*ast.NameRefExpr); ok {
+						params[strings.ToUpper(nr.Name)] = true
+					}
+				}
+			}
+			for _, a := range n.Args {
+				collect(a)
+			}
+		case *ast.InvokeExpr:
+			collect(n.Callee)
+			for _, a := range n.Args {
+				collect(a)
+			}
+		case *ast.UnionExpr:
+			for _, a := range n.Parts {
+				collect(a)
+			}
+		case *ast.ArrayLitExpr:
+			for _, row := range n.Rows {
+				for _, a := range row {
+					collect(a)
+				}
+			}
+		}
+	}
+	collect(root)
+	if len(params) == 0 {
+		return root
+	}
+	var rw func(e ast.Expr) ast.Expr
+	rewriteAll := func(in []ast.Expr) []ast.Expr {
+		out := make([]ast.Expr, len(in))
+		for i, a := range in {
+			out[i] = rw(a)
+		}
+		return out
+	}
+	rw = func(e ast.Expr) ast.Expr {
+		switch n := e.(type) {
+		case *ast.NameRefExpr:
+			if params[strings.ToUpper(n.Name)] && !strings.HasPrefix(n.Name, "_xlpm.") {
+				return &ast.NameRefExpr{Name: "_xlpm." + n.Name}
+			}
+			return n
+		case *ast.UnaryExpr:
+			return &ast.UnaryExpr{Op: n.Op, Postfix: n.Postfix, Operand: rw(n.Operand)}
+		case *ast.BinaryExpr:
+			return &ast.BinaryExpr{Op: n.Op, Left: rw(n.Left), Right: rw(n.Right)}
+		case *ast.ParenExpr:
+			return &ast.ParenExpr{Inner: rw(n.Inner)}
+		case *ast.CallExpr:
+			return &ast.CallExpr{Name: n.Name, Args: rewriteAll(n.Args)}
+		case *ast.InvokeExpr:
+			return &ast.InvokeExpr{Callee: rw(n.Callee), Args: rewriteAll(n.Args)}
+		case *ast.UnionExpr:
+			return &ast.UnionExpr{Parts: rewriteAll(n.Parts)}
+		case *ast.ArrayLitExpr:
+			rows := make([][]ast.Expr, len(n.Rows))
+			for r, row := range n.Rows {
+				rows[r] = rewriteAll(row)
+			}
+			return &ast.ArrayLitExpr{Rows: rows}
+		}
+		return e
+	}
+	return rw(root)
 }
 
 // exportLineStyles writes whole-column and whole-row styles and reports whether there were any.

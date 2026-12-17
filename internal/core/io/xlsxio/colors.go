@@ -1,10 +1,6 @@
 package xlsxio
 
-import (
-	"strings"
-
-	"github.com/xuri/excelize/v2"
-)
+import "strings"
 
 // officeThemePalette holds the standard Microsoft Office 2013-2024 theme color slots (0..9).
 var officeThemePalette = [10]string{
@@ -30,41 +26,6 @@ var legacyIndexedPalette = [64]string{
 	"00CCFF", "CCFFFF", "CCFFCC", "FFFF99", "99CCFF", "FF99CC", "CC99FF", "FFCC99",
 	"3366FF", "33CCCC", "99CC00", "FFCC00", "FF9900", "FF6600", "666699", "969696",
 	"003366", "339966", "003300", "333300", "993300", "993366", "333399", "333333",
-}
-
-// resolveFontColor resolves explicit RGB, Office Theme (+Tint), or Indexed color from an excelize.Font.
-func resolveFontColor(fn *excelize.Font) string {
-	if fn == nil {
-		return ""
-	}
-	if hex := normalizeHexColor(fn.Color); hex != "" {
-		return hex
-	}
-	if fn.ColorTheme != nil {
-		idx := *fn.ColorTheme
-		if idx >= 0 && idx < len(officeThemePalette) {
-			base := officeThemePalette[idx]
-			tinted := excelize.ThemeColor(base, fn.ColorTint)
-			return normalizeHexColor(tinted)
-		}
-	}
-	if fn.ColorIndexed > 0 && fn.ColorIndexed < len(legacyIndexedPalette) {
-		return "#" + legacyIndexedPalette[fn.ColorIndexed]
-	}
-	return ""
-}
-
-// resolveFillColor resolves pattern fill color (falling back to indexed or theme-like hex values).
-func resolveFillColor(fill excelize.Fill) string {
-	if len(fill.Color) == 0 {
-		return ""
-	}
-	for _, raw := range fill.Color {
-		if hex := normalizeHexColor(raw); hex != "" {
-			return hex
-		}
-	}
-	return ""
 }
 
 func mimeForExt(ext string) string {

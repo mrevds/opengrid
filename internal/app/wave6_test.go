@@ -248,7 +248,7 @@ func TestWave6_PivotSlicerFiltersPivot(t *testing.T) {
 		t.Fatalf("SetSlicerSelection: %v", err)
 	}
 	pSh, _ := a.wb.SheetByID(pivotSID)
-	// Row 3 is "Общий итог" (Row 0 header, Row 1 Груши=150, Row 2 Яблоки=100, Row 3 Общий итог=250)
+	// Row 3 is "Grand Total" (Row 0 header, Row 1 Pears=150, Row 2 Apples=100, Row 3 Grand Total=250)
 	grand := pSh.ValueAt(coord.CellRef{Row: 3, Col: 1}).Num
 	if grand != 250 {
 		t.Fatalf("expected filtered pivot grand total = 250, got %.2f", grand)

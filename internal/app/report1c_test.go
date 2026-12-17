@@ -82,7 +82,7 @@ func TestNormalize1CReportFromXLSX(t *testing.T) {
 	if err := os.WriteFile(mxl, []byte("MOXCEL"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.OpenFile(mxl); err == nil || !strings.Contains(err.Error(), "Сохранить как") {
+	if _, err := a.OpenFile(mxl); err == nil || !strings.Contains(err.Error(), "Save As") {
 		t.Fatalf("mxl error %v", err)
 	}
 }

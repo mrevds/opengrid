@@ -114,17 +114,58 @@ func CompileMacro(sheetID, source string) (*command.BatchCommand, []string, erro
 }
 
 // RunMacro compiles and executes source against wb through hist so the entire macro is undoable.
+// Legacy DSL scripts (SET / CLEAR / FOR ... TO / LOG) are dispatched to CompileMacro;
+// all other scripts are executed in the sandboxed Starlark runtime.
 func RunMacro(wb *workbook.Workbook, hist *command.History, sheetID, source string) (ScriptOutput, error) {
+	if !isLegacyMacroDSL(source) {
+		return RunStarlarkMacro(wb, hist, sheetID, source)
+	}
 	batch, logs, err := CompileMacro(sheetID, source)
 	if err != nil {
 		return ScriptOutput{}, err
 	}
 	if len(batch.Commands) > 0 {
-		if _, err := hist.Execute(wb, batch); err != nil {
-			return ScriptOutput{}, err
+		if hist != nil {
+			if _, err := hist.Execute(wb, batch); err != nil {
+				return ScriptOutput{}, err
+			}
+		} else {
+			if _, err := batch.Do(wb); err != nil {
+				return ScriptOutput{}, err
+			}
 		}
 	}
 	return ScriptOutput{CommandsApplied: len(batch.Commands), Logs: logs}, nil
+}
+
+// isLegacyMacroDSL reports whether the first non-empty, non-comment line uses
+// the legacy line-oriented macro DSL (SET / CLEAR / FOR ... TO / LOG).
+func isLegacyMacroDSL(source string) bool {
+	for _, raw := range strings.Split(source, "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "//") {
+			continue
+		}
+		upper := strings.ToUpper(line)
+		switch {
+		case strings.HasPrefix(upper, "SET "):
+			rest := strings.TrimSpace(line[4:])
+			addr, _, ok := strings.Cut(rest, "=")
+			return ok && strings.TrimSpace(addr) != ""
+		case strings.HasPrefix(upper, "CLEAR "):
+			rest := strings.TrimSpace(line[6:])
+			return !strings.HasPrefix(rest, "=") && !strings.HasPrefix(rest, "(")
+		case strings.HasPrefix(upper, "LOG "):
+			rest := strings.TrimSpace(line[4:])
+			return !strings.HasPrefix(rest, "=") && !strings.HasPrefix(rest, "(")
+		case strings.HasPrefix(upper, "FOR "):
+			_, _, _, err := parseForHeader(line)
+			return err == nil
+		default:
+			return false
+		}
+	}
+	return false
 }
 
 func expandVars(s string, vars map[string]int) string {

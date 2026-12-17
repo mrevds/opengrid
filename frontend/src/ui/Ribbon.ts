@@ -1,3 +1,4 @@
+import type { CFDialogKind } from "./ExcelDialogs";
 import type { AboutInfo, CellStyle, ChartType, PageSetup, ShapeKind, StylePatch, WorkbookMeta } from "../bridge/types";
 import { CHART_FAMILIES, WORDART, chartThumbSVG, openGallery, wordArtThumb, type WordArtPreset } from "./InsertGallery";
 import { SHAPE_GALLERY, shapeThumbSVG } from "./ShapeGeometry";
@@ -18,9 +19,9 @@ export interface RibbonCommand {
 
 export type RibbonTabId = "home" | "insert" | "pageLayout" | "formulas" | "data" | "review" | "view";
 
-/** Commands behind the dropdown menus of the Home ("Главная") tab. */
+/** Commands behind the dropdown menus of the Home tab. */
 export type HomeCommand =
-  | { kind: "paste"; mode: "formulas" | "values" | "formats" | "colwidths" | "transpose" | "add" | "subtract" | "multiply" | "divide" | "skipblanks" }
+  | { kind: "paste"; mode: "formulas" | "values" | "formats" | "colwidths" | "transpose" | "dialog" | "add" | "subtract" | "multiply" | "divide" | "skipblanks" }
   | { kind: "merge"; mode: "center" | "merge" | "across" | "unmerge" }
   | { kind: "cellStyle"; name: string }
   | { kind: "insert"; what: "cellsDown" | "cellsRight" | "rows" | "cols" | "sheet" }
@@ -33,7 +34,7 @@ export type HomeCommand =
   | { kind: "goTo" }
   | { kind: "selectSpecial"; what: string };
 
-/** Commands behind the Insert ("Вставка") tab. Menus filled from the backend get the button as anchor. */
+/** Commands behind the Insert tab. Menus filled from the backend get the button as anchor. */
 export type InsertCommand =
   | { kind: "recommendedPivots"; anchor: HTMLElement }
   | { kind: "pivotChart"; anchor: HTMLElement }
@@ -45,9 +46,14 @@ export type InsertCommand =
   | { kind: "slicer" }
   | { kind: "timeline" }
   | { kind: "headerFooter" }
-  | { kind: "symbol" };
+  | { kind: "symbol" }
+  | { kind: "smartart" }
+  | { kind: "screenshot-region" }
+  | { kind: "screenshot-window" }
+  | { kind: "equation" }
+  | { kind: "object" };
 
-/** Commands behind the Page Layout ("Разметка страницы") tab. Menus are built by the shell from the sheet's page setup. */
+/** Commands behind the Page Layout tab. Menus are built by the shell from the sheet's page setup. */
 export type PageLayoutMenu =
   | "themes"
   | "background"
@@ -81,6 +87,7 @@ export interface RibbonActions {
   onVersions(host: HTMLElement): void;
   onNewWindow(): void;
   onCheckUpdates(): void;
+  onReportFileIssue(): void;
   onOpenRepo(): void;
   /** Called when the File page opens, to fill its main area. */
   onBackstageShow(host: HTMLElement): void;
@@ -108,6 +115,16 @@ export interface RibbonActions {
   onClearFilter(): void;
   onToggleFind(): void;
   onCreateTable(): void;
+  onCreatePivot(): void;
+  onCFRuleDialog(kind: CFDialogKind): void;
+  onCFQuick(kind: "above_avg" | "below_avg" | "data_bar" | "color_scale" | "icon_set", variant?: string): void;
+  onCFClearAll(): void;
+  onCFClearSelected(): void;
+  onCFManage(): void;
+  onDataValidation(): void;
+  onRemoveDuplicates(): void;
+  onTextToColumns(): void;
+  onGoalSeek(): void;
   onInsertChart(type: ChartType): void;
   onInsertCommand(cmd: InsertCommand): void;
   onPageLayoutCommand(cmd: PageLayoutCommand): void;
@@ -124,14 +141,16 @@ export interface RibbonActions {
   on1CReport(): void;
   onImportData(): void;
   onImportURL(): void;
+  onImportParquet(): void;
+  onOpenBigData(): void;
+  onCreateDashboard(): void;
+  onAddKPICard(): void;
   onProfileColumn(): void;
   onFixTypes(): void;
   onRegexSplit(): void;
   onDescriptiveStats(): void;
   onRegression(): void;
-  onImportEDOXML(): void;
   onReconcileSheets(): void;
-  onOpenTemplates(): void;
   onInsertImage(): void;
   onInsertSparkline(type: "line" | "column" | "winloss"): void;
   onInsertHyperlink(): void;
@@ -148,6 +167,7 @@ export interface RibbonActions {
   onToggleStatusBar(): boolean;
   onSetPageBreakMode(on: boolean): void;
   onToggleTrace(): boolean;
+  onTraceMode(mode: "precedents" | "dependents" | "off"): void;
   onRecalcNow(): void;
   onToggleAutoRecalc(): void;
   onGroupRows(): void;
@@ -169,7 +189,20 @@ export interface RibbonActions {
   onZoomReset(): void;
   onZoomToSelection(): void;
   onOpenPanel(kind: SidePanelKind): void;
+  onOpenCellStylesGallery(anchor: HTMLElement): void;
 }
+
+const WAVE13_SVG = (body: string): string =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+
+const WAVE13_ICONS = {
+  queriesLg: WAVE13_SVG(`<path d="M3 5h14l-4.5 5v5l-5-2v-3L3 5z" fill="var(--og-accent-soft)" stroke="var(--og-accent)"/><path d="M12.5 14h4.5M12.5 16.5h3.5" stroke="#475569"/>`),
+  parquetLg: WAVE13_SVG(`<rect x="3" y="3.5" width="14" height="13" rx="1.5" stroke="#475569"/><path d="M7.5 3.5v13M12.5 3.5v13" stroke="var(--og-accent)"/><path d="M3 7.5h14" stroke="#94a3b8"/>`),
+  databaseLg: WAVE13_SVG(`<ellipse cx="10" cy="5.5" rx="6" ry="2.5" fill="var(--og-accent-soft)" stroke="var(--og-accent)"/><path d="M4 5.5v9c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5v-9" stroke="#475569"/><path d="M4 10c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5" stroke="#475569"/>`),
+  bigDataLg: WAVE13_SVG(`<rect x="2.5" y="3" width="15" height="14" rx="1.5" stroke="#475569"/><path d="M2.5 7.5h15M7.5 7.5v9.5" stroke="#94a3b8"/><path d="M10.5 11.5h4.5M10.5 14h3" stroke="var(--og-accent)" stroke-width="1.6"/>`),
+  dashboardLg: WAVE13_SVG(`<rect x="2.5" y="3" width="6.5" height="6" rx="1" fill="var(--og-accent-soft)" stroke="var(--og-accent)"/><rect x="11" y="3" width="6.5" height="6" rx="1" stroke="#475569"/><rect x="2.5" y="11" width="15" height="6" rx="1" stroke="#475569"/><path d="M4.5 15l3-2 2.5 1.2 4-2.5" stroke="var(--og-accent)"/>`),
+  kpiCardLg: WAVE13_SVG(`<rect x="2.5" y="4" width="15" height="12" rx="1.5" stroke="#475569"/><path d="M5 8h4M5 11.5l2.5-2 2.5 1.5 3.5-3 1.5 1.2" stroke="var(--og-accent)" stroke-width="1.6"/>`)
+};
 
 export class ExcelRibbon {
   readonly element: HTMLDivElement;
@@ -200,7 +233,10 @@ export class ExcelRibbon {
   private readonly undoBtn: HTMLButtonElement;
   private readonly redoBtn: HTMLButtonElement;
   private readonly tabButtons = new Map<RibbonTabId, HTMLButtonElement>();
+  private readonly bodyWrapEl: HTMLDivElement;
   private readonly contentEl: HTMLDivElement;
+  private readonly scrollLeftBtn: HTMLButtonElement;
+  private readonly scrollRightBtn: HTMLButtonElement;
   private readonly collapseBtn: HTMLButtonElement;
   private readonly backstageEl: HTMLDivElement;
   private aboutLine: HTMLDivElement | null = null;
@@ -218,7 +254,6 @@ export class ExcelRibbon {
   private wrapBtn: HTMLButtonElement | null = null;
   private alignBtns: Partial<Record<string, HTMLButtonElement>> = {};
   private showFormulasBtn: HTMLButtonElement | null = null;
-  private traceBtn: HTMLButtonElement | null = null;
   private autoRecalcBtn: HTMLButtonElement | null = null;
   private pageSetup: PageSetup | null = null;
 
@@ -234,20 +269,20 @@ export class ExcelRibbon {
     const qat = document.createElement("div");
     qat.className = "og-qat";
 
-    const qatSave = this.iconBtn(Icons.save, "Сохранить (Cmd/Ctrl+S)", () => { this.actions.onSave(); }, "og-qat-btn");
-    this.undoBtn = this.iconBtn(Icons.undo, "Отменить (Cmd/Ctrl+Z)", () => { this.actions.onUndo(); }, "og-qat-btn");
-    this.redoBtn = this.iconBtn(Icons.redo, "Повторить (Cmd/Ctrl+Y)", () => { this.actions.onRedo(); }, "og-qat-btn");
-    const qatPrint = this.iconBtn(Icons.print, "Печать / PDF (Cmd/Ctrl+P)", () => { this.actions.onPrint(); }, "og-qat-btn");
+    const qatSave = this.iconBtn(Icons.save, "Save (Cmd/Ctrl+S)", () => { this.actions.onSave(); }, "og-qat-btn");
+    this.undoBtn = this.iconBtn(Icons.undo, "Undo (Cmd/Ctrl+Z)", () => { this.actions.onUndo(); }, "og-qat-btn");
+    this.redoBtn = this.iconBtn(Icons.redo, "Redo (Cmd/Ctrl+Y)", () => { this.actions.onRedo(); }, "og-qat-btn");
+    const qatPrint = this.iconBtn(Icons.print, "Print / PDF (Cmd/Ctrl+P)", () => { this.actions.onPrint(); }, "og-qat-btn");
     qat.append(qatSave, this.undoBtn, this.redoBtn, qatPrint);
 
     const docCenter = document.createElement("div");
     docCenter.className = "og-doc-center";
     this.fileTitleEl = document.createElement("span");
     this.fileTitleEl.className = "og-doc-title";
-    this.fileTitleEl.textContent = "Книга1.xlsx — OpenGrid";
+    this.fileTitleEl.textContent = "Book1.xlsx — OpenGrid";
     this.saveStatusEl = document.createElement("span");
     this.saveStatusEl.className = "og-save-pill";
-    this.saveStatusEl.textContent = "Сохранено";
+    this.saveStatusEl.textContent = "Saved";
     docCenter.append(this.fileTitleEl, this.saveStatusEl);
 
     const rightBox = document.createElement("div");
@@ -262,18 +297,18 @@ export class ExcelRibbon {
     const fileBtn = document.createElement("button");
     fileBtn.type = "button";
     fileBtn.className = "og-ribbon-file-btn";
-    fileBtn.textContent = "Файл";
+    fileBtn.textContent = "File";
     fileBtn.addEventListener("click", () => { this.toggleBackstage(true); });
     tabBar.appendChild(fileBtn);
 
     const tabs: Array<[RibbonTabId, string]> = [
-      ["home", "Главная"],
-      ["insert", "Вставка"],
-      ["pageLayout", "Разметка страницы"],
-      ["formulas", "Формулы"],
-      ["data", "Данные"],
-      ["review", "Рецензирование"],
-      ["view", "Вид"]
+      ["home", "Home"],
+      ["insert", "Insert"],
+      ["pageLayout", "Page Layout"],
+      ["formulas", "Formulas"],
+      ["data", "Data"],
+      ["review", "Review"],
+      ["view", "View"]
     ];
     for (const [id, label] of tabs) {
       const btn = document.createElement("button");
@@ -283,7 +318,7 @@ export class ExcelRibbon {
       btn.addEventListener("click", () => {
         if (this.collapsed) {
           this.collapsed = false;
-          this.contentEl.style.display = "flex";
+          this.bodyWrapEl.style.display = "flex";
           this.collapseBtn.textContent = "⌃";
         }
         this.selectTab(id);
@@ -297,16 +332,48 @@ export class ExcelRibbon {
     this.collapseBtn = document.createElement("button");
     this.collapseBtn.type = "button";
     this.collapseBtn.className = "og-ribbon-collapse";
-    this.collapseBtn.title = "Свернуть / развернуть ленту";
+    this.collapseBtn.title = "Collapse / expand ribbon";
     this.collapseBtn.textContent = "⌃";
     this.collapseBtn.addEventListener("click", () => {
       this.collapsed = !this.collapsed;
-      this.contentEl.style.display = this.collapsed ? "none" : "flex";
+      this.bodyWrapEl.style.display = this.collapsed ? "none" : "flex";
       this.collapseBtn.textContent = this.collapsed ? "⌄" : "⌃";
+      this.updateScrollButtons();
     });
     tabBar.append(spacer, this.collapseBtn);
 
     // 3. Ribbon Command Area
+    this.bodyWrapEl = document.createElement("div");
+    this.bodyWrapEl.className = "og-ribbon-body-wrap";
+
+    this.scrollLeftBtn = document.createElement("button");
+    this.scrollLeftBtn.type = "button";
+    this.scrollLeftBtn.className = "og-ribbon-scroll-btn left";
+    this.scrollLeftBtn.textContent = "‹";
+    this.scrollLeftBtn.title = "Scroll ribbon left";
+    this.scrollLeftBtn.setAttribute("aria-label", "Scroll ribbon left");
+    this.scrollLeftBtn.addEventListener("click", () => {
+      if (typeof this.contentEl.scrollBy === "function") {
+        this.contentEl.scrollBy({ left: -260, behavior: "smooth" });
+      } else {
+        this.contentEl.scrollLeft = Math.max(0, this.contentEl.scrollLeft - 260);
+      }
+    });
+
+    this.scrollRightBtn = document.createElement("button");
+    this.scrollRightBtn.type = "button";
+    this.scrollRightBtn.className = "og-ribbon-scroll-btn right";
+    this.scrollRightBtn.textContent = "›";
+    this.scrollRightBtn.title = "Scroll ribbon right";
+    this.scrollRightBtn.setAttribute("aria-label", "Scroll ribbon right");
+    this.scrollRightBtn.addEventListener("click", () => {
+      if (typeof this.contentEl.scrollBy === "function") {
+        this.contentEl.scrollBy({ left: 260, behavior: "smooth" });
+      } else {
+        this.contentEl.scrollLeft += 260;
+      }
+    });
+
     this.contentEl = document.createElement("div");
     this.contentEl.className = "og-ribbon-body";
     // A plain mouse wheel scrolls the ribbon sideways when it does not fit.
@@ -316,14 +383,14 @@ export class ExcelRibbon {
       el.scrollLeft += e.deltaY;
       e.preventDefault();
     }, { passive: false });
-    this.contentEl.addEventListener("wheel", (e) => {
-      if (this.contentEl.scrollWidth > this.contentEl.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-        e.preventDefault();
-        this.contentEl.scrollLeft += e.deltaY;
-      }
-    }, { passive: false });
+    this.contentEl.addEventListener("scroll", () => { this.updateScrollButtons(); });
+    window.addEventListener("resize", () => { this.updateScrollButtons(); });
+    if (typeof ResizeObserver !== "undefined") {
+      new ResizeObserver(() => { this.updateScrollButtons(); }).observe(this.contentEl);
+    }
 
-    this.element.append(topBar, tabBar, this.contentEl);
+    this.bodyWrapEl.append(this.scrollLeftBtn, this.contentEl, this.scrollRightBtn);
+    this.element.append(topBar, tabBar, this.bodyWrapEl);
 
     // 4. File Backstage Overlay
     this.backstageEl = this.buildBackstage();
@@ -335,8 +402,8 @@ export class ExcelRibbon {
   /** Every ribbon button as a searchable command (for the command palette). */
   listCommands(): RibbonCommand[] {
     const names: Record<RibbonTabId, string> = {
-      home: "Главная", insert: "Вставка", pageLayout: "Разметка страницы", formulas: "Формулы",
-      data: "Данные", review: "Рецензирование", view: "Вид"
+      home: "Home", insert: "Insert", pageLayout: "Page Layout", formulas: "Formulas",
+      data: "Data", review: "Review", view: "View"
     };
     const keep = this.activeTab;
     const out: RibbonCommand[] = [];
@@ -369,12 +436,12 @@ export class ExcelRibbon {
   syncMeta(meta: WorkbookMeta): void {
     this.meta = meta;
     this.fileTitleEl.textContent = `${meta.fileName} — OpenGrid`;
-    this.saveStatusEl.textContent = meta.dirty ? "Не сохранено" : "Сохранено";
+    this.saveStatusEl.textContent = meta.dirty ? "Unsaved" : "Saved";
     this.saveStatusEl.classList.toggle("dirty", meta.dirty);
     this.undoBtn.disabled = !meta.canUndo;
-    this.undoBtn.title = meta.canUndo ? `Отменить: ${meta.undoLabel}` : "Нечего отменять";
+    this.undoBtn.title = meta.canUndo ? `Undo: ${meta.undoLabel}` : "Nothing to undo";
     this.redoBtn.disabled = !meta.canRedo;
-    this.redoBtn.title = meta.canRedo ? `Повторить: ${meta.redoLabel}` : "Нечего повторять";
+    this.redoBtn.title = meta.canRedo ? `Redo: ${meta.redoLabel}` : "Nothing to redo";
     if (this.autoRecalcBtn) {
       this.autoRecalcBtn.classList.toggle("active", meta.autoRecalc);
     }
@@ -437,19 +504,25 @@ export class ExcelRibbon {
     name.textContent = `${info.name} ${info.version}`;
     const dev = document.createElement("div");
     dev.className = "og-bs-dev-name";
-    dev.textContent = `Разработчик: ${info.developer}`;
+    dev.textContent = `Developer: ${info.developer}`;
     const link = document.createElement("button");
     link.type = "button";
     link.className = "og-bs-dev-link";
     link.textContent = info.repoUrl.replace(/^https?:\/\//, "");
-    link.title = "Открыть страницу проекта в браузере";
+    link.title = "Open project page in browser";
     link.addEventListener("click", () => { this.actions.onOpenRepo(); });
     const upd = document.createElement("button");
     upd.type = "button";
     upd.className = "og-bs-dev-link";
-    upd.textContent = "Проверить обновления";
+    upd.textContent = "Check for Updates";
     upd.addEventListener("click", () => { this.actions.onCheckUpdates(); });
-    this.aboutLine.replaceChildren(name, dev, link, upd);
+    const rep = document.createElement("button");
+    rep.type = "button";
+    rep.className = "og-bs-dev-link";
+    rep.textContent = "Report File Issue";
+    rep.title = "Send anonymous file structure details if this file opened incorrectly";
+    rep.addEventListener("click", () => { this.actions.onReportFileIssue(); });
+    this.aboutLine.replaceChildren(name, dev, link, upd, rep);
   }
 
   toggleBackstage(show: boolean): void {
@@ -473,6 +546,18 @@ export class ExcelRibbon {
     this.renderTabContent();
     this.syncStyle(this.activeStyle);
     if (this.meta) this.syncMeta(this.meta);
+    this.updateScrollButtons();
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => { this.updateScrollButtons(); });
+    }
+  }
+
+  private updateScrollButtons(): void {
+    const el = this.contentEl;
+    const canLeft = !this.collapsed && el.scrollLeft > 1;
+    const canRight = !this.collapsed && el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+    this.scrollLeftBtn.style.display = canLeft ? "flex" : "none";
+    this.scrollRightBtn.style.display = canRight ? "flex" : "none";
   }
 
   private renderTabContent(): void {
@@ -487,7 +572,6 @@ export class ExcelRibbon {
     this.wrapBtn = null;
     this.alignBtns = {};
     this.showFormulasBtn = null;
-    this.traceBtn = null;
     this.autoRecalcBtn = null;
     this.protectBookBtn = null;
 
@@ -517,36 +601,38 @@ export class ExcelRibbon {
   }
 
   private renderHomeTab(): void {
-    // 1. Буфер обмена
+    // 1. Clipboard
     const clipContent = this.rowBox();
-    const pasteBtn = this.largeBtn(Icons.pasteLg, "Вставить ▾", "Вставить из буфера (меню — специальная вставка)", () => {
+    const pasteBtn = this.largeBtn(Icons.pasteLg, "Paste ▾", "Paste from clipboard (menu: Paste Special)", () => {
       const p = (mode: Extract<HomeCommand, { kind: "paste" }>["mode"]) => () => { this.home({ kind: "paste", mode }); };
       this.openMenu(pasteBtn, [
-        { label: "Вставить", shortcut: "⌘V", onClick: () => { this.actions.onPaste(); } },
-        { label: "Формулы", onClick: p("formulas") },
-        { label: "Значения", onClick: () => { this.actions.onPasteValues(); } },
-        { label: "Форматы", onClick: p("formats") },
-        { label: "Ширины столбцов", onClick: p("colwidths") },
-        { label: "Транспонировать", onClick: p("transpose") },
+        { label: "Paste", shortcut: "⌘V", onClick: () => { this.actions.onPaste(); } },
+        { label: "Paste Special…", shortcut: "⌃⌥V", onClick: p("dialog") },
         { separator: true },
-        { label: "Сложить со значениями", onClick: p("add") },
-        { label: "Вычесть из значений", onClick: p("subtract") },
-        { label: "Умножить значения", onClick: p("multiply") },
-        { label: "Разделить значения", onClick: p("divide") },
-        { label: "Пропускать пустые ячейки", onClick: p("skipblanks") }
+        { label: "Formulas", onClick: p("formulas") },
+        { label: "Values", onClick: () => { this.actions.onPasteValues(); } },
+        { label: "Formats", onClick: p("formats") },
+        { label: "Column Widths", onClick: p("colwidths") },
+        { label: "Transpose", onClick: p("transpose") },
+        { separator: true },
+        { label: "Add", onClick: p("add") },
+        { label: "Subtract", onClick: p("subtract") },
+        { label: "Multiply", onClick: p("multiply") },
+        { label: "Divide", onClick: p("divide") },
+        { label: "Skip Blanks", onClick: p("skipblanks") }
       ]);
     });
     clipContent.appendChild(pasteBtn);
     const clipStack = this.colStack();
     clipStack.append(
-      this.smallLabeledBtn(Icons.cut, "Вырезать", () => { this.actions.onCut(); }),
-      this.smallLabeledBtn(Icons.copy, "Копировать", () => { this.actions.onCopy(); }),
-      this.smallLabeledBtn(Icons.painter, "Формат", () => { this.actions.onFormatPainter(); })
+      this.smallLabeledBtn(Icons.cut, "Cut", () => { this.actions.onCut(); }),
+      this.smallLabeledBtn(Icons.copy, "Copy", () => { this.actions.onCopy(); }),
+      this.smallLabeledBtn(Icons.painter, "Format Painter", () => { this.actions.onFormatPainter(); })
     );
     clipContent.appendChild(clipStack);
-    this.contentEl.appendChild(this.group("Буфер обмена", clipContent));
+    this.contentEl.appendChild(this.group("Clipboard", clipContent));
 
-    // 2. Шрифт
+    // 2. Font
     const fontStack = this.colStack();
     const fontTop = this.rowBox();
     this.fontFamilySel = document.createElement("select");
@@ -579,59 +665,59 @@ export class ExcelRibbon {
       const next = dir > 0 ? sizes.find((sz) => sz > cur) ?? cur : [...sizes].reverse().find((sz) => sz < cur) ?? cur;
       if (next !== cur) this.actions.onStylePatch({ fontSize: next });
     };
-    const growBtn = this.miniTextBtn("A↑", "Увеличить размер шрифта", () => { stepFont(1); });
-    const shrinkBtn = this.miniTextBtn("A↓", "Уменьшить размер шрифта", () => { stepFont(-1); });
+    const growBtn = this.miniTextBtn("A↑", "Increase Font Size", () => { stepFont(1); });
+    const shrinkBtn = this.miniTextBtn("A↓", "Decrease Font Size", () => { stepFont(-1); });
     fontTop.append(this.fontFamilySel, this.fontSizeSel, growBtn, shrinkBtn);
 
     const fontBot = this.rowBox();
-    this.boldBtn = this.miniTextBtn("Ж", "Полужирный", () => {
+    this.boldBtn = this.miniTextBtn("B", "Bold", () => {
       this.actions.onStylePatch({ bold: !this.activeStyle.font?.bold });
     }, "font-weight:700");
-    this.italicBtn = this.miniTextBtn("К", "Курсив", () => {
+    this.italicBtn = this.miniTextBtn("I", "Italic", () => {
       this.actions.onStylePatch({ italic: !this.activeStyle.font?.italic });
     }, "font-style:italic");
-    this.underBtn = this.miniTextBtn("Ч", "Подчёркнутый (Ctrl+U)", () => {
+    this.underBtn = this.miniTextBtn("U", "Underline (Ctrl+U)", () => {
       const hasU = Boolean(this.activeStyle.font?.underline || this.activeStyle.font?.underlineStyle);
       this.actions.onStylePatch({ underline: !hasU, underlineStyle: hasU ? "" : "single" });
     }, "text-decoration:underline");
-    const underMenuBtn = this.miniTextBtn("▾", "Вид подчёркивания (двойное, бухгалтерское)", () => {
+    const underMenuBtn = this.miniTextBtn("▾", "Underline Style (Double, Accounting)", () => {
       const setU = (u: "" | "single" | "double" | "singleAccounting" | "doubleAccounting") => () => {
         this.actions.onStylePatch({ underline: u !== "", underlineStyle: u });
       };
       this.openMenu(underMenuBtn, [
-        { label: "Одинарное", onClick: setU("single") },
-        { label: "Двойное", onClick: setU("double") },
-        { label: "Бухгалтерское одинарное (по ячейке)", onClick: setU("singleAccounting") },
-        { label: "Бухгалтерское двойное (по ячейке)", onClick: setU("doubleAccounting") },
+        { label: "Single", onClick: setU("single") },
+        { label: "Double", onClick: setU("double") },
+        { label: "Single Accounting", onClick: setU("singleAccounting") },
+        { label: "Double Accounting", onClick: setU("doubleAccounting") },
         { separator: true },
-        { label: "Без подчёркивания", onClick: setU("") }
+        { label: "No Underline", onClick: setU("") }
       ]);
     }, "padding:0 3px;min-width:14px");
-    this.strikeBtn = this.miniTextBtn("S", "Зачёркнутый", () => {
+    this.strikeBtn = this.miniTextBtn("S", "Strikethrough", () => {
       this.actions.onStylePatch({ strikethrough: !this.activeStyle.font?.strikethrough });
     }, "text-decoration:line-through");
-    const bordersBtn = this.iconBtn(Icons.borders, "Границы ячеек (меню)", () => {
+    const bordersBtn = this.iconBtn(Icons.borders, "Borders", () => {
       openBordersPopup(bordersBtn, (mode) => { this.actions.onBorderMode(mode); });
     });
-    const fillSwatch = this.colorSwatch("Цвет заливки", "#fef08a", "fill", (c) => {
+    const fillSwatch = this.colorSwatch("Fill Color", "#fef08a", "fill", (c) => {
       this.actions.onStylePatch({ fillColor: c });
     });
-    const textSwatch = this.colorSwatch("Цвет текста", "#c00000", "text", (c) => {
+    const textSwatch = this.colorSwatch("Font Color", "#c00000", "text", (c) => {
       this.actions.onStylePatch({ fontColor: c });
     });
 
     fontBot.append(this.boldBtn, this.italicBtn, this.underBtn, underMenuBtn, this.strikeBtn, this.miniSep(), bordersBtn, fillSwatch, textSwatch);
     fontStack.append(fontTop, fontBot);
-    this.contentEl.appendChild(this.group("Шрифт", fontStack));
+    this.contentEl.appendChild(this.group("Font", fontStack));
 
-    // 3. Выравнивание
+    // 3. Alignment
     const alignWrap = this.rowBox();
     const alignGrid = this.colStack();
     const vRow = this.rowBox();
-    this.alignBtns["v1"] = this.iconBtn(Icons.alignTop, "По верхнему краю", () => { this.actions.onStylePatch({ vAlign: 1 }); });
-    this.alignBtns["v0"] = this.iconBtn(Icons.alignMiddle, "По середине", () => { this.actions.onStylePatch({ vAlign: 0 }); });
-    this.alignBtns["v2"] = this.iconBtn(Icons.alignBottom, "По нижнему краю", () => { this.actions.onStylePatch({ vAlign: 2 }); });
-    const rotBtn = this.iconBtn(Icons.rotate, "Повернуть текст (0° / 45° / 90° / -45°)", () => {
+    this.alignBtns["v1"] = this.iconBtn(Icons.alignTop, "Top Align", () => { this.actions.onStylePatch({ vAlign: 1 }); });
+    this.alignBtns["v0"] = this.iconBtn(Icons.alignMiddle, "Middle Align", () => { this.actions.onStylePatch({ vAlign: 0 }); });
+    this.alignBtns["v2"] = this.iconBtn(Icons.alignBottom, "Bottom Align", () => { this.actions.onStylePatch({ vAlign: 2 }); });
+    const rotBtn = this.iconBtn(Icons.rotate, "Orientation (0° / 45° / 90° / -45°)", () => {
       const cycle = [0, 45, 90, -45];
       const cur = this.activeStyle.align?.rot ?? 0;
       const next = cycle[(cycle.indexOf(cur) + 1) % cycle.length] ?? 0;
@@ -640,14 +726,14 @@ export class ExcelRibbon {
     vRow.append(this.alignBtns["v1"], this.alignBtns["v0"], this.alignBtns["v2"], this.miniSep(), rotBtn);
 
     const hRow = this.rowBox();
-    this.alignBtns["h1"] = this.iconBtn(Icons.alignLeft, "По левому краю", () => { this.actions.onStylePatch({ hAlign: 1 }); });
-    this.alignBtns["h2"] = this.iconBtn(Icons.alignCenter, "По центру", () => { this.actions.onStylePatch({ hAlign: 2 }); });
-    this.alignBtns["h3"] = this.iconBtn(Icons.alignRight, "По правому краю", () => { this.actions.onStylePatch({ hAlign: 3 }); });
-    const decIndent = this.miniTextBtn("⇤", "Уменьшить отступ", () => {
+    this.alignBtns["h1"] = this.iconBtn(Icons.alignLeft, "Align Left", () => { this.actions.onStylePatch({ hAlign: 1 }); });
+    this.alignBtns["h2"] = this.iconBtn(Icons.alignCenter, "Align Center", () => { this.actions.onStylePatch({ hAlign: 2 }); });
+    this.alignBtns["h3"] = this.iconBtn(Icons.alignRight, "Align Right", () => { this.actions.onStylePatch({ hAlign: 3 }); });
+    const decIndent = this.miniTextBtn("⇤", "Decrease Indent", () => {
       const cur = this.activeStyle.align?.indent ?? 0;
       this.actions.onStylePatch({ indent: Math.max(0, cur - 1) });
     });
-    const incIndent = this.miniTextBtn("⇥", "Увеличить отступ", () => {
+    const incIndent = this.miniTextBtn("⇥", "Increase Indent", () => {
       const cur = this.activeStyle.align?.indent ?? 0;
       this.actions.onStylePatch({ indent: Math.min(10, cur + 1) });
     });
@@ -655,41 +741,41 @@ export class ExcelRibbon {
     alignGrid.append(vRow, hRow);
 
     const alignRight = this.colStack();
-    this.wrapBtn = this.smallLabeledBtn(Icons.wrapText, "Перенос текста", () => {
+    this.wrapBtn = this.smallLabeledBtn(Icons.wrapText, "Wrap Text", () => {
       this.actions.onStylePatch({ wrapText: !this.activeStyle.align?.wrap });
     });
-    const mergeBtn = this.smallLabeledBtn(Icons.merge, "Объединить ▾", () => {
+    const mergeBtn = this.smallLabeledBtn(Icons.merge, "Merge ▾", () => {
       const m = (mode: Extract<HomeCommand, { kind: "merge" }>["mode"]) => () => { this.home({ kind: "merge", mode }); };
       this.openMenu(mergeBtn, [
-        { label: "Объединить и поместить в центре", onClick: m("center") },
-        { label: "Объединить по строкам", onClick: m("across") },
-        { label: "Объединить ячейки", onClick: m("merge") },
-        { label: "Отменить объединение ячеек", onClick: m("unmerge") }
+        { label: "Merge & Center", onClick: m("center") },
+        { label: "Merge Across", onClick: m("across") },
+        { label: "Merge Cells", onClick: m("merge") },
+        { label: "Unmerge Cells", onClick: m("unmerge") }
       ]);
     });
     alignRight.append(this.wrapBtn, mergeBtn);
 
     alignWrap.append(alignGrid, alignRight);
-    this.contentEl.appendChild(this.group("Выравнивание", alignWrap));
+    this.contentEl.appendChild(this.group("Alignment", alignWrap));
 
-    // 4. Число
+    // 4. Number
     const numStack = this.colStack();
     this.numFmtSel = document.createElement("select");
     this.numFmtSel.className = "og-rb-select og-rb-numfmt";
     const fmts: Array<[string, string]> = [
-      ["General", "Общий"],
-      ["#,##0.00", "Числовой (1 234,56)"],
-      ["#,##0.00;[Red](#,##0.00);\"-\"", "Бухгалтерский [Красный]"],
-      ["#,##0.00 ₽", "Денежный (₽)"],
-      ["$#,##0.00", "Денежный ($)"],
-      ["0.0%", "Процентный (%)"],
-      ["0.00E+00", "Экспоненциальный (E+)"],
-      ["dd.mm.yyyy", "Краткая дата"],
-      ["[$-419]d mmmm yyyy", "Длинная дата"],
-      ["h:mm:ss", "Время"],
-      ["[h]:mm:ss", "Длительность ([ч]:мм:сс)"],
-      ["# ?/?", "Дробный"],
-      ["@", "Текстовый"]
+      ["General", "General"],
+      ["#,##0.00", "Number (1,234.56)"],
+      ["#,##0.00;[Red](#,##0.00);\"-\"", "Accounting [Red]"],
+      ["$#,##0.00", "Currency ($)"],
+      ["#,##0.00 ₽", "Currency (₽)"],
+      ["0.0%", "Percent (%)"],
+      ["0.00E+00", "Scientific (E+)"],
+      ["dd.mm.yyyy", "Short Date"],
+      ["mmmm d, yyyy", "Long Date"],
+      ["h:mm:ss", "Time"],
+      ["[h]:mm:ss", "Duration ([h]:mm:ss)"],
+      ["# ?/?", "Fraction"],
+      ["@", "Text"]
     ];
     for (const [code, lbl] of fmts) {
       const o = document.createElement("option");
@@ -703,186 +789,221 @@ export class ExcelRibbon {
 
     const numRow = this.rowBox();
     numRow.append(
-      this.miniTextBtn("₽", "Денежный ₽", () => { this.actions.onStylePatch({ numFmt: "#,##0.00 ₽" }); }),
-      this.miniTextBtn("%", "Процентный формат", () => { this.actions.onStylePatch({ numFmt: "0.0%" }); }),
-      this.miniTextBtn("000", "С разделителем разрядов", () => { this.actions.onStylePatch({ numFmt: "#,##0.00" }); }),
+      this.miniTextBtn("$", "Currency $", () => { this.actions.onStylePatch({ numFmt: "$#,##0.00" }); }),
+      this.miniTextBtn("%", "Percent Style", () => { this.actions.onStylePatch({ numFmt: "0.0%" }); }),
+      this.miniTextBtn("000", "Comma Style", () => { this.actions.onStylePatch({ numFmt: "#,##0.00" }); }),
       this.miniSep(),
-      this.miniTextBtn(".00", "Увеличить разрядность", () => { this.actions.onAdjustDecimals(1); }),
-      this.miniTextBtn(".0", "Уменьшить разрядность", () => { this.actions.onAdjustDecimals(-1); })
+      this.miniTextBtn(".00", "Increase Decimal", () => { this.actions.onAdjustDecimals(1); }),
+      this.miniTextBtn(".0", "Decrease Decimal", () => { this.actions.onAdjustDecimals(-1); })
     );
     numStack.append(this.numFmtSel, numRow);
-    this.contentEl.appendChild(this.group("Число", numStack));
+    this.contentEl.appendChild(this.group("Number", numStack));
 
-    // 5. Стили
+    // 5. Styles
     const styleRow = this.rowBox();
-    styleRow.append(
-      this.largeBtn(Icons.condFmtLg, "Условное\nформат.", "Условное форматирование", () => { this.actions.onOpenPanel("cf"); }),
-      this.largeBtn(Icons.tableLg, "Как\nтаблицу", "Форматировать как умную таблицу", () => { this.actions.onCreateTable(); })
-    );
-    const stylesBtn = this.largeBtn(Icons.cellStylesLg, "Стили\nячеек ▾", "Готовые стили ячеек", () => {
-      const st = (name: string) => () => { this.home({ kind: "cellStyle", name }); };
-      this.openMenu(stylesBtn, [
-        { label: "Обычный (сбросить)", onClick: st("normal") },
+    const cfBtn: HTMLButtonElement = this.largeBtn(Icons.condFmtLg, "Conditional\nFormatting ▾", "Highlight cells, top/bottom rules, data bars, color scales, icon sets", () => {
+      const dlg = (kind: CFDialogKind) => () => { this.actions.onCFRuleDialog(kind); };
+      const quick = (kind: "above_avg" | "below_avg" | "data_bar" | "color_scale" | "icon_set", variant?: string) => () => { this.actions.onCFQuick(kind, variant); };
+      this.openMenu(cfBtn, [
+        {
+          label: "Highlight Cells Rules",
+          children: [
+            { label: "Greater Than…", onClick: dlg("greater") },
+            { label: "Less Than…", onClick: dlg("less") },
+            { label: "Between…", onClick: dlg("between") },
+            { label: "Equal To…", onClick: dlg("equal") },
+            { label: "Text that Contains…", onClick: dlg("contains") },
+            { label: "A Date Occurring…", onClick: dlg("time_period") },
+            { label: "Duplicate Values…", onClick: dlg("duplicates") }
+          ]
+        },
+        {
+          label: "Top/Bottom Rules",
+          children: [
+            { label: "Top 10 Items…", onClick: dlg("top_n") },
+            { label: "Top 10%…", onClick: dlg("top_pct") },
+            { label: "Bottom 10 Items…", onClick: dlg("bottom_n") },
+            { label: "Bottom 10%…", onClick: dlg("bottom_pct") },
+            { label: "Above Average", onClick: quick("above_avg") },
+            { label: "Below Average", onClick: quick("below_avg") }
+          ]
+        },
+        {
+          label: "Data Bars",
+          children: [
+            { label: "Green Data Bar", onClick: quick("data_bar", "#63BE7B") },
+            { label: "Blue Data Bar", onClick: quick("data_bar", "#638EC6") },
+            { label: "Red Data Bar", onClick: quick("data_bar", "#FF555A") },
+            { label: "Orange Data Bar", onClick: quick("data_bar", "#FFB628") }
+          ]
+        },
+        {
+          label: "Color Scales",
+          children: [
+            { label: "Green - Yellow - Red", onClick: quick("color_scale", "gyr") },
+            { label: "Red - Yellow - Green", onClick: quick("color_scale", "ryg") },
+            { label: "Blue - White - Red", onClick: quick("color_scale", "bwr") },
+            { label: "Red - White - Blue", onClick: quick("color_scale", "rwb") },
+            { label: "White - Green", onClick: quick("color_scale", "wg") },
+            { label: "Green - White", onClick: quick("color_scale", "gw") }
+          ]
+        },
+        { label: "Icon Sets", children: [{ label: "3 Arrows", onClick: quick("icon_set") }] },
         { separator: true },
-        { label: "Хороший", onClick: st("good") },
-        { label: "Плохой", onClick: st("bad") },
-        { label: "Нейтральный", onClick: st("neutral") },
-        { separator: true },
-        { label: "Название", onClick: st("title") },
-        { label: "Заголовок 1", onClick: st("heading1") },
-        { label: "Заголовок 2", onClick: st("heading2") },
-        { label: "Заголовок 3", onClick: st("heading3") },
-        { label: "Заголовок 4", onClick: st("heading4") },
-        { label: "Итог", onClick: st("total") },
-        { separator: true },
-        { label: "Ввод", onClick: st("input") },
-        { label: "Вывод", onClick: st("output") },
-        { label: "Вычисление", onClick: st("calculation") },
-        { label: "Контрольная ячейка", onClick: st("check") },
-        { label: "Примечание", onClick: st("note") },
-        { label: "Текст предупреждения", onClick: st("warning") },
-        { separator: true },
-        { label: "Финансовый (1 234,56)", onClick: st("comma") },
-        { label: "Денежный (₽)", onClick: st("currency") },
-        { label: "Процентный", onClick: st("percent") }
+        { label: "New Rule…", onClick: dlg("formula") },
+        {
+          label: "Clear Rules",
+          children: [
+            { label: "Clear Rules from Selected Cells", onClick: () => { this.actions.onCFClearSelected(); } },
+            { label: "Clear Rules from Entire Sheet", onClick: () => { this.actions.onCFClearAll(); } }
+          ]
+        },
+        { label: "Manage Rules…", onClick: () => { this.actions.onCFManage(); } }
       ]);
+    });
+    styleRow.append(
+      cfBtn,
+      this.largeBtn(Icons.tableLg, "Format as\nTable", "Format as a structured table", () => { this.actions.onCreateTable(); })
+    );
+    const stylesBtn = this.largeBtn(Icons.cellStylesLg, "Cell\nStyles ▾", "Live cell styles gallery", () => {
+      this.actions.onOpenCellStylesGallery(stylesBtn);
     });
     styleRow.appendChild(stylesBtn);
-    this.contentEl.appendChild(this.group("Стили", styleRow));
+    this.contentEl.appendChild(this.group("Styles", styleRow));
 
-    // 6. Ячейки
+    // 6. Cells
     const cellStack = this.colStack();
-    const insBtn = this.smallLabeledBtn(Icons.insertRow, "Вставить ▾", () => {
+    const insBtn = this.smallLabeledBtn(Icons.insertRow, "Insert ▾", () => {
       const ins = (what: Extract<HomeCommand, { kind: "insert" }>["what"]) => () => { this.home({ kind: "insert", what }); };
       this.openMenu(insBtn, [
-        { label: "Ячейки со сдвигом вниз", onClick: ins("cellsDown") },
-        { label: "Ячейки со сдвигом вправо", onClick: ins("cellsRight") },
+        { label: "Shift Cells Down", onClick: ins("cellsDown") },
+        { label: "Shift Cells Right", onClick: ins("cellsRight") },
         { separator: true },
-        { label: "Строки на лист", onClick: ins("rows") },
-        { label: "Столбцы на лист", onClick: ins("cols") },
-        { label: "Лист", onClick: ins("sheet") }
+        { label: "Sheet Rows", onClick: ins("rows") },
+        { label: "Sheet Columns", onClick: ins("cols") },
+        { label: "Sheet", onClick: ins("sheet") }
       ]);
     });
-    const delBtn = this.smallLabeledBtn(Icons.deleteRow, "Удалить ▾", () => {
+    const delBtn = this.smallLabeledBtn(Icons.deleteRow, "Delete ▾", () => {
       const del = (what: Extract<HomeCommand, { kind: "delete" }>["what"]) => () => { this.home({ kind: "delete", what }); };
       this.openMenu(delBtn, [
-        { label: "Ячейки со сдвигом вверх", onClick: del("cellsUp") },
-        { label: "Ячейки со сдвигом влево", onClick: del("cellsLeft") },
+        { label: "Shift Cells Up", onClick: del("cellsUp") },
+        { label: "Shift Cells Left", onClick: del("cellsLeft") },
         { separator: true },
-        { label: "Строки с листа", onClick: del("rows") },
-        { label: "Столбцы с листа", onClick: del("cols") },
-        { label: "Лист", danger: true, onClick: del("sheet") }
+        { label: "Sheet Rows", onClick: del("rows") },
+        { label: "Sheet Columns", onClick: del("cols") },
+        { label: "Sheet", danger: true, onClick: del("sheet") }
       ]);
     });
-    const fmtBtn = this.smallLabeledBtn(Icons.toolsLg, "Формат ▾", () => {
+    const fmtBtn = this.smallLabeledBtn(Icons.toolsLg, "Format ▾", () => {
       const f = (action: Extract<HomeCommand, { kind: "format" }>["action"]) => () => { this.home({ kind: "format", action }); };
       this.openMenu(fmtBtn, [
-        { label: "Высота строки…", onClick: f("rowHeight") },
-        { label: "Автоподбор высоты строки", onClick: f("autofitRow") },
-        { label: "Ширина столбца…", onClick: f("colWidth") },
-        { label: "Автоподбор ширины столбца", onClick: f("autofitCol") },
+        { label: "Row Height…", onClick: f("rowHeight") },
+        { label: "AutoFit Row Height", onClick: f("autofitRow") },
+        { label: "Column Width…", onClick: f("colWidth") },
+        { label: "AutoFit Column Width", onClick: f("autofitCol") },
         { separator: true },
-        { label: "Скрыть строки", onClick: f("hideRows") },
-        { label: "Скрыть столбцы", onClick: f("hideCols") },
-        { label: "Отобразить строки", onClick: f("showRows") },
-        { label: "Отобразить столбцы", onClick: f("showCols") },
+        { label: "Hide Rows", onClick: f("hideRows") },
+        { label: "Hide Columns", onClick: f("hideCols") },
+        { label: "Unhide Rows", onClick: f("showRows") },
+        { label: "Unhide Columns", onClick: f("showCols") },
         { separator: true },
-        { label: "Переименовать лист…", onClick: f("renameSheet") },
-        { label: "Цвет ярлычка…", onClick: f("tabColor") },
+        { label: "Rename Sheet…", onClick: f("renameSheet") },
+        { label: "Tab Color…", onClick: f("tabColor") },
         { separator: true },
-        { label: "Защитить лист", onClick: f("protect") },
-        { label: "Снять защиту листа", onClick: f("unprotect") },
-        { label: "Блокировать ячейки", onClick: f("lockCells") },
-        { label: "Разблокировать ячейки", onClick: f("unlockCells") },
+        { label: "Protect Sheet", onClick: f("protect") },
+        { label: "Unprotect Sheet", onClick: f("unprotect") },
+        { label: "Lock Cells", onClick: f("lockCells") },
+        { label: "Unlock Cells", onClick: f("unlockCells") },
         { separator: true },
-        { label: "Формат ячеек…", shortcut: "⌘1", onClick: () => { this.actions.onOpenFormatCells(); } }
+        { label: "Format Cells…", shortcut: "⌘1", onClick: () => { this.actions.onOpenFormatCells(); } }
       ]);
     });
     cellStack.append(insBtn, delBtn, fmtBtn);
-    this.contentEl.appendChild(this.group("Ячейки", cellStack));
+    this.contentEl.appendChild(this.group("Cells", cellStack));
 
-    // 7. Редактирование
+    // 7. Editing
     const editRow = this.rowBox();
     const editStack = this.colStack();
-    const sumBtn = this.smallLabeledBtn(Icons.autoSum, "Автосумма ▾", () => {
+    const sumBtn = this.smallLabeledBtn(Icons.autoSum, "AutoSum ▾", () => {
       const fn = (f: Extract<HomeCommand, { kind: "autoSum" }>["fn"]) => () => { this.home({ kind: "autoSum", fn: f }); };
       this.openMenu(sumBtn, [
-        { label: "Сумма", shortcut: "Alt+=", onClick: () => { this.actions.onAutoSum(); } },
-        { label: "Среднее", onClick: fn("AVERAGE") },
-        { label: "Число", onClick: fn("COUNT") },
-        { label: "Максимум", onClick: fn("MAX") },
-        { label: "Минимум", onClick: fn("MIN") }
+        { label: "Sum", shortcut: "Alt+=", onClick: () => { this.actions.onAutoSum(); } },
+        { label: "Average", onClick: fn("AVERAGE") },
+        { label: "Count Numbers", onClick: fn("COUNT") },
+        { label: "Max", onClick: fn("MAX") },
+        { label: "Min", onClick: fn("MIN") }
       ]);
     });
-    const fillBtn = this.smallLabeledBtn(Icons.fillDown, "Заполнить ▾", () => {
+    const fillBtn = this.smallLabeledBtn(Icons.fillDown, "Fill ▾", () => {
       const fl = (dir: Extract<HomeCommand, { kind: "fill" }>["dir"]) => () => { this.home({ kind: "fill", dir }); };
       this.openMenu(fillBtn, [
-        { label: "Вниз", shortcut: "⌘D", onClick: () => { this.actions.onFillDown(); } },
-        { label: "Вправо", shortcut: "⌘R", onClick: fl("right") },
-        { label: "Вверх", onClick: fl("up") },
-        { label: "Влево", onClick: fl("left") },
+        { label: "Down", shortcut: "⌘D", onClick: () => { this.actions.onFillDown(); } },
+        { label: "Right", shortcut: "⌘R", onClick: fl("right") },
+        { label: "Up", onClick: fl("up") },
+        { label: "Left", onClick: fl("left") },
         { separator: true },
-        { label: "Прогрессия…", onClick: () => { this.home({ kind: "fillSeries" }); } }
+        { label: "Series…", onClick: () => { this.home({ kind: "fillSeries" }); } }
       ]);
     });
-    const clearBtn = this.smallLabeledBtn(Icons.clearFmt, "Очистить ▾", () => {
+    const clearBtn = this.smallLabeledBtn(Icons.clearFmt, "Clear ▾", () => {
       const cl = (mode: Extract<HomeCommand, { kind: "clear" }>["mode"]) => () => { this.home({ kind: "clear", mode }); };
       this.openMenu(clearBtn, [
-        { label: "Очистить всё", onClick: cl("all") },
-        { label: "Очистить форматы", onClick: cl("formats") },
-        { label: "Очистить содержимое", shortcut: "Del", onClick: cl("contents") },
-        { label: "Очистить примечания", onClick: cl("comments") },
-        { label: "Очистить гиперссылки", onClick: cl("links") }
+        { label: "Clear All", onClick: cl("all") },
+        { label: "Clear Formats", onClick: cl("formats") },
+        { label: "Clear Contents", shortcut: "Del", onClick: cl("contents") },
+        { label: "Clear Comments", onClick: cl("comments") },
+        { label: "Clear Hyperlinks", onClick: cl("links") }
       ]);
     });
     editStack.append(sumBtn, fillBtn, clearBtn);
 
     const sortStack = this.colStack();
     sortStack.append(
-      this.smallLabeledBtn(Icons.sortAsc, "Сорт. А→Я", () => { this.actions.onSort(false); }),
-      this.smallLabeledBtn(Icons.sortDesc, "Сорт. Я→А", () => { this.actions.onSort(true); }),
-      this.smallLabeledBtn(Icons.filter, "Фильтр", () => { this.actions.onToggleFilter(); })
+      this.smallLabeledBtn(Icons.sortAsc, "Sort A→Z", () => { this.actions.onSort(false); }),
+      this.smallLabeledBtn(Icons.sortDesc, "Sort Z→A", () => { this.actions.onSort(true); }),
+      this.smallLabeledBtn(Icons.filter, "Filter", () => { this.actions.onToggleFilter(); })
     );
-    const findBtn = this.largeBtn(Icons.findLg, "Найти и\nвыделить ▾", "Найти, заменить, перейти, выделить группу ячеек", () => {
+    const findBtn = this.largeBtn(Icons.findLg, "Find &\nSelect ▾", "Find, replace, go to, and select special cells", () => {
       const sp = (what: string) => () => { this.home({ kind: "selectSpecial", what }); };
       this.openMenu(findBtn, [
-        { label: "Найти и заменить…", shortcut: "⌘F", onClick: () => { this.actions.onToggleFind(); } },
-        { label: "Перейти…", shortcut: "⌘G", onClick: () => { this.home({ kind: "goTo" }); } },
+        { label: "Find & Replace…", shortcut: "⌘F", onClick: () => { this.actions.onToggleFind(); } },
+        { label: "Go To…", shortcut: "⌘G", onClick: () => { this.home({ kind: "goTo" }); } },
         { separator: true },
-        { label: "Пустые ячейки", onClick: sp("blanks") },
-        { label: "Константы", onClick: sp("constants") },
-        { label: "Формулы", onClick: sp("formulas") },
-        { label: "Числа", onClick: sp("numbers") },
-        { label: "Текст", onClick: sp("text") },
-        { label: "Ошибки", onClick: sp("errors") },
-        { label: "Примечания", onClick: sp("comments") },
-        { label: "Только видимые ячейки", onClick: sp("visible") },
-        { label: "Отличия по строкам", onClick: sp("rowDiffs") },
-        { label: "Отличия по столбцам", onClick: sp("colDiffs") },
-        { label: "Условное форматирование", onClick: sp("conditional") },
-        { label: "Проверка данных", onClick: sp("validation") }
+        { label: "Blanks", onClick: sp("blanks") },
+        { label: "Constants", onClick: sp("constants") },
+        { label: "Formulas", onClick: sp("formulas") },
+        { label: "Numbers", onClick: sp("numbers") },
+        { label: "Text", onClick: sp("text") },
+        { label: "Errors", onClick: sp("errors") },
+        { label: "Comments", onClick: sp("comments") },
+        { label: "Visible Cells Only", onClick: sp("visible") },
+        { label: "Row Differences", onClick: sp("rowDiffs") },
+        { label: "Column Differences", onClick: sp("colDiffs") },
+        { label: "Conditional Formatting", onClick: sp("conditional") },
+        { label: "Data Validation", onClick: sp("validation") }
       ]);
     });
     editRow.append(editStack, sortStack, findBtn);
-    this.contentEl.appendChild(this.group("Редактирование", editRow));
+    this.contentEl.appendChild(this.group("Editing", editRow));
   }
 
   private renderInsertTab(): void {
     const ins = (cmd: InsertCommand) => () => { this.actions.onInsertCommand(cmd); };
 
     const tblRow = this.rowBox();
-    const recPivotBtn = this.largeBtn(Icons.pivotRecLg, "Рекомен-\nдуемые ▾", "Рекомендуемые сводные таблицы по выделенным данным", () => {
+    const recPivotBtn = this.largeBtn(Icons.pivotRecLg, "Recom-\nmended ▾", "Recommended PivotTables for the selected data", () => {
       this.actions.onInsertCommand({ kind: "recommendedPivots", anchor: recPivotBtn });
     });
     tblRow.append(
-      this.largeBtn(Icons.pivotLg, "Сводная\nтаблица", "Мастер сводных таблиц", () => { this.actions.onOpenPanel("pivot"); }),
+      this.largeBtn(Icons.pivotLg, "Pivot-\nTable", "Summarize data with a PivotTable", () => { this.actions.onCreatePivot(); }),
       recPivotBtn,
-      this.largeBtn(Icons.tableLg, "Таблица", "Создать структурированную таблицу", () => { this.actions.onCreateTable(); })
+      this.largeBtn(Icons.tableLg, "Table", "Create a structured table", () => { this.actions.onCreateTable(); })
     );
-    this.contentEl.appendChild(this.group("Таблицы", tblRow));
+    this.contentEl.appendChild(this.group("Tables", tblRow));
 
     const illRow = this.rowBox();
-    const shapesBtn = this.largeBtn(Icons.shapesLg, "Фигуры ▾", "Линии, прямоугольники, стрелки, выноски, звёзды…", () => {
+    const shapesBtn = this.largeBtn(Icons.shapesLg, "Shapes ▾", "Lines, rectangles, arrows, callouts, stars…", () => {
       openGallery(
         shapesBtn,
         SHAPE_GALLERY.map((sec) => ({
@@ -891,15 +1012,23 @@ export class ExcelRibbon {
         }))
       );
     });
+    const screenshotBtn = this.largeBtn(Icons.imageLg, "Screen-\nshot ▾", "Capture screen region or window into sheet", () => {
+      this.openMenu(screenshotBtn, [
+        { label: "Capture Screen Region", onClick: ins({ kind: "screenshot-region" }) },
+        { label: "Capture Window", onClick: ins({ kind: "screenshot-window" }) }
+      ]);
+    });
     illRow.append(
-      this.largeBtn(Icons.imageLg, "Рисунок", "Вставить изображение PNG / JPG / GIF", () => { this.actions.onInsertImage(); }),
-      shapesBtn
+      this.largeBtn(Icons.imageLg, "Pictures", "Insert PNG / JPG / GIF image", () => { this.actions.onInsertImage(); }),
+      shapesBtn,
+      this.largeBtn(Icons.shapesLg, "SmartArt", "Insert editable diagram or hierarchy chart", ins({ kind: "smartart" })),
+      screenshotBtn
     );
-    this.contentEl.appendChild(this.group("Иллюстрации", illRow));
+    this.contentEl.appendChild(this.group("Illustrations", illRow));
 
     const chRow = this.rowBox();
     const chart = (type: ChartType) => ins({ kind: "chart", type });
-    const recChartBtn = this.largeBtn(Icons.chartRecLg, "Рекомен-\nдуемые ▾", "Подобрать диаграмму под выделенные данные", () => {
+    const recChartBtn = this.largeBtn(Icons.chartRecLg, "Recom-\nmended ▾", "Suggest a chart for the selected data", () => {
       this.actions.onInsertCommand({ kind: "recommendedCharts", anchor: recChartBtn });
     });
     const chartGallery = (anchor: HTMLElement, families: typeof CHART_FAMILIES): void => {
@@ -910,50 +1039,51 @@ export class ExcelRibbon {
           size: "lg" as const,
           items: f.types.map(([type, label]) => ({ html: chartThumbSVG(type), label, caption: label, onClick: chart(type) }))
         })),
-        [{ label: "Все диаграммы с превью ваших данных…", onClick: ins({ kind: "allCharts" }) }]
+        [{ label: "All Charts Preview…", onClick: ins({ kind: "allCharts" }) }]
       );
     };
     const fam = (i: number): typeof CHART_FAMILIES => CHART_FAMILIES.slice(i, i + 1);
-    const colBtn = this.smallLabeledBtn(Icons.chartCol, "Гистограмма ▾", () => { chartGallery(colBtn, fam(0)); });
-    const lineBtn = this.smallLabeledBtn(Icons.chartLine, "График ▾", () => { chartGallery(lineBtn, fam(1)); });
-    const pieBtn = this.smallLabeledBtn(Icons.chartPie, "Круговая ▾", () => { chartGallery(pieBtn, fam(2)); });
+    const colBtn = this.smallLabeledBtn(Icons.chartCol, "Column ▾", () => { chartGallery(colBtn, fam(0)); });
+    const lineBtn = this.smallLabeledBtn(Icons.chartLine, "Line ▾", () => { chartGallery(lineBtn, fam(1)); });
+    const pieBtn = this.smallLabeledBtn(Icons.chartPie, "Pie ▾", () => { chartGallery(pieBtn, fam(2)); });
     const chStack = this.colStack();
     chStack.append(colBtn, lineBtn, pieBtn);
-    const pivotChartBtn = this.largeBtn(Icons.pivotChartLg, "Сводная\nдиаграмма ▾", "Сводная таблица с диаграммой на новом листе", () => {
+    const pivotChartBtn = this.largeBtn(Icons.pivotChartLg, "Pivot-\nChart ▾", "PivotTable with chart on a new sheet", () => {
       this.actions.onInsertCommand({ kind: "pivotChart", anchor: pivotChartBtn });
     });
     chRow.append(recChartBtn, chStack, pivotChartBtn);
-    this.contentEl.appendChild(this.group("Диаграммы", chRow));
+    this.contentEl.appendChild(this.group("Charts", chRow));
 
     const spRow = this.rowBox();
     const spStack = this.colStack();
     spStack.append(
-      this.smallLabeledBtn(Icons.sparkLine, "График", () => { this.actions.onInsertSparkline("line"); }),
-      this.smallLabeledBtn(Icons.sparkColumn, "Гистограмма", () => { this.actions.onInsertSparkline("column"); }),
-      this.smallLabeledBtn(Icons.sparkWinLoss, "Выигрыш/проигрыш", () => { this.actions.onInsertSparkline("winloss"); })
+      this.smallLabeledBtn(Icons.sparkLine, "Line", () => { this.actions.onInsertSparkline("line"); }),
+      this.smallLabeledBtn(Icons.sparkColumn, "Column", () => { this.actions.onInsertSparkline("column"); }),
+      this.smallLabeledBtn(Icons.sparkWinLoss, "Win/Loss", () => { this.actions.onInsertSparkline("winloss"); })
     );
     spRow.append(spStack);
-    this.contentEl.appendChild(this.group("Спарклайны", spRow));
+    this.contentEl.appendChild(this.group("Sparklines", spRow));
 
     const fltRow = this.rowBox();
     fltRow.append(
-      this.largeBtn(Icons.slicerLg, "Срез", "Кнопки-фильтр по столбцу таблицы", ins({ kind: "slicer" })),
-      this.largeBtn(Icons.timelineLg, "Временная\nшкала", "Фильтр таблицы по месяцам, кварталам и годам", ins({ kind: "timeline" }))
+      this.largeBtn(Icons.slicerLg, "Slicer", "Filter table values with clickable buttons", ins({ kind: "slicer" })),
+      this.largeBtn(Icons.timelineLg, "Timeline", "Filter table by months, quarters, and years", ins({ kind: "timeline" }))
     );
-    this.contentEl.appendChild(this.group("Фильтры", fltRow));
+    this.contentEl.appendChild(this.group("Filters", fltRow));
 
     const linkRow = this.rowBox();
     linkRow.append(
-      this.largeBtn(Icons.linkLg, "Ссылка", "Вставить гиперссылку (Cmd/Ctrl+K)", () => { this.actions.onInsertHyperlink(); }),
-      this.largeBtn(Icons.commentLg, "Приме-\nчание", "Добавить или изменить примечание", () => { this.actions.onEditComment(); })
+      this.largeBtn(Icons.linkLg, "Link", "Insert hyperlink (Cmd/Ctrl+K)", () => { this.actions.onInsertHyperlink(); }),
+      this.largeBtn(Icons.commentLg, "New\nComment", "Open threaded comments panel (replies & resolve)", () => { this.actions.onOpenPanel("comments"); }),
+      this.largeBtn(Icons.commentLg, "New\nNote", "Add or edit a legacy cell note", () => { this.actions.onEditComment(); })
     );
-    this.contentEl.appendChild(this.group("Ссылки и заметки", linkRow));
+    this.contentEl.appendChild(this.group("Links & Comments", linkRow));
 
     const txtRow = this.rowBox();
-    const artBtn = this.largeBtn(Icons.wordArtLg, "Фигурный\nтекст ▾", "Заголовки, плашки и штампы в готовом стиле", () => {
+    const artBtn = this.largeBtn(Icons.wordArtLg, "WordArt ▾", "Styled titles, badges, and stamps", () => {
       openGallery(artBtn, [
         {
-          title: "Фигурный текст",
+          title: "WordArt",
           size: "lg",
           items: (Object.keys(WORDART) as WordArtPreset[]).map((preset) => ({
             html: wordArtThumb(preset),
@@ -965,12 +1095,21 @@ export class ExcelRibbon {
       ]);
     });
     txtRow.append(
-      this.largeBtn(Icons.textBoxLg, "Надпись", "Текстовое поле поверх листа", ins({ kind: "shape", shape: "textbox" })),
-      this.largeBtn(Icons.headerFooterLg, "Колон-\nтитулы", "Верхний и нижний колонтитулы при печати", ins({ kind: "headerFooter" })),
+      this.largeBtn(Icons.textBoxLg, "Text Box", "Floating text box over the sheet", ins({ kind: "shape", shape: "textbox" })),
+      this.largeBtn(Icons.headerFooterLg, "Header &\nFooter", "Page header and footer for printing", ins({ kind: "headerFooter" })),
       artBtn,
-      this.largeBtn(Icons.symbolLg, "Символ", "Вставить символ: ₽ € № ± ≈ × → ✓ …", ins({ kind: "symbol" }))
+      this.largeBtn(Icons.fileNew, "Object", "Embed a file or document inside the sheet", ins({ kind: "object" })),
+      this.largeBtn(Icons.symbolLg, "Equation", "Insert formatted mathematical equation (m:oMath)", ins({ kind: "equation" })),
+      this.largeBtn(Icons.symbolLg, "Symbol", "Insert symbol: ₽ € № ± ≈ × → ✓ …", ins({ kind: "symbol" }))
     );
-    this.contentEl.appendChild(this.group("Текст", txtRow));
+    this.contentEl.appendChild(this.group("Text", txtRow));
+
+    const dashRow = this.rowBox();
+    dashRow.append(
+      this.largeBtn(WAVE13_ICONS.dashboardLg, "Dashboard", "Create a new Dashboard sheet for KPI cards and charts", () => { this.actions.onCreateDashboard(); }),
+      this.largeBtn(WAVE13_ICONS.kpiCardLg, "KPI Card", "Pin a live KPI card with value, delta, and sparkline", () => { this.actions.onAddKPICard(); })
+    );
+    this.contentEl.appendChild(this.group("Dashboard", dashRow));
   }
 
   private renderPageLayoutTab(): void {
@@ -984,72 +1123,72 @@ export class ExcelRibbon {
     const ps = this.pageSetup;
     const themeRow = this.rowBox();
     themeRow.append(
-      menuBtn(Icons.themeLg, "Темы ▾", "Цветовая палитра и шрифты книги (сохраняется в .xlsx)", "themes"),
-      menuBtn(Icons.backgroundLg, "Подложка ▾", "Фоновое изображение листа (плиткой за ячейками)", "background")
+      menuBtn(Icons.themeLg, "Themes ▾", "Workbook color palette and fonts (saved in .xlsx)", "themes"),
+      menuBtn(Icons.backgroundLg, "Back-\nground ▾", "Tiled background image behind sheet cells", "background")
     );
-    this.contentEl.appendChild(this.group("Темы", themeRow));
+    this.contentEl.appendChild(this.group("Themes", themeRow));
 
     const setupRow = this.rowBox();
     setupRow.append(
-      menuBtn(Icons.marginsLg, "Поля ▾", "Обычные, широкие, узкие или свои поля страницы", "margins"),
-      menuBtn(Icons.orientationLg, "Ориен-\nтация ▾", "Книжная или альбомная", "orientation"),
-      menuBtn(Icons.paperSizeLg, "Размер ▾", "Размер бумаги: A4, A3, A5, Letter, Legal", "size"),
-      menuBtn(Icons.printAreaLg, "Область\nпечати ▾", "Печатать только выделенный диапазон", "printArea"),
-      menuBtn(Icons.breaksLg, "Разрывы ▾", "Начать новую страницу с активной строки или столбца", "breaks"),
-      this.largeBtn(Icons.printTitlesLg, "Печатать\nзаголовки", "Строки и столбцы, которые повторяются на каждой странице", pl({ kind: "printTitles" }))
+      menuBtn(Icons.marginsLg, "Margins ▾", "Normal, wide, narrow, or custom page margins", "margins"),
+      menuBtn(Icons.orientationLg, "Orien-\ntation ▾", "Portrait or Landscape", "orientation"),
+      menuBtn(Icons.paperSizeLg, "Size ▾", "Paper size: A4, A3, A5, Letter, Legal", "size"),
+      menuBtn(Icons.printAreaLg, "Print\nArea ▾", "Print only the selected range", "printArea"),
+      menuBtn(Icons.breaksLg, "Breaks ▾", "Start a new page at the active row or column", "breaks"),
+      this.largeBtn(Icons.printTitlesLg, "Print\nTitles", "Rows and columns repeated on every printed page", pl({ kind: "printTitles" }))
     );
-    this.contentEl.appendChild(this.group("Параметры страницы", setupRow));
+    this.contentEl.appendChild(this.group("Page Setup", setupRow));
 
-    const pages = (n: number): string => (n === 0 ? "авто" : n === 1 ? "1 стр." : `${String(n)} стр.`);
+    const pages = (n: number): string => (n === 0 ? "Auto" : n === 1 ? "1 page" : `${String(n)} pages`);
     const fitStack = this.colStack();
-    const fitW = this.smallLabeledBtn(Icons.fitWidth, `Ширина: ${ps?.fitToPage ? pages(ps.fitWidth) : "авто"} ▾`, () => {
+    const fitW = this.smallLabeledBtn(Icons.fitWidth, `Width: ${ps?.fitToPage ? pages(ps.fitWidth) : "Auto"} ▾`, () => {
       this.actions.onPageLayoutCommand({ kind: "menu", menu: "fitWidth", anchor: fitW });
     });
-    const fitH = this.smallLabeledBtn(Icons.fitHeight, `Высота: ${ps?.fitToPage ? pages(ps.fitHeight) : "авто"} ▾`, () => {
+    const fitH = this.smallLabeledBtn(Icons.fitHeight, `Height: ${ps?.fitToPage ? pages(ps.fitHeight) : "Auto"} ▾`, () => {
       this.actions.onPageLayoutCommand({ kind: "menu", menu: "fitHeight", anchor: fitH });
     });
-    const scaleLabel = ps?.fitToPage ? "по размеру" : `${String(ps?.scale || 100)}%`;
-    const scale = this.smallLabeledBtn(Icons.scalePct, `Масштаб: ${scaleLabel} ▾`, () => {
+    const scaleLabel = ps?.fitToPage ? "Fit to page" : `${String(ps?.scale || 100)}%`;
+    const scale = this.smallLabeledBtn(Icons.scalePct, `Scale: ${scaleLabel} ▾`, () => {
       this.actions.onPageLayoutCommand({ kind: "menu", menu: "scale", anchor: scale });
     });
     fitStack.append(fitW, fitH, scale);
-    this.contentEl.appendChild(this.group("Вписать", fitStack));
+    this.contentEl.appendChild(this.group("Scale to Fit", fitStack));
 
     const optStack = this.colStack();
     const check = (label: string, on: boolean, what: "printGridlines" | "printHeadings"): HTMLButtonElement => {
       const b = this.smallLabeledBtn(on ? Icons.checkOn : Icons.checkOff, label, pl({ kind: "toggle", what }));
       b.classList.toggle("active", on);
-      b.title = on ? `${label}: печатаются` : `${label}: не печатаются`;
+      b.title = on ? `${label}: printed` : `${label}: hidden on print`;
       return b;
     };
     optStack.append(
-      check("Печатать сетку", ps?.custom ? ps.printGridlines : true, "printGridlines"),
-      check("Печатать номера строк и столбцов", Boolean(ps?.printHeadings), "printHeadings")
+      check("Print Gridlines", ps?.custom ? ps.printGridlines : true, "printGridlines"),
+      check("Print Headings", Boolean(ps?.printHeadings), "printHeadings")
     );
-    this.contentEl.appendChild(this.group("Параметры листа", optStack));
+    this.contentEl.appendChild(this.group("Sheet Options", optStack));
 
     const prRow = this.rowBox();
     prRow.append(
-      this.largeBtn(Icons.pageSetupLg, "Все\nпараметры", "Поля в сантиметрах, центрирование, масштаб", pl({ kind: "pageSetup" })),
-      this.largeBtn(Icons.previewLg, "Просмотр\nи печать", "Предварительный просмотр, печать и PDF (Cmd/Ctrl+P)", pl({ kind: "preview" }))
+      this.largeBtn(Icons.pageSetupLg, "Page\nSetup", "Margins in cm, centering, and scaling", pl({ kind: "pageSetup" })),
+      this.largeBtn(Icons.previewLg, "Print\nPreview", "Print preview, print, and PDF export (Cmd/Ctrl+P)", pl({ kind: "preview" }))
     );
-    this.contentEl.appendChild(this.group("Печать", prRow));
+    this.contentEl.appendChild(this.group("Print", prRow));
 
     const arrRow = this.rowBox();
     arrRow.append(
-      menuBtn(Icons.bringFrontLg, "На передний\nплан ▾", "Переместить выбранные фигуры вперёд или на самый передний план", "arrangeFront"),
-      menuBtn(Icons.sendBackLg, "На задний\nплан ▾", "Переместить выбранные фигуры назад или на самый задний план", "arrangeBack"),
-      menuBtn(Icons.alignObjLg, "Выровнять ▾", "Выровнять или распределить выделенные фигуры (Ctrl+клик)", "arrangeAlign"),
-      menuBtn(Icons.groupObjLg, "Группи-\nровать ▾", "Объединить выделенные фигуры в группу или разгруппировать", "arrangeGroup")
+      menuBtn(Icons.bringFrontLg, "Bring\nForward ▾", "Move selected shapes forward or to front", "arrangeFront"),
+      menuBtn(Icons.sendBackLg, "Send\nBackward ▾", "Move selected shapes backward or to back", "arrangeBack"),
+      menuBtn(Icons.alignObjLg, "Align ▾", "Align or distribute selected shapes (Ctrl+click)", "arrangeAlign"),
+      menuBtn(Icons.groupObjLg, "Group ▾", "Group or ungroup selected shapes", "arrangeGroup")
     );
-    this.contentEl.appendChild(this.group("Упорядочить", arrRow));
+    this.contentEl.appendChild(this.group("Arrange", arrRow));
   }
 
   private renderFormulasTab(): void {
     const libRow = this.rowBox();
     libRow.append(
-      this.largeBtn(Icons.fxLg, "Вставить\nфункцию", "Мастер функций с поиском и предпросмотром (fx)", () => { this.actions.onOpenInsertFunction(); }),
-      this.largeBtn(Icons.autoSum, "Авто-\nсумма", "Вставить SUM (Alt+=)", () => { this.actions.onAutoSum(); })
+      this.largeBtn(Icons.fxLg, "Insert\nFunction", "Function Wizard with search and preview (fx)", () => { this.actions.onOpenInsertFunction(); }),
+      this.largeBtn(Icons.autoSum, "Auto-\nSum", "Insert SUM (Alt+=)", () => { this.actions.onAutoSum(); })
     );
 
     // 8 category dropdown menus sourced from FORMULA_CATEGORIES (single source of truth).
@@ -1060,11 +1199,10 @@ export class ExcelRibbon {
           this.openMenu(
             btn,
             cat.items.map((item) => ({
-              label: item.ruName ? `${item.ruName} (${item.name})` : item.name,
+              label: item.name,
               shortcut: item.desc.slice(0, 34),
               onClick: () => {
-                const insertName = item.ruName ?? item.name;
-                this.actions.onInsertFormulaTemplate(`=${insertName}(`);
+                this.actions.onInsertFormulaTemplate(`=${item.name}(`);
               }
             }))
           );
@@ -1073,183 +1211,213 @@ export class ExcelRibbon {
       }
       libRow.appendChild(stack);
     }
-    this.contentEl.appendChild(this.group("Библиотека функций", libRow));
+    this.contentEl.appendChild(this.group("Function Library", libRow));
 
     const nameRow = this.rowBox();
     nameRow.append(
-      this.largeBtn(Icons.namesLg, "Диспетчер\nимён", "Именованные диапазоны и константы", () => { this.actions.onOpenPanel("names"); })
+      this.largeBtn(Icons.namesLg, "Name\nManager", "Defined names and constants", () => { this.actions.onOpenPanel("names"); })
     );
     const nameStack = this.colStack();
-    const useNameBtn = this.smallLabeledBtn(Icons.namesLg, "Использовать в формуле ▾", () => {
+    const useNameBtn = this.smallLabeledBtn(Icons.namesLg, "Use in Formula ▾", () => {
       this.actions.onOpenUseInFormula(useNameBtn);
     });
     nameStack.append(
       useNameBtn,
-      this.smallLabeledBtn(Icons.tableLg, "Создать из выделенного", () => { this.actions.onCreateNamesFromSelection(); })
+      this.smallLabeledBtn(Icons.tableLg, "Create from Selection", () => { this.actions.onCreateNamesFromSelection(); })
     );
     nameRow.appendChild(nameStack);
-    this.contentEl.appendChild(this.group("Определённые имена", nameRow));
+    this.contentEl.appendChild(this.group("Defined Names", nameRow));
 
     const auditRow = this.rowBox();
-    this.traceBtn = this.largeBtn(Icons.traceLg, "Зависи-\nмости", "Показать влияющие и зависимые ячейки стрелками", () => {
-      const on = this.actions.onToggleTrace();
-      this.traceBtn?.classList.toggle("active", on);
-    });
-    this.showFormulasBtn = this.largeBtn(Icons.fxLg, "Показать\nформулы", "Показать формулы вместо значений (Ctrl+`)", () => {
+    const traceStack = this.colStack();
+    traceStack.append(
+      this.smallLabeledBtn(Icons.traceLg, "Trace Precedents", () => { this.actions.onTraceMode("precedents"); }),
+      this.smallLabeledBtn(Icons.traceLg, "Trace Dependents", () => { this.actions.onTraceMode("dependents"); }),
+      this.smallLabeledBtn(Icons.traceLg, "Remove Arrows", () => { this.actions.onTraceMode("off"); })
+    );
+    this.showFormulasBtn = this.largeBtn(Icons.fxLg, "Show\nFormulas", "Display formulas instead of values (Ctrl+`)", () => {
       const on = this.actions.onToggleShowFormulas();
       this.showFormulasBtn?.classList.toggle("active", on);
     });
     const auditStack = this.colStack();
     auditStack.append(
-      this.smallLabeledBtn(Icons.toolsLg, "Проверка ошибок", () => { this.actions.onOpenPanel("errors"); }),
-      this.smallLabeledBtn(Icons.fxLg, "Вычислить формулу", () => { this.actions.onEvaluateFormula(); }),
-      this.smallLabeledBtn(Icons.traceLg, "Окно контрольного знач.", () => { this.actions.onOpenPanel("watch"); })
+      this.smallLabeledBtn(Icons.toolsLg, "Error Checking", () => { this.actions.onOpenPanel("errors"); }),
+      this.smallLabeledBtn(Icons.fxLg, "Evaluate Formula", () => { this.actions.onEvaluateFormula(); }),
+      this.smallLabeledBtn(Icons.traceLg, "Watch Window", () => { this.actions.onOpenPanel("watch"); })
     );
-    auditRow.append(this.traceBtn, this.showFormulasBtn, auditStack);
-    this.contentEl.appendChild(this.group("Зависимости формул", auditRow));
+    auditRow.append(traceStack, this.showFormulasBtn, auditStack);
+    this.contentEl.appendChild(this.group("Formula Auditing", auditRow));
 
     const calcRow = this.rowBox();
     calcRow.append(
-      this.largeBtn(Icons.recalcLg, "Пересчи-\nтать (F9)", "Принудительный пересчёт книги", () => { this.actions.onRecalcNow(); })
+      this.largeBtn(Icons.recalcLg, "Calculate\nNow (F9)", "Force full workbook recalculation", () => { this.actions.onRecalcNow(); })
     );
-    this.autoRecalcBtn = this.largeBtn(Icons.toolsLg, "Авто-\nрасчёт", "Автоматический / ручной пересчёт", () => {
-      this.actions.onToggleAutoRecalc();
+    this.autoRecalcBtn = this.largeBtn(Icons.toolsLg, "Calculation\nOptions ▾", "Automatic or Manual calculation", () => {
+      const auto = this.meta?.autoRecalc ?? true;
+      this.openMenu(this.autoRecalcBtn as HTMLElement, [
+        { label: `${auto ? "✓ " : "   "}Automatic`, onClick: () => { if (!auto) this.actions.onToggleAutoRecalc(); } },
+        { label: `${auto ? "   " : "✓ "}Manual`, onClick: () => { if (auto) this.actions.onToggleAutoRecalc(); } }
+      ]);
     });
     calcRow.appendChild(this.autoRecalcBtn);
-    this.contentEl.appendChild(this.group("Вычисления", calcRow));
+    this.contentEl.appendChild(this.group("Calculation", calcRow));
   }
 
   private renderDataTab(): void {
     const etlRow = this.rowBox();
     etlRow.append(
-      this.largeBtn(Icons.csvImportLg, "Из CSV", "Мастер импорта CSV/TSV: кодировка, разделитель, типы столбцов (текст для ИНН и счетов), пропуск строк", () => { this.actions.onImportCSV(); }),
-      this.largeBtn(Icons.sqlLg, "SQL-\nзапрос", "Выполнить SQL над листами книги", () => { this.actions.onOpenPanel("sql"); }),
-      this.largeBtn(Icons.etlLg, "ETL /\nJoin", "Unpivot, объединение листов, итерации", () => { this.actions.onOpenPanel("etl"); })
+      this.largeBtn(WAVE13_ICONS.queriesLg, "Queries", "Power Query pipelines: filter, sort, join, group, unpivot, save & refresh", () => { this.actions.onOpenPanel("queries"); }),
+      this.largeBtn(Icons.sqlLg, "SQL\nQuery", "Run SQL queries over workbook sheets", () => { this.actions.onOpenPanel("sql"); }),
+      this.largeBtn(Icons.etlLg, "ETL /\nJoin", "Unpivot, merge sheets, diff", () => { this.actions.onOpenPanel("etl"); })
     );
-    this.contentEl.appendChild(this.group("Преобразование (ETL)", etlRow));
+    this.contentEl.appendChild(this.group("Transform (ETL)", etlRow));
 
     const accRow = this.rowBox();
     accRow.append(
-      this.largeBtn(Icons.bank1CLg, "Выписка\n1С", "Импорт банковской выписки в формате 1CClientBankExchange (Windows-1251 / UTF-8)", () => { this.actions.onImport1CBank(); }),
-      this.largeBtn(Icons.templateLg, "Отчёт 1С\n→ таблица", "Отчёт из 1С (.xls, .xlsx): найти шапку и итоги, числа из текста — в плоскую таблицу на новом листе", () => { this.actions.on1CReport(); }),
-      this.largeBtn(Icons.edoXmlLg, "XML\nЭДО", "Импорт первичных документов ЭДО из XML: УПД, счёт-фактура, акт", () => { this.actions.onImportEDOXML(); }),
-      this.largeBtn(Icons.reconcileLg, "Акт\nсверки", "Сверка двух таблиц по ИНН, документу и контрагенту (с нечётким совпадением)", () => { this.actions.onReconcileSheets(); }),
-      this.largeBtn(Icons.templateLg, "Шаблоны\nБУ", "Готовые бухгалтерские шаблоны с формулами: АО-1, Табель, Отпускные, ОСВ, Амортизация, Кредит", () => { this.actions.onOpenTemplates(); })
+      this.largeBtn(Icons.bank1CLg, "1C Bank\nStatement", "Import a 1CClientBankExchange bank statement (Windows-1251 / CP866 / UTF-8)", () => { this.actions.onImport1CBank(); }),
+      this.largeBtn(Icons.templateLg, "1C Report\n→ Table", "Normalize a 1C report (.xls, .xlsx): find headers and totals, convert text numbers/dates into a flat table", () => { this.actions.on1CReport(); }),
+      this.largeBtn(Icons.reconcileLg, "Reconcile\nTables", "Reconcile two tables by key column, document number, and fuzzy name match", () => { this.actions.onReconcileSheets(); })
     );
-    this.contentEl.appendChild(this.group("Бухгалтерия и 1С", accRow));
+    this.contentEl.appendChild(this.group("1C & Reconcile", accRow));
 
     const sfRow = this.rowBox();
     const sortStack = this.colStack();
     sortStack.append(
-      this.smallLabeledBtn(Icons.sortAsc, "От А до Я", () => { this.actions.onSort(false); }),
-      this.smallLabeledBtn(Icons.sortDesc, "От Я до А", () => { this.actions.onSort(true); }),
-      this.smallLabeledBtn(Icons.toolsLg, "Настраиваемая сорт...", () => { this.actions.onOpenMultiSort(); })
+      this.smallLabeledBtn(Icons.sortAsc, "Sort A to Z", () => { this.actions.onSort(false); }),
+      this.smallLabeledBtn(Icons.sortDesc, "Sort Z to A", () => { this.actions.onSort(true); }),
+      this.smallLabeledBtn(Icons.toolsLg, "Custom Sort...", () => { this.actions.onOpenMultiSort(); })
     );
     sfRow.append(
       sortStack,
-      this.largeBtn(Icons.filterLg, "Фильтр", "Включить / выключить автофильтр", () => { this.actions.onToggleFilter(); }),
-      this.largeBtn(Icons.clearFmt, "Сбросить\nфильтр", "Очистить все фильтры на листе", () => { this.actions.onClearFilter(); }),
-      this.largeBtn(Icons.advFilterLg, "Дополни-\nтельно", "Расширенный фильтр: условия из диапазона, копирование результата, уникальные записи", () => { this.actions.onAdvancedFilter(); })
+      this.largeBtn(Icons.filterLg, "Filter", "Toggle AutoFilter", () => { this.actions.onToggleFilter(); }),
+      this.largeBtn(Icons.clearFmt, "Clear\nFilter", "Clear all filters on the sheet", () => { this.actions.onClearFilter(); }),
+      this.largeBtn(Icons.advFilterLg, "Ad-\nvanced", "Advanced Filter: criteria range, copy results, unique records", () => { this.actions.onAdvancedFilter(); })
     );
-    this.contentEl.appendChild(this.group("Сортировка и фильтр", sfRow));
+    this.contentEl.appendChild(this.group("Sort & Filter", sfRow));
 
     const toolsRow = this.rowBox();
+    const whatIfBtn: HTMLButtonElement = this.largeBtn(Icons.scenarioLg, "What-If\nAnalysis ▾", "Scenario Manager, Goal Seek, Data Table", () => {
+      this.openMenu(whatIfBtn, [
+        { label: "Scenario Manager…", onClick: () => { this.actions.onScenarios(); } },
+        { label: "Goal Seek…", onClick: () => { this.actions.onGoalSeek(); } },
+        { label: "Data Table…", onClick: () => { this.actions.onDataTable(); } }
+      ]);
+    });
     toolsRow.append(
-      this.largeBtn(Icons.flashFillLg, "Мгновенное\nзаполнение", "Заполнить столбец по образцу в первых ячейках (Ctrl+E)", () => { this.actions.onFlashFill(); }),
-      this.largeBtn(Icons.consolidateLg, "Консоли-\nдация", "Свести несколько диапазонов (в том числе с разных листов) в одну таблицу", () => { this.actions.onConsolidate(); }),
-      this.largeBtn(Icons.dataTableLg, "Таблица\nданных", "Анализ «что если»: подставить ряд значений в ячейку и увидеть, как меняются формулы", () => { this.actions.onDataTable(); }),
-      this.largeBtn(Icons.scenarioLg, "Сценарии", "Диспетчер сценариев: наборы значений для ячеек, показ и сравнительный отчёт", () => { this.actions.onScenarios(); }),
-      this.largeBtn(Icons.forecastLg, "Лист\nпрогноза", "Создать новый лист с прогнозом FORECAST.ETS, доверительным интервалом и графиком", () => { this.actions.onForecastSheet(); }),
-      this.largeBtn(Icons.solverLg, "Поиск\nрешения", "Подобрать значения переменных для максимума, минимума или цели с ограничениями", () => { this.actions.onSolver(); }),
-      this.largeBtn(Icons.validationLg, "Проверка\nданных", "Выпадающие списки и ограничения ввода", () => { this.actions.onOpenPanel("validation"); }),
-      this.largeBtn(Icons.toolsLg, "Анализ и\nочистка", "Подбор параметра, дубликаты, текст по столбцам", () => { this.actions.onOpenPanel("tools"); })
+      this.largeBtn(Icons.flashFillLg, "Flash\nFill", "Fill column by example from the first cells (Ctrl+E)", () => { this.actions.onFlashFill(); }),
+      this.largeBtn(Icons.textToColsLg, "Text to\nColumns", "Split text in a column into several columns", () => { this.actions.onTextToColumns(); }),
+      this.largeBtn(Icons.removeDupLg, "Remove\nDuplicates", "Delete rows with duplicate values", () => { this.actions.onRemoveDuplicates(); }),
+      this.largeBtn(Icons.validationLg, "Data\nValidation", "Restrict what can be entered in a cell", () => { this.actions.onDataValidation(); }),
+      this.largeBtn(Icons.consolidateLg, "Consoli-\ndate", "Combine multiple ranges (across sheets) into one table", () => { this.actions.onConsolidate(); }),
+      whatIfBtn,
+      this.largeBtn(Icons.forecastLg, "Forecast\nSheet", "Create a forecast sheet with FORECAST.ETS, confidence bounds, and chart", () => { this.actions.onForecastSheet(); }),
+      this.largeBtn(Icons.solverLg, "Solver", "Find optimal values to maximize, minimize, or reach a target with constraints", () => { this.actions.onSolver(); })
     );
-    this.contentEl.appendChild(this.group("Работа с данными", toolsRow));
+    this.contentEl.appendChild(this.group("Data Tools", toolsRow));
 
     const grpRow = this.rowBox();
     grpRow.append(
-      this.largeBtn(Icons.groupLg, "Групп.\nстроки", "Свернуть/развернуть группу строк (+/-)", () => { this.actions.onGroupRows(); }),
-      this.largeBtn(Icons.groupLg, "Групп.\nстолбцы", "Свернуть/развернуть группу столбцов (+/-)", () => { this.actions.onGroupCols(); }),
-      this.largeBtn(Icons.subtotalLg, "Промежут.\nитоги", "Итог после каждой группы строк и общий итог, со сворачиванием", () => { this.actions.onSubtotals(); })
+      this.largeBtn(Icons.groupLg, "Group\nRows", "Collapse or expand row groups (+/-)", () => { this.actions.onGroupRows(); }),
+      this.largeBtn(Icons.groupLg, "Group\nColumns", "Collapse or expand column groups (+/-)", () => { this.actions.onGroupCols(); }),
+      this.largeBtn(Icons.subtotalLg, "Sub-\ntotal", "Insert group subtotals and grand total with outline levels", () => { this.actions.onSubtotals(); })
     );
-    this.contentEl.appendChild(this.group("Структура", grpRow));
+    this.contentEl.appendChild(this.group("Outline", grpRow));
 
     const getRow = this.rowBox();
     getRow.append(
-      this.largeBtn(Icons.jsonLg, "Из JSON\n/ XML", "Импорт JSON, JSON Lines или XML: вложенные поля — отдельными столбцами", () => { this.actions.onImportData(); }),
-      this.largeBtn(Icons.webLg, "Из интер-\nнета", "Загрузить JSON, XML или CSV по ссылке; Google Таблицы — по ссылке с открытым доступом", () => { this.actions.onImportURL(); })
+      this.largeBtn(Icons.csvImportLg, "From\nText/CSV", "CSV/TSV Import Wizard: encoding, delimiter, column types (text for IDs/codes), skip rows", () => { this.actions.onImportCSV(); }),
+      this.largeBtn(Icons.jsonLg, "From JSON\n/ XML", "Import JSON, JSON Lines, or XML as columns", () => { this.actions.onImportData(); }),
+      this.largeBtn(Icons.webLg, "From\nWeb", "Fetch JSON, XML, CSV, or public Google Sheets by URL", () => { this.actions.onImportURL(); }),
+      this.largeBtn(WAVE13_ICONS.parquetLg, "From\nParquet", "Import an Apache Parquet (.parquet) file into a new sheet", () => { this.actions.onImportParquet(); }),
+      this.largeBtn(WAVE13_ICONS.databaseLg, "From\nDatabase", "Connect to SQLite, PostgreSQL, MySQL, ClickHouse, or SQL Server", () => { this.actions.onOpenPanel("db"); }),
+      this.largeBtn(WAVE13_ICONS.bigDataLg, "Big Data\n(10M+)", "Open large CSV or Parquet datasets (10M+ rows) with fast filter & pivot", () => { this.actions.onOpenBigData(); })
     );
-    this.contentEl.appendChild(this.group("Получить данные", getRow));
+    this.contentEl.appendChild(this.group("Get Data", getRow));
 
     const anRow = this.rowBox();
     anRow.append(
-      this.largeBtn(Icons.profileLg, "Профиль\nстолбца", "Тип, пустые, уникальные, минимум и максимум, распределение и выбросы", () => { this.actions.onProfileColumn(); }),
-      this.largeBtn(Icons.fixTypesLg, "Исправить\nтипы", "Числа и даты, сохранённые как текст, — в числа и даты; лишние пробелы — убрать", () => { this.actions.onFixTypes(); }),
-      this.largeBtn(Icons.regexLg, "Разбить по\nшаблону", "Разделить столбец по регулярному выражению или вынуть из текста нужные части", () => { this.actions.onRegexSplit(); }),
-      this.largeBtn(Icons.descStatsLg, "Описат.\nстатистика", "Среднее, медиана, отклонение, эксцесс и другое для каждого столбца — на новом листе", () => { this.actions.onDescriptiveStats(); }),
-      this.largeBtn(Icons.regressionLg, "Регрессия", "Линейная регрессия: R², дисперсионный анализ, коэффициенты и P-значения", () => { this.actions.onRegression(); })
+      this.largeBtn(Icons.profileLg, "Column\nProfile", "Data type, blanks, uniques, min/max, distribution, and outliers", () => { this.actions.onProfileColumn(); }),
+      this.largeBtn(Icons.fixTypesLg, "Fix\nTypes", "Convert text numbers/dates to real values and trim spaces", () => { this.actions.onFixTypes(); }),
+      this.largeBtn(Icons.regexLg, "Regex\nSplit", "Split or extract column text using a regular expression", () => { this.actions.onRegexSplit(); }),
+      this.largeBtn(Icons.descStatsLg, "Descrip.\nStats", "Mean, median, std dev, kurtosis, and more on a new sheet", () => { this.actions.onDescriptiveStats(); }),
+      this.largeBtn(Icons.regressionLg, "Regression", "Linear regression: R², ANOVA, coefficients, and P-values", () => { this.actions.onRegression(); })
     );
-    this.contentEl.appendChild(this.group("Анализ", anRow));
+    this.contentEl.appendChild(this.group("Analyze", anRow));
+
+    // Excel's Data tab order: Get Data, Sort & Filter, Data Tools, Outline - OpenGrid extras follow.
+    this.orderGroups(["Get Data", "Sort & Filter", "Data Tools", "Outline", "Transform (ETL)", "Analyze", "1C & Reconcile"]);
+  }
+
+  /** Re-orders the groups already rendered into the ribbon content by their captions. */
+  private orderGroups(order: string[]): void {
+    const groups = Array.from(this.contentEl.children) as HTMLElement[];
+    const rank = (g: HTMLElement): number => {
+      const i = order.indexOf(g.querySelector(".og-rb-group-label")?.textContent ?? "");
+      return i < 0 ? order.length : i;
+    };
+    groups.sort((a, b) => rank(a) - rank(b));
+    for (const g of groups) this.contentEl.appendChild(g);
   }
 
   private renderReviewTab(): void {
     const proofRow = this.rowBox();
     proofRow.append(
-      this.largeBtn(Icons.spellLg, "Орфо-\nграфия", "Проверить правописание текста на листе (F7)", () => { this.actions.onSpellcheck(); }),
-      this.largeBtn(Icons.statsLg, "Статистика\nкниги", "Число листов, ячеек с данными, формул, таблиц, сводных, диаграмм и примечаний", () => { this.actions.onWorkbookStats(); })
+      this.largeBtn(Icons.spellLg, "Spelling", "Check spelling of text on the sheet (F7)", () => { this.actions.onSpellcheck(); }),
+      this.largeBtn(Icons.statsLg, "Workbook\nStats", "Sheet count, data cells, formulas, tables, pivots, charts, and comments", () => { this.actions.onWorkbookStats(); })
     );
-    this.contentEl.appendChild(this.group("Правописание", proofRow));
+    this.contentEl.appendChild(this.group("Proofing", proofRow));
 
     const cmRow = this.rowBox();
     cmRow.append(
-      this.largeBtn(Icons.commentLg, "Создать\nпримеч.", "Добавить или редактировать примечание", () => { this.actions.onEditComment(); })
+      this.largeBtn(Icons.commentLg, "New\nComment", "Open threaded comments panel (replies & resolve)", () => { this.actions.onOpenPanel("comments"); }),
+      this.largeBtn(Icons.commentLg, "New\nNote", "Add or edit a legacy cell note", () => { this.actions.onEditComment(); })
     );
     const cmStack = this.colStack();
-    const showAllBtn = this.smallLabeledBtn(Icons.commentLg, "Показать все", () => {
+    const showAllBtn = this.smallLabeledBtn(Icons.commentLg, "Show All", () => {
       this.showAllComments = this.actions.onToggleShowAllComments();
       showAllBtn.classList.toggle("active", this.showAllComments);
     });
     showAllBtn.classList.toggle("active", this.showAllComments);
     cmStack.append(
-      this.smallLabeledBtn(Icons.undo, "Предыдущее", () => { this.actions.onNavigateComment(-1); }),
-      this.smallLabeledBtn(Icons.redo, "Следующее", () => { this.actions.onNavigateComment(1); }),
+      this.smallLabeledBtn(Icons.undo, "Previous", () => { this.actions.onNavigateComment(-1); }),
+      this.smallLabeledBtn(Icons.redo, "Next", () => { this.actions.onNavigateComment(1); }),
       showAllBtn
     );
     cmRow.append(
       cmStack,
-      this.largeBtn(Icons.clearFmt, "Удалить\nвсе", "Удалить все примечания на текущем листе", () => { this.actions.onDeleteAllComments(); })
+      this.largeBtn(Icons.clearFmt, "Delete\nAll", "Delete all comments on the active sheet", () => { this.actions.onDeleteAllComments(); })
     );
-    this.contentEl.appendChild(this.group("Примечания", cmRow));
+    this.contentEl.appendChild(this.group("Comments", cmRow));
 
     const protRow = this.rowBox();
     this.protectBookBtn = this.largeBtn(
       Icons.protectBookLg,
-      "Защитить\nкнигу",
-      "Заблокировать структуру книги (добавление, удаление, переименование и перемещение листов)",
+      "Protect\nWorkbook",
+      "Lock workbook structure (prevent adding, deleting, renaming, or moving sheets)",
       () => { this.actions.onToggleProtectWorkbook(); }
     );
     this.protectBookBtn.classList.toggle("active", Boolean(this.meta?.workbookProtected));
     protRow.append(
-      this.largeBtn(Icons.shieldLg, "Защитить\nлист", "Заблокировать редактирование формул", () => { this.actions.onProtectSheet(true); }),
-      this.largeBtn(Icons.lock, "Снять\nзащиту", "Разрешить редактирование всех ячеек", () => { this.actions.onProtectSheet(false); }),
-      this.largeBtn(Icons.validationLg, "Разблок.\nячейки", "Пометить выделение как поля ввода", () => { this.actions.onUnlockSelection(); }),
+      this.largeBtn(Icons.shieldLg, "Protect\nSheet", "Lock formula cells from editing", () => { this.actions.onProtectSheet(true); }),
+      this.largeBtn(Icons.lock, "Unprotect\nSheet", "Allow editing all cells", () => { this.actions.onProtectSheet(false); }),
+      this.largeBtn(Icons.validationLg, "Unlock\nCells", "Mark selection as editable input cells", () => { this.actions.onUnlockSelection(); }),
       this.protectBookBtn
     );
-    this.contentEl.appendChild(this.group("Защита", protRow));
+    this.contentEl.appendChild(this.group("Protect", protRow));
 
     const diffRow = this.rowBox();
     diffRow.append(
-      this.largeBtn(Icons.diffLg, "Сравнить\nлисты", "Построчный Diff двух листов", () => { this.actions.onOpenPanel("etl"); })
+      this.largeBtn(Icons.diffLg, "Compare\nSheets", "Row-by-row diff between two sheets", () => { this.actions.onOpenPanel("etl"); })
     );
-    this.contentEl.appendChild(this.group("Сравнение", diffRow));
+    this.contentEl.appendChild(this.group("Compare", diffRow));
   }
 
   private renderViewTab(): void {
     const modeRow = this.rowBox();
     this.normalViewBtn = this.largeBtn(
       Icons.normalViewLg,
-      "Обычный",
-      "Обычный режим просмотра листа",
+      "Normal",
+      "Normal worksheet view",
       () => {
         this.pageBreakMode = false;
         this.actions.onSetPageBreakMode(false);
@@ -1259,8 +1427,8 @@ export class ExcelRibbon {
     );
     this.pageBreakBtn = this.largeBtn(
       Icons.pageBreakLg,
-      "Страничный\nрежим",
-      "Показать границы страниц печати, приглушить непечатаемую область и перетаскивать разрывы страниц",
+      "Page Break\nPreview",
+      "Show print page boundaries, dim non-printable area, and drag page breaks",
       () => {
         this.pageBreakMode = true;
         this.actions.onSetPageBreakMode(true);
@@ -1271,16 +1439,16 @@ export class ExcelRibbon {
     this.normalViewBtn.classList.toggle("active", !this.pageBreakMode);
     this.pageBreakBtn.classList.toggle("active", this.pageBreakMode);
     modeRow.append(this.normalViewBtn, this.pageBreakBtn);
-    this.contentEl.appendChild(this.group("Режимы просмотра", modeRow));
+    this.contentEl.appendChild(this.group("Workbook Views", modeRow));
 
     const showRow = this.rowBox();
     const showStack1 = this.colStack();
-    this.gridlinesBtn = this.smallLabeledBtn(Icons.borders, "Сетка", () => {
+    this.gridlinesBtn = this.smallLabeledBtn(Icons.borders, "Gridlines", () => {
       this.showGridlines = this.actions.onToggleGridlines();
       this.gridlinesBtn?.classList.toggle("active", this.showGridlines);
     });
     this.gridlinesBtn.classList.toggle("active", this.showGridlines);
-    const hdrBtn = this.smallLabeledBtn(Icons.tableLg, "Заголовки", () => {
+    const hdrBtn = this.smallLabeledBtn(Icons.tableLg, "Headings", () => {
       this.showHeaders = this.actions.onToggleHeaders();
       hdrBtn.classList.toggle("active", this.showHeaders);
     });
@@ -1288,12 +1456,12 @@ export class ExcelRibbon {
     showStack1.append(this.gridlinesBtn, hdrBtn);
 
     const showStack2 = this.colStack();
-    this.formulaBarBtn = this.smallLabeledBtn(Icons.fxLg, "Строка формул", () => {
+    this.formulaBarBtn = this.smallLabeledBtn(Icons.fxLg, "Formula Bar", () => {
       this.showFormulaBar = this.actions.onToggleFormulaBar();
       this.formulaBarBtn?.classList.toggle("active", this.showFormulaBar);
     });
     this.formulaBarBtn.classList.toggle("active", this.showFormulaBar);
-    this.statusBarBtn = this.smallLabeledBtn(Icons.statsLg, "Строка состояния", () => {
+    this.statusBarBtn = this.smallLabeledBtn(Icons.statsLg, "Status Bar", () => {
       this.showStatusBar = this.actions.onToggleStatusBar();
       this.statusBarBtn?.classList.toggle("active", this.showStatusBar);
     });
@@ -1301,22 +1469,22 @@ export class ExcelRibbon {
     showStack2.append(this.formulaBarBtn, this.statusBarBtn);
 
     showRow.append(showStack1, showStack2);
-    this.contentEl.appendChild(this.group("Отображение", showRow));
+    this.contentEl.appendChild(this.group("Show", showRow));
 
     const frRow = this.rowBox();
     frRow.append(
-      this.largeBtn(Icons.freezeLg, "Закрепить\nобласти", "Закрепить строки и столбцы по активной ячейке", () => { this.actions.onFreezeAtActive(); })
+      this.largeBtn(Icons.freezeLg, "Freeze\nPanes", "Freeze rows and columns above and left of the active cell", () => { this.actions.onFreezeAtActive(); })
     );
     const frStack = this.colStack();
     frStack.append(
-      this.smallLabeledBtn(Icons.insertRow, "Закрепить 1 строку", () => { this.actions.onFreezeTopRow(); }),
-      this.smallLabeledBtn(Icons.insertCol, "Закрепить 1 столбец", () => { this.actions.onFreezeFirstCol(); }),
-      this.smallLabeledBtn(Icons.clearFmt, "Снять закрепление", () => { this.actions.onUnfreeze(); })
+      this.smallLabeledBtn(Icons.insertRow, "Freeze Top Row", () => { this.actions.onFreezeTopRow(); }),
+      this.smallLabeledBtn(Icons.insertCol, "Freeze First Column", () => { this.actions.onFreezeFirstCol(); }),
+      this.smallLabeledBtn(Icons.clearFmt, "Unfreeze Panes", () => { this.actions.onUnfreeze(); })
     );
     this.splitBtn = this.largeBtn(
       Icons.splitLg,
-      "Разделить\nокно",
-      "Разделить лист на 2 или 4 независимо прокручиваемые области (перетащите разделитель или дважды кликните, чтобы убрать)",
+      "Split\nWindow",
+      "Split the worksheet into 2 or 4 independently scrollable panes (drag divider or double-click to remove)",
       () => {
         this.splitWindow = this.actions.onToggleSplitWindow();
         this.splitBtn?.classList.toggle("active", this.splitWindow);
@@ -1324,26 +1492,26 @@ export class ExcelRibbon {
     );
     this.splitBtn.classList.toggle("active", this.splitWindow);
     frRow.append(frStack, this.splitBtn);
-    this.contentEl.appendChild(this.group("Окно", frRow));
+    this.contentEl.appendChild(this.group("Window", frRow));
 
     const zoomRow = this.rowBox();
     zoomRow.append(
-      this.largeBtn(Icons.findLg, "100%", "Сбросить масштаб к 100%", () => { this.actions.onZoomReset(); }),
-      this.largeBtn(Icons.zoomSelLg, "По выде-\nлению", "Подобрать масштаб так, чтобы выделенный диапазон целиком поместился в окно", () => { this.actions.onZoomToSelection(); })
+      this.largeBtn(Icons.findLg, "100%", "Reset zoom to 100%", () => { this.actions.onZoomReset(); }),
+      this.largeBtn(Icons.zoomSelLg, "Zoom to\nSelection", "Fit the selected range into the window", () => { this.actions.onZoomToSelection(); })
     );
     const zStack = this.colStack();
     zStack.append(
-      this.smallLabeledBtn(Icons.insertRow, "Увеличить (+10%)", () => { this.actions.onZoomDelta(0.1); }),
-      this.smallLabeledBtn(Icons.deleteRow, "Уменьшить (-10%)", () => { this.actions.onZoomDelta(-0.1); })
+      this.smallLabeledBtn(Icons.insertRow, "Zoom In (+10%)", () => { this.actions.onZoomDelta(0.1); }),
+      this.smallLabeledBtn(Icons.deleteRow, "Zoom Out (-10%)", () => { this.actions.onZoomDelta(-0.1); })
     );
     zoomRow.appendChild(zStack);
-    this.contentEl.appendChild(this.group("Масштаб", zoomRow));
+    this.contentEl.appendChild(this.group("Zoom", zoomRow));
 
     const macroRow = this.rowBox();
     macroRow.append(
-      this.largeBtn(Icons.macroLg, "Макросы", "Консоль автоматизации (отменяемый Undo-батч)", () => { this.actions.onOpenPanel("macro"); })
+      this.largeBtn(Icons.macroLg, "Macros", "Automation console (undoable batch)", () => { this.actions.onOpenPanel("macro"); })
     );
-    this.contentEl.appendChild(this.group("Макросы", macroRow));
+    this.contentEl.appendChild(this.group("Macros", macroRow));
   }
 
   syncViewFlags(flags: {
@@ -1390,7 +1558,7 @@ export class ExcelRibbon {
     const backBtn = document.createElement("button");
     backBtn.type = "button";
     backBtn.className = "og-bs-back";
-    backBtn.textContent = "← Назад к таблице";
+    backBtn.textContent = "← Back to Sheet";
     backBtn.addEventListener("click", () => { this.toggleBackstage(false); });
     sidebar.appendChild(backBtn);
 
@@ -1422,18 +1590,17 @@ export class ExcelRibbon {
       sidebar.appendChild(btn);
     };
 
-    addItem(Icons.about, "Сведения", "Книга и последние файлы", () => undefined, "info");
-    addItem(Icons.history, "История версий", "Открыть, сравнить, вернуть", () => undefined, "versions");
+    addItem(Icons.about, "Info", "Workbook details and recent files", () => undefined, "info");
+    addItem(Icons.history, "Version History", "Open, compare, and restore", () => undefined, "versions");
 
-    addItem(Icons.fileNew, "Создать", "Новая пустая книга", () => { this.actions.onNew(); });
-    addItem(Icons.fileNew, "Новое окно", "Ещё одна книга в отдельном окне", () => { this.actions.onNewWindow(); });
-    addItem(Icons.templateLg, "Из шаблона", "АО-1, Табель, Отпускные, ОСВ, Амортизация, Кредит", () => { this.actions.onOpenTemplates(); });
-    addItem(Icons.fileOpen, "Открыть...", "Открыть .xlsx, .csv или .tsv", () => { this.actions.onOpen(); });
-    addItem(Icons.save, "Сохранить", "Сохранить текущую книгу", () => { this.actions.onSave(); });
-    addItem(Icons.save, "Сохранить как...", "Экспорт в .xlsx или .csv", () => { this.actions.onSaveAs(); });
-    addItem(Icons.lock, "Защитить паролем", "Зашифрованный .xlsx (AES)", () => { this.actions.onOpenPanel("etl"); });
-    addItem(Icons.print, "Печать / PDF", "Настройки печати и экспорт в PDF", () => { this.actions.onPrint(); });
-    addItem(Icons.settings, "Параметры", "Вид, формулы, правка, сохранение", () => undefined, "settings");
+    addItem(Icons.fileNew, "New", "New blank workbook", () => { this.actions.onNew(); });
+    addItem(Icons.fileNew, "New Window", "Another workbook in a separate window", () => { this.actions.onNewWindow(); });
+    addItem(Icons.fileOpen, "Open...", "Open .xlsx, .csv, or .tsv", () => { this.actions.onOpen(); });
+    addItem(Icons.save, "Save", "Save current workbook", () => { this.actions.onSave(); });
+    addItem(Icons.save, "Save As...", "Export to .xlsx or .csv", () => { this.actions.onSaveAs(); });
+    addItem(Icons.lock, "Encrypt with Password", "Encrypted .xlsx (AES)", () => { this.actions.onOpenPanel("etl"); });
+    addItem(Icons.print, "Print / PDF", "Page setup and PDF export", () => { this.actions.onPrint(); });
+    addItem(Icons.settings, "Options", "View, formulas, editing, and save settings", () => undefined, "settings");
 
     this.aboutLine = document.createElement("div");
     this.aboutLine.className = "og-bs-dev";

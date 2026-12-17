@@ -4,6 +4,8 @@ export interface ContextMenuItem {
   separator?: boolean;
   danger?: boolean;
   onClick?: () => void;
+  /** Nested items, shown to the right on hover (like a submenu). */
+  children?: ContextMenuItem[];
 }
 
 export class ContextMenu {
@@ -25,13 +27,12 @@ export class ContextMenu {
     });
   }
 
-  show(x: number, y: number, items: ContextMenuItem[]): void {
-    this.el.innerHTML = "";
+  private build(items: ContextMenuItem[], into: HTMLElement): void {
     for (const item of items) {
       if (item.separator) {
         const sep = document.createElement("div");
         sep.className = "og-cm-sep";
-        this.el.appendChild(sep);
+        into.appendChild(sep);
         continue;
       }
       const btn = document.createElement("button");
@@ -41,6 +42,26 @@ export class ContextMenu {
       const lbl = document.createElement("span");
       lbl.textContent = item.label ?? "";
       btn.appendChild(lbl);
+
+      if (item.children) {
+        const arrow = document.createElement("span");
+        arrow.className = "og-cm-shortcut";
+        arrow.textContent = "▸";
+        btn.appendChild(arrow);
+        const wrap = document.createElement("div");
+        wrap.className = "og-cm-has-sub";
+        const sub = document.createElement("div");
+        sub.className = "og-context-menu og-cm-sub";
+        this.build(item.children, sub);
+        wrap.append(btn, sub);
+        // Open to the left when there is no room on the right.
+        wrap.addEventListener("mouseenter", () => {
+          const r = wrap.getBoundingClientRect();
+          sub.classList.toggle("og-cm-sub-left", r.right + 240 > window.innerWidth);
+        });
+        into.appendChild(wrap);
+        continue;
+      }
 
       if (item.shortcut) {
         const sc = document.createElement("span");
@@ -53,8 +74,13 @@ export class ContextMenu {
         this.hide();
         item.onClick?.();
       });
-      this.el.appendChild(btn);
+      into.appendChild(btn);
     }
+  }
+
+  show(x: number, y: number, items: ContextMenuItem[]): void {
+    this.el.innerHTML = "";
+    this.build(items, this.el);
 
     this.el.style.display = "block";
     const rect = this.el.getBoundingClientRect();

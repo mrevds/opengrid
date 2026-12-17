@@ -5,46 +5,34 @@ import (
 	"testing"
 )
 
-func TestSpellChecker_RussianAndEnglish(t *testing.T) {
+func TestSpellChecker_EnglishAndUserDict(t *testing.T) {
 	sc := NewSpellChecker()
 
-	// Valid Russian/English business text + acronyms + URLs should produce zero issues.
-	if issues := sc.CheckText("Бухгалтерия ООО НДС договор оплаты 2025 https://example.com test@example.com", nil); len(issues) != 0 {
-		t.Fatalf("unexpected issues on valid Russian text: %+v", issues)
-	}
-	if issues := sc.CheckText("Quarterly revenue report balance KPI USD", nil); len(issues) != 0 {
+	// Valid English business text + acronyms + URLs should produce zero issues.
+	if issues := sc.CheckText("Quarterly revenue report balance KPI USD https://example.com test@example.com", nil); len(issues) != 0 {
 		t.Fatalf("unexpected issues on valid English text: %+v", issues)
 	}
 
-	// Russian typo: "Бухгалтирия" -> suggests "Бухгалтерия" (preserving leading capital).
-	ruIssues := sc.CheckText("Бухгалтирия и догавор", nil)
-	if len(ruIssues) != 2 {
-		t.Fatalf("expected 2 Russian typos, got %+v", ruIssues)
+	// English typos: "recieve" -> "receive", "seperate" -> "separate" (preserving leading capital).
+	enIssues := sc.CheckText("Recieve seperate invoice", nil)
+	if len(enIssues) != 2 {
+		t.Fatalf("expected 2 English typos, got %+v", enIssues)
 	}
-	if !slices.Contains(ruIssues[0].Suggestions, "Бухгалтерия") {
-		t.Errorf("expected Бухгалтерия in suggestions for %q, got %v", ruIssues[0].Word, ruIssues[0].Suggestions)
+	if !slices.Contains(enIssues[0].Suggestions, "Receive") {
+		t.Errorf("expected Receive in suggestions for %q, got %v", enIssues[0].Word, enIssues[0].Suggestions)
 	}
-	if !slices.Contains(ruIssues[1].Suggestions, "договор") {
-		t.Errorf("expected договор in suggestions for %q, got %v", ruIssues[1].Word, ruIssues[1].Suggestions)
-	}
-
-	// English typo: "recieve" -> suggests "receive".
-	enIssues := sc.CheckText("Please recieve invoice", nil)
-	if len(enIssues) != 1 || enIssues[0].Word != "recieve" {
-		t.Fatalf("expected recieve typo, got %+v", enIssues)
-	}
-	if !slices.Contains(enIssues[0].Suggestions, "receive") {
-		t.Errorf("expected receive in suggestions, got %v", enIssues[0].Suggestions)
+	if !slices.Contains(enIssues[1].Suggestions, "separate") {
+		t.Errorf("expected separate in suggestions for %q, got %v", enIssues[1].Word, enIssues[1].Suggestions)
 	}
 
 	// User dictionary silences custom words.
-	extra := map[string]struct{}{"опенгрид": {}}
-	if issues := sc.CheckText("Таблица ОпенГрид", extra); len(issues) != 0 {
+	extra := map[string]struct{}{"opengridcustom": {}}
+	if issues := sc.CheckText("Workbook OpenGridCustom", extra); len(issues) != 0 {
 		t.Fatalf("expected user dict word to be accepted, got %+v", issues)
 	}
 
 	// Whole-word replacement preserves surrounding punctuation.
-	if got := ReplaceWordInText("Новый догавор, 2025", "догавор", "договор"); got != "Новый договор, 2025" {
+	if got := ReplaceWordInText("New recieve, 2025", "recieve", "receive"); got != "New receive, 2025" {
 		t.Errorf("ReplaceWordInText = %q", got)
 	}
 }

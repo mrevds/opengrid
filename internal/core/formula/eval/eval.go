@@ -209,6 +209,9 @@ func (e *Evaluator) evalUnary(
 		if v.IsError() {
 			return v
 		}
+		if u.Op == "+" {
+			return v // unary plus leaves text and booleans untouched
+		}
 		num, errCode := funcs.ToNumber(v)
 		if errCode != value.ErrNone {
 			return value.Error(errCode)
@@ -332,6 +335,12 @@ func applyBinaryScalar(op string, lv, rv value.Value) value.Value {
 		}
 		return value.Number(ln / rn)
 	case "^":
+		if ln == 0 && rn == 0 {
+			return value.Error(value.ErrNum)
+		}
+		if ln == 0 && rn < 0 {
+			return value.Error(value.ErrDiv0)
+		}
 		return value.Number(math.Pow(ln, rn))
 	default:
 		return value.Error(value.ErrValue)
@@ -418,13 +427,19 @@ func (e *Evaluator) evalCall(
 		Now:        e.Now,
 	}
 
+	if strings.EqualFold(name, "INDEX") {
+		if mat, ok := funcs.IndexSlice(args); ok {
+			return Result{IsArray: true, Array: mat}
+		}
+	}
+
 	if arrFn, ok := e.Registry.LookupArray(name); ok {
 		mat, errC := arrFn(ctx, args)
 		if errC != value.ErrNone {
 			return Result{Scalar: value.Error(errC)}
 		}
-		if mat.Rows == 1 && mat.Cols == 1 {
-			return Result{Scalar: mat.At(0, 0)}
+		if mat.Rows < 1 || mat.Cols < 1 || len(mat.Data) == 0 {
+			return Result{Scalar: value.Empty()}
 		}
 		return Result{IsArray: true, Array: mat}
 	}
@@ -852,21 +867,68 @@ func (e *Evaluator) evalIf(
 	if len(args) < 2 || len(args) > 3 {
 		return Result{Scalar: value.Error(value.ErrValue)}
 	}
-	condVal := e.evalWithScope(wb, sheetID, currentRef, args[0], scope, depth+1).AsScalar()
-	cond, errCode := funcs.ToBool(condVal)
-	if errCode != value.ErrNone {
-		return Result{Scalar: value.Error(errCode)}
-	}
-	if cond {
-		if args[1] == nil {
-			return Result{Scalar: value.Number(0)}
+	condRes := e.evalWithScope(wb, sheetID, currentRef, args[0], scope, depth+1)
+	if !condRes.IsArray {
+		cond, errCode := funcs.ToBool(condRes.Scalar)
+		if errCode != value.ErrNone {
+			return Result{Scalar: value.Error(errCode)}
 		}
-		return e.evalWithScope(wb, sheetID, currentRef, args[1], scope, depth+1)
+		if cond {
+			if args[1] == nil {
+				return Result{Scalar: value.Number(0)}
+			}
+			return e.evalWithScope(wb, sheetID, currentRef, args[1], scope, depth+1)
+		}
+		if len(args) == 2 || args[2] == nil {
+			return Result{Scalar: value.Bool(false)}
+		}
+		return e.evalWithScope(wb, sheetID, currentRef, args[2], scope, depth+1)
 	}
-	if len(args) == 2 || args[2] == nil {
-		return Result{Scalar: value.Bool(false)}
+
+	trueRes := Result{Scalar: value.Number(0)}
+	if args[1] != nil {
+		trueRes = e.evalWithScope(wb, sheetID, currentRef, args[1], scope, depth+1)
 	}
-	return e.evalWithScope(wb, sheetID, currentRef, args[2], scope, depth+1)
+	falseRes := Result{Scalar: value.Bool(false)}
+	if len(args) == 3 && args[2] != nil {
+		falseRes = e.evalWithScope(wb, sheetID, currentRef, args[2], scope, depth+1)
+	}
+
+	condMat := toMatrix(condRes)
+	trueMat := toMatrix(trueRes)
+	falseMat := toMatrix(falseRes)
+
+	rows := max(condMat.Rows, max(trueMat.Rows, falseMat.Rows))
+	cols := max(condMat.Cols, max(trueMat.Cols, falseMat.Cols))
+	if rows <= 0 || cols <= 0 {
+		return Result{Scalar: value.Error(value.ErrValue)}
+	}
+	if rows > MaxRangeCells || cols > MaxRangeCells || rows*cols > MaxRangeCells {
+		return Result{Scalar: value.Error(value.ErrNum)}
+	}
+
+	out := make([]value.Value, rows*cols)
+	for r := 0; r < rows; r++ {
+		for c := 0; c < cols; c++ {
+			idx := r*cols + c
+			cv := broadcastAt(condMat, r, c)
+			if cv.IsError() {
+				out[idx] = cv
+				continue
+			}
+			cond, errCode := funcs.ToBool(cv)
+			if errCode != value.ErrNone {
+				out[idx] = value.Error(errCode)
+				continue
+			}
+			if cond {
+				out[idx] = broadcastAt(trueMat, r, c)
+			} else {
+				out[idx] = broadcastAt(falseMat, r, c)
+			}
+		}
+	}
+	return Result{IsArray: true, Array: funcs.Matrix{Rows: rows, Cols: cols, Data: out}}
 }
 
 func (e *Evaluator) evalIfs(
@@ -1274,6 +1336,5 @@ func evalRangeIntersection(wb *workbook.Workbook, sheetID string, left, right as
 // SUBTOTALs ignore.
 func isSubtotalFormula(src string) bool {
 	u := strings.ToUpper(src)
-	return strings.Contains(u, "SUBTOTAL(") || strings.Contains(u, "AGGREGATE(") ||
-		strings.Contains(u, "ПРОМЕЖУТОЧНЫЕ.ИТОГИ(") || strings.Contains(u, "АГРЕГАТ(")
+	return strings.Contains(u, "SUBTOTAL(") || strings.Contains(u, "AGGREGATE(")
 }

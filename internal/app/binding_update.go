@@ -29,14 +29,14 @@ func (a *App) CheckForUpdates() (dto.UpdateInfo, error) {
 	req.Header.Set("User-Agent", "OpenGrid/"+appVersion)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return dto.UpdateInfo{}, fmt.Errorf("нет связи с GitHub: %w", err)
+		return dto.UpdateInfo{}, fmt.Errorf("cannot reach GitHub: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusNotFound {
 		return dto.UpdateInfo{Current: appVersion, Latest: appVersion, Command: updateCommand()}, nil
 	}
 	if resp.StatusCode != http.StatusOK {
-		return dto.UpdateInfo{}, fmt.Errorf("GitHub ответил кодом %d", resp.StatusCode)
+		return dto.UpdateInfo{}, fmt.Errorf("GitHub returned HTTP %d", resp.StatusCode)
 	}
 	var rel struct {
 		TagName string `json:"tag_name"`
@@ -44,7 +44,7 @@ func (a *App) CheckForUpdates() (dto.UpdateInfo, error) {
 		Body    string `json:"body"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&rel); err != nil {
-		return dto.UpdateInfo{}, fmt.Errorf("непонятный ответ GitHub: %w", err)
+		return dto.UpdateInfo{}, fmt.Errorf("unexpected GitHub response: %w", err)
 	}
 	latest := strings.TrimPrefix(rel.TagName, "v")
 	notes := rel.Body

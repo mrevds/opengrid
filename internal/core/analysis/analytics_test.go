@@ -20,7 +20,7 @@ func near(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
 func TestProfileColumn(t *testing.T) {
 	vals := append(nums(1, 2, 3, 4, 100), value.String("5"), value.String(" "), value.Empty(), value.String("Альфа"), value.String("Альфа"))
 	p := ProfileColumnStats(vals)
-	if p.Rows != 10 || p.Empty != 2 || p.Numbers != 5 || p.Text != 3 || p.NumbersAsText != 1 || p.Kind != "Смешанный" {
+	if p.Rows != 10 || p.Empty != 2 || p.Numbers != 5 || p.Text != 3 || p.NumbersAsText != 1 || p.Kind != "Mixed" {
 		t.Fatalf("counts %+v", p)
 	}
 	if p.Unique != 7 || p.Duplicates != 1 || p.Top[0].Value != "Альфа" || p.Top[0].Count != 2 {

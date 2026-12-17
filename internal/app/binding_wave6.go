@@ -87,7 +87,7 @@ func (a *App) GroupShapes(sheetID string, shapeIDs []string) (dto.MutationRespon
 		}
 	}
 	if count < 2 {
-		return dto.MutationResponse{}, fmt.Errorf("выберите не менее двух фигур для группировки (Ctrl+клик)")
+		return dto.MutationResponse{}, fmt.Errorf("select at least two shapes to group (Ctrl+click)")
 	}
 	a.nextID++
 	gid := fmt.Sprintf("grp-%d", a.nextID)
@@ -128,7 +128,7 @@ func (a *App) UngroupShapes(sheetID string, shapeIDs []string) (dto.MutationResp
 		}
 	}
 	if !hasGrouped {
-		return dto.MutationResponse{}, fmt.Errorf("выбранные фигуры не входят в группу")
+		return dto.MutationResponse{}, fmt.Errorf("selected shapes are not part of a group")
 	}
 	if _, err := a.history.Execute(a.wb, &command.ObjectsCommand{
 		SheetID: sheetID,
@@ -199,21 +199,21 @@ func (a *App) ArrangeShapes(sheetID string, shapeIDs []string, action string) (d
 		}
 	}
 	if len(indices) == 0 {
-		return dto.MutationResponse{}, fmt.Errorf("сначала выберите фигуру на листе")
+		return dto.MutationResponse{}, fmt.Errorf("select a shape on the sheet first")
 	}
 
 	switch action {
 	case "front", "forward", "backward", "back":
 	case "alignLeft", "alignCenter", "alignRight", "alignTop", "alignMiddle", "alignBottom":
 		if len(indices) < 2 {
-			return dto.MutationResponse{}, fmt.Errorf("для выравнивания выберите не менее двух фигур (Ctrl+клик)")
+			return dto.MutationResponse{}, fmt.Errorf("select at least two shapes to align (Ctrl+click)")
 		}
 	case "distributeH", "distributeV":
 		if len(indices) < 3 {
-			return dto.MutationResponse{}, fmt.Errorf("для распределения выберите не менее трёх фигур (Ctrl+клик)")
+			return dto.MutationResponse{}, fmt.Errorf("select at least three shapes to distribute (Ctrl+click)")
 		}
 	default:
-		return dto.MutationResponse{}, fmt.Errorf("неизвестное действие упорядочивания: %q", action)
+		return dto.MutationResponse{}, fmt.Errorf("unknown arrange action: %q", action)
 	}
 
 	if _, err := a.history.Execute(a.wb, &command.ObjectsCommand{
@@ -382,7 +382,7 @@ func (a *App) SetWorkbookTheme(themeID string) (dto.MutationResponse, error) {
 	defer a.mu.Unlock()
 	th, ok := workbook.FindTheme(themeID)
 	if !ok {
-		return dto.MutationResponse{}, fmt.Errorf("тема %q не найдена", themeID)
+		return dto.MutationResponse{}, fmt.Errorf("theme %q not found", themeID)
 	}
 	if _, err := a.history.Execute(a.wb, &command.SetWorkbookThemeCommand{Theme: th}); err != nil {
 		return dto.MutationResponse{}, err
@@ -397,9 +397,9 @@ func (a *App) ChooseSheetBackground(sheetID string) (dto.MutationResponse, error
 	}
 	selected, err := wailsruntime.OpenFileDialog(a.ctx, wailsruntime.OpenDialogOptions{
 		DefaultDirectory: a.dialogDir(),
-		Title:            "Выберите изображение для подложки листа",
+		Title:            "Choose Sheet Background Image",
 		Filters: []wailsruntime.FileFilter{
-			{DisplayName: "Изображения (*.png, *.jpg, *.jpeg, *.gif, *.webp, *.svg)", Pattern: "*.png;*.jpg;*.jpeg;*.gif;*.webp;*.svg"},
+			{DisplayName: "Images (*.png, *.jpg, *.jpeg, *.gif, *.webp, *.svg)", Pattern: "*.png;*.jpg;*.jpeg;*.gif;*.webp;*.svg"},
 		},
 	})
 	if err != nil || selected == "" {
@@ -407,10 +407,10 @@ func (a *App) ChooseSheetBackground(sheetID string) (dto.MutationResponse, error
 	}
 	raw, err := os.ReadFile(selected)
 	if err != nil {
-		return dto.MutationResponse{}, fmt.Errorf("не удалось прочитать файл подложки: %w", err)
+		return dto.MutationResponse{}, fmt.Errorf("failed to read background image: %w", err)
 	}
 	if len(raw) > 8*1024*1024 {
-		return dto.MutationResponse{}, fmt.Errorf("изображение слишком большое (максимум 8 МБ)")
+		return dto.MutationResponse{}, fmt.Errorf("image is too large (max 8 MB)")
 	}
 	ext := strings.ToLower(filepath.Ext(selected))
 	if ext == "" {
@@ -438,9 +438,9 @@ func (a *App) SetSheetBackgroundData(sheetID, ext, dataURL string) (dto.Mutation
 	if err := a.checkSheetEditableLocked(sheetID); err != nil {
 		return dto.MutationResponse{}, err
 	}
-	label := "Подложка листа"
+	label := "Sheet Background"
 	if dataURL == "" {
-		label = "Удалить подложку листа"
+		label = "Remove Sheet Background"
 		ext = ""
 	}
 	if _, err := a.history.Execute(a.wb, &command.ObjectsCommand{
@@ -466,7 +466,7 @@ func (a *App) UpdateChartOptions(sheetID, chartID, title, chartType string, show
 	}
 	ct := workbook.ChartType(chartType)
 	if !workbook.ValidChartType(ct) {
-		return dto.MutationResponse{}, fmt.Errorf("неизвестный тип диаграммы: %q", chartType)
+		return dto.MutationResponse{}, fmt.Errorf("unknown chart type: %q", chartType)
 	}
 	if _, err := a.history.Execute(a.wb, &command.ObjectsCommand{
 		SheetID: sheetID,
@@ -474,7 +474,7 @@ func (a *App) UpdateChartOptions(sheetID, chartID, title, chartType string, show
 		Apply: func(sh *workbook.Sheet) error {
 			idx := slices.IndexFunc(sh.Charts, func(c workbook.ChartSpec) bool { return c.ID == chartID })
 			if idx < 0 {
-				return fmt.Errorf("диаграмма не найдена")
+				return fmt.Errorf("chart not found")
 			}
 			sh.Charts[idx].Title = strings.TrimSpace(title)
 			sh.Charts[idx].Type = ct

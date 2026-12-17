@@ -21,7 +21,7 @@ function shell(title: string, onClose: () => void): Shell {
   x.type = "button";
   x.className = "og-btn og-btn-sm";
   x.textContent = "✕";
-  x.title = "Закрыть";
+  x.title = "Close";
   head.append(t, x);
   const body = document.createElement("div");
   body.className = "og-modal-body";
@@ -70,53 +70,53 @@ function row(label: string, control: HTMLElement): HTMLLabelElement {
 }
 
 /** Number shown in the profile: integers as is, otherwise up to 4 significant decimals. */
-export function fmtStat(n: number, locale: "ru" | "en" = "ru"): string {
+export function fmtStat(n: number): string {
   if (!Number.isFinite(n)) return "—";
   const digits = Math.abs(n) >= 1000 || Number.isInteger(n) ? 2 : 4;
-  return n.toLocaleString(locale === "ru" ? "ru-RU" : "en-US", { maximumFractionDigits: digits });
+  return n.toLocaleString("en-US", { maximumFractionDigits: digits });
 }
 
 /** Rows of the profile table: [label, value]. */
-export function profileRows(p: ColumnProfile, locale: "ru" | "en" = "ru"): [string, string][] {
+export function profileRows(p: ColumnProfile): [string, string][] {
   const s = p.stats;
   const filled = s.rows - s.empty;
   const pct = (k: number): string => (s.rows > 0 ? ` (${String(Math.round((k / s.rows) * 100))}%)` : "");
   const out: [string, string][] = [
-    ["Тип данных", s.kind],
-    ["Строк", String(s.rows)],
-    ["Пустых", String(s.empty) + pct(s.empty)],
-    ["Уникальных", String(s.unique)],
-    ["Повторов", String(s.duplicates)]
+    ["Data Type", s.kind],
+    ["Rows", String(s.rows)],
+    ["Empty", String(s.empty) + pct(s.empty)],
+    ["Unique", String(s.unique)],
+    ["Duplicates", String(s.duplicates)]
   ];
-  if (s.text > 0 && s.text !== filled) out.push(["Текст", String(s.text)]);
-  if (s.numbersAsText > 0) out.push(["Числа, сохранённые как текст", String(s.numbersAsText)]);
-  if (s.errors > 0) out.push(["Ошибки", String(s.errors)]);
+  if (s.text > 0 && s.text !== filled) out.push(["Text", String(s.text)]);
+  if (s.numbersAsText > 0) out.push(["Numbers stored as text", String(s.numbersAsText)]);
+  if (s.errors > 0) out.push(["Errors", String(s.errors)]);
   if (s.numbers > 0) {
     out.push(
-      ["Чисел", String(s.numbers)],
-      ["Минимум", fmtStat(s.min, locale)],
-      ["Максимум", fmtStat(s.max, locale)],
-      ["Среднее", fmtStat(s.mean, locale)],
-      ["Медиана", fmtStat(s.median, locale)],
-      ["Стандартное отклонение", fmtStat(s.stdDev, locale)],
-      ["Квартили Q1 / Q3", `${fmtStat(s.q1, locale)} / ${fmtStat(s.q3, locale)}`],
-      ["Выбросы", s.outliers > 0 ? `${String(s.outliers)}: ${s.outlierSample.map((x) => fmtStat(x, locale)).join("; ")}${s.outliers > s.outlierSample.length ? "…" : ""}` : "нет"]
+      ["Numbers", String(s.numbers)],
+      ["Min", fmtStat(s.min)],
+      ["Max", fmtStat(s.max)],
+      ["Mean", fmtStat(s.mean)],
+      ["Median", fmtStat(s.median)],
+      ["Std Dev", fmtStat(s.stdDev)],
+      ["Quartiles Q1 / Q3", `${fmtStat(s.q1)} / ${fmtStat(s.q3)}`],
+      ["Outliers", s.outliers > 0 ? `${String(s.outliers)}: ${s.outlierSample.map((x) => fmtStat(x)).join("; ")}${s.outliers > s.outlierSample.length ? "…" : ""}` : "none"]
     );
   }
-  if (s.text > 0) out.push(["Длина текста", `${String(s.minLen)}–${String(s.maxLen)} симв.`]);
+  if (s.text > 0) out.push(["Text Length", `${String(s.minLen)}–${String(s.maxLen)} chars`]);
   return out;
 }
 
-export function openColumnProfileModal(p: ColumnProfile, actions: { onFixTypes?: () => void; locale?: "ru" | "en" }, onClose: () => void = () => undefined): void {
-  const title = `Профиль столбца ${p.column}${p.header ? ` «${p.header}»` : ""}`;
+export function openColumnProfileModal(p: ColumnProfile, actions: { onFixTypes?: () => void }, onClose: () => void = () => undefined): void {
+  const title = `Column Profile ${p.column}${p.header ? ` "${p.header}"` : ""}`;
   const sh = shell(title, onClose);
   sh.body.classList.add("og-profile");
   const range = document.createElement("p");
   range.className = "og-an-note";
-  range.textContent = `Строки ${String(p.firstRow)}–${String(p.lastRow)}`;
+  range.textContent = `Rows ${String(p.firstRow)}–${String(p.lastRow)}`;
   const table = document.createElement("table");
   table.className = "og-profile-table";
-  for (const [k, v] of profileRows(p, actions.locale)) {
+  for (const [k, v] of profileRows(p)) {
     const tr = table.insertRow();
     tr.insertCell().textContent = k;
     tr.insertCell().textContent = v;
@@ -127,24 +127,24 @@ export function openColumnProfileModal(p: ColumnProfile, actions: { onFixTypes?:
   if (s.histogram.length > 1) {
     const h = document.createElement("div");
     h.className = "og-profile-hist";
-    h.setAttribute("aria-label", "Распределение");
+    h.setAttribute("aria-label", "Distribution");
     const peak = Math.max(...s.histogram.map((b) => b.count), 1);
     for (const b of s.histogram) {
       const bar = document.createElement("div");
       bar.className = "og-profile-bar";
       bar.style.height = `${String(Math.max(2, Math.round((b.count / peak) * 100)))}%`;
-      bar.title = `${fmtStat(b.from, actions.locale)} – ${fmtStat(b.to, actions.locale)}: ${String(b.count)}`;
+      bar.title = `${fmtStat(b.from)} – ${fmtStat(b.to)}: ${String(b.count)}`;
       h.appendChild(bar);
     }
     const cap = document.createElement("p");
     cap.className = "og-an-note";
-    cap.textContent = "Распределение значений";
+    cap.textContent = "Value Distribution";
     sh.body.append(h, cap);
   }
   if (s.top.length > 0) {
     const cap = document.createElement("p");
     cap.className = "og-an-note";
-    cap.textContent = "Частые значения";
+    cap.textContent = "Frequent Values";
     const list = document.createElement("table");
     list.className = "og-profile-table";
     for (const t of s.top) {
@@ -156,7 +156,7 @@ export function openColumnProfileModal(p: ColumnProfile, actions: { onFixTypes?:
   }
   if (s.numbersAsText > 0 && actions.onFixTypes) {
     const fix = actions.onFixTypes;
-    sh.footer.appendChild(btn("Исправить типы", false, () => { sh.close(); fix(); }));
+    sh.footer.appendChild(btn("Fix Types", false, () => { sh.close(); fix(); }));
   }
   (sh.footer.querySelector("button") ?? sh.body).focus();
 }
@@ -167,21 +167,21 @@ export interface RegexSplitInput {
 }
 
 export const REGEX_PRESETS: readonly { label: string; pattern: string; mode: "split" | "extract" }[] = [
-  { label: "Запятая или точка с запятой", pattern: "\\s*[,;]\\s*", mode: "split" },
-  { label: "Пробелы", pattern: "\\s+", mode: "split" },
-  { label: "Числа из текста", pattern: "-?\\d+(?:[.,]\\d+)?", mode: "extract" },
-  { label: "ИНН и КПП", pattern: "(\\d{10}|\\d{12})\\D+(\\d{9})", mode: "extract" },
-  { label: "E-mail: имя и домен", pattern: "([\\w.+-]+)@([\\w.-]+)", mode: "extract" },
-  { label: "Дата дд.мм.гггг", pattern: "(\\d{2}\\.\\d{2}\\.\\d{4})", mode: "extract" }
+  { label: "Comma or semicolon", pattern: "\\s*[,;]\\s*", mode: "split" },
+  { label: "Whitespace", pattern: "\\s+", mode: "split" },
+  { label: "Numbers from text", pattern: "-?\\d+(?:[.,]\\d+)?", mode: "extract" },
+  { label: "Code and number (ABC-123)", pattern: "([A-Za-z]+)-(\\d+)", mode: "extract" },
+  { label: "Email: user and domain", pattern: "([\\w.+-]+)@([\\w.-]+)", mode: "extract" },
+  { label: "Date (YYYY-MM-DD / DD.MM.YYYY)", pattern: "(\\d{4}-\\d{2}-\\d{2}|\\d{2}\\.\\d{2}\\.\\d{4})", mode: "extract" }
 ];
 
 export function openRegexSplitModal(column: string, sample: string, onSubmit: (v: RegexSplitInput) => Promise<void>, onClose: () => void = () => undefined): void {
-  const sh = shell(`Разбить столбец ${column} по шаблону`, onClose);
+  const sh = shell(`Regex Split Column ${column}`, onClose);
   const preset = document.createElement("select");
   preset.className = "og-input";
   const custom = document.createElement("option");
   custom.value = "";
-  custom.textContent = "Свой шаблон";
+  custom.textContent = "Custom pattern";
   preset.appendChild(custom);
   REGEX_PRESETS.forEach((p, i) => {
     const o = document.createElement("option");
@@ -191,11 +191,11 @@ export function openRegexSplitModal(column: string, sample: string, onSubmit: (v
   });
   const pattern = document.createElement("input");
   pattern.className = "og-input og-mono";
-  pattern.placeholder = "регулярное выражение, например [,;]\\s*";
+  pattern.placeholder = "regular expression, e.g. [,;]\\s*";
   pattern.spellcheck = false;
   const mode = document.createElement("select");
   mode.className = "og-input";
-  for (const [v, t] of [["split", "Шаблон — разделитель"], ["extract", "Взять найденное (группы в скобках — отдельные столбцы)"]] as const) {
+  for (const [v, t] of [["split", "Delimiter pattern"], ["extract", "Extract matches (capture groups become columns)"]] as const) {
     const o = document.createElement("option");
     o.value = v;
     o.textContent = t;
@@ -216,7 +216,7 @@ export function openRegexSplitModal(column: string, sample: string, onSubmit: (v
   function update(): void {
     error.textContent = "";
     if (!sample || !pattern.value) {
-      preview.textContent = sample ? `Пример: ${sample}` : "";
+      preview.textContent = sample ? `Preview: ${sample}` : "";
       return;
     }
     try {
@@ -230,19 +230,19 @@ export function openRegexSplitModal(column: string, sample: string, onSubmit: (v
       }
       preview.textContent = `${sample}  →  ${parts.map((x) => `[${x.trim()}]`).join(" ")}`;
     } catch {
-      error.textContent = "Неверное регулярное выражение";
+      error.textContent = "Invalid regular expression";
     }
   }
   pattern.addEventListener("input", update);
   mode.addEventListener("change", update);
   const note = document.createElement("p");
   note.className = "og-an-note";
-  note.textContent = "Результат — в новых столбцах справа, исходный столбец не меняется. Отменяется одним Cmd/Ctrl+Z.";
-  sh.body.append(row("Готовый шаблон", preset), row("Шаблон", pattern), row("Режим", mode), preview, error, note);
+  note.textContent = "Output goes into new columns to the right; source column is unchanged. Undoable with Cmd/Ctrl+Z.";
+  sh.body.append(row("Preset", preset), row("Pattern", pattern), row("Mode", mode), preview, error, note);
   update();
-  const run = btn("Разбить", true, () => {
+  const run = btn("Split", true, () => {
     if (!pattern.value) {
-      error.textContent = "Введите шаблон";
+      error.textContent = "Enter a pattern";
       return;
     }
     run.disabled = true;
@@ -254,7 +254,7 @@ export function openRegexSplitModal(column: string, sample: string, onSubmit: (v
       }
     );
   });
-  sh.footer.append(btn("Отмена", false, () => { sh.close(); }), run);
+  sh.footer.append(btn("Cancel", false, () => { sh.close(); }), run);
   pattern.focus();
 }
 
@@ -265,7 +265,7 @@ export interface RegressionInput {
 }
 
 export function openRegressionModal(defaults: RegressionInput, onSubmit: (v: RegressionInput) => Promise<void>, onClose: () => void = () => undefined): void {
-  const sh = shell("Регрессия", onClose);
+  const sh = shell("Regression", onClose);
   const y = document.createElement("input");
   y.className = "og-input og-mono";
   y.value = defaults.yRange;
@@ -278,15 +278,15 @@ export function openRegressionModal(defaults: RegressionInput, onSubmit: (v: Reg
   const hdrLabel = document.createElement("label");
   hdrLabel.className = "og-options-check";
   const hdrText = document.createElement("span");
-  hdrText.textContent = "Первая строка — подписи";
+  hdrText.textContent = "First row contains labels";
   hdrLabel.append(hdr, hdrText);
   const note = document.createElement("p");
   note.className = "og-an-note";
-  note.textContent = "Линейная регрессия методом наименьших квадратов: R², дисперсионный анализ, коэффициенты, P-значения и 95% границы — на новом листе.";
+  note.textContent = "Ordinary least squares linear regression: R², ANOVA, coefficients, P-values, and 95% confidence bounds on a new sheet.";
   const error = document.createElement("p");
   error.className = "og-an-error";
-  sh.body.append(row("Входной интервал Y", y), row("Входной интервал X", x), hdrLabel, note, error);
-  const run = btn("Рассчитать", true, () => {
+  sh.body.append(row("Input Y Range", y), row("Input X Range", x), hdrLabel, note, error);
+  const run = btn("Calculate", true, () => {
     run.disabled = true;
     onSubmit({ yRange: y.value.trim(), xRange: x.value.trim(), hasHeader: hdr.checked }).then(
       () => { sh.close(); },
@@ -296,7 +296,7 @@ export function openRegressionModal(defaults: RegressionInput, onSubmit: (v: Reg
       }
     );
   });
-  sh.footer.append(btn("Отмена", false, () => { sh.close(); }), run);
+  sh.footer.append(btn("Cancel", false, () => { sh.close(); }), run);
   y.focus();
   y.select();
 }

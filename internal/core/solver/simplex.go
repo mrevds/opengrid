@@ -125,14 +125,14 @@ func solveSimplex(p Problem) Result {
 		return Result{
 			Status:     StatusError,
 			MethodUsed: MethodSimplex,
-			Message:    "не удалось вычислить целевую ячейку или ограничения (ошибка в формуле)",
+			Message:    "failed to evaluate objective cell or constraints (formula error)",
 		}
 	}
 	if !isLin {
 		return Result{
 			Status:     StatusNonLinear,
 			MethodUsed: MethodSimplex,
-			Message:    "модель нелинейна: выберите нелинейный метод решения",
+			Message:    "model is nonlinear: choose the Nonlinear solving method",
 		}
 	}
 
@@ -196,14 +196,14 @@ func solveSimplex(p Problem) Result {
 				return Result{
 					Status:     StatusUnbounded,
 					MethodUsed: MethodSimplex,
-					Message:    "целевая функция не ограничена — добавьте ограничения",
+					Message:    "objective is unbounded — add constraints",
 				}
 			}
 		}
 		x := make([]float64, n)
 		obj, cRes, _, evalOK := evaluateResult(p, x)
 		if !evalOK {
-			return Result{Status: StatusError, MethodUsed: MethodSimplex, Message: "ошибка вычисления модели в найденной точке"}
+			return Result{Status: StatusError, MethodUsed: MethodSimplex, Message: "model evaluation error at candidate point"}
 		}
 		return Result{
 			Status:      StatusOptimal,
@@ -211,7 +211,7 @@ func solveSimplex(p Problem) Result {
 			X:           x,
 			Objective:   obj,
 			Constraints: cRes,
-			Message:     "Решение найдено (симплекс-метод)",
+			Message:     "Solution found (Simplex LP)",
 		}
 	}
 
@@ -221,7 +221,7 @@ func solveSimplex(p Problem) Result {
 			Status:     StatusInfeasible,
 			MethodUsed: MethodSimplex,
 			Iterations: iters,
-			Message:    "допустимого решения не существует (ограничения противоречивы)",
+			Message:    "no feasible solution exists (constraints are conflicting)",
 		}
 	}
 	if status == StatusUnbounded {
@@ -229,7 +229,7 @@ func solveSimplex(p Problem) Result {
 			Status:     StatusUnbounded,
 			MethodUsed: MethodSimplex,
 			Iterations: iters,
-			Message:    "целевая функция не ограничена — добавьте ограничения",
+			Message:    "objective is unbounded — add constraints",
 		}
 	}
 	if status != StatusOptimal {
@@ -237,7 +237,7 @@ func solveSimplex(p Problem) Result {
 			Status:     StatusError,
 			MethodUsed: MethodSimplex,
 			Iterations: iters,
-			Message:    "симплекс-метод не сошёлся за отведённое число итераций",
+			Message:    "Simplex LP did not converge within the iteration limit",
 		}
 	}
 
@@ -254,7 +254,7 @@ func solveSimplex(p Problem) Result {
 
 	obj, cRes, feasible, evalOK := evaluateResult(p, x)
 	if !evalOK {
-		return Result{Status: StatusError, MethodUsed: MethodSimplex, Iterations: iters, Message: "ошибка вычисления модели в найденной точке"}
+		return Result{Status: StatusError, MethodUsed: MethodSimplex, Iterations: iters, Message: "model evaluation error at candidate point"}
 	}
 	if !feasible {
 		return Result{
@@ -264,7 +264,7 @@ func solveSimplex(p Problem) Result {
 			Objective:   obj,
 			Constraints: cRes,
 			Iterations:  iters,
-			Message:     "допустимого решения не существует",
+			Message:     "no feasible solution exists",
 		}
 	}
 	if p.Goal == GoalValue && math.Abs(obj-p.TargetValue) > max(p.Tolerance, 1e-6)*(1+math.Abs(p.TargetValue)) {
@@ -275,7 +275,7 @@ func solveSimplex(p Problem) Result {
 			Objective:   obj,
 			Constraints: cRes,
 			Iterations:  iters,
-			Message:     "не удалось достичь заданного целевого значения при данных ограничениях",
+			Message:     "could not reach target objective value under given constraints",
 		}
 	}
 	return Result{
@@ -285,7 +285,7 @@ func solveSimplex(p Problem) Result {
 		Objective:   obj,
 		Constraints: cRes,
 		Iterations:  iters,
-		Message:     "Решение найдено (симплекс-метод)",
+		Message:     "Solution found (Simplex LP)",
 	}
 }
 

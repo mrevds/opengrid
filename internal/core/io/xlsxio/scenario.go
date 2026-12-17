@@ -12,7 +12,7 @@ import (
 // Scenario Manager scenarios live in the worksheet XML:
 //
 //	<scenarios current="0" show="0">
-//	  <scenario name="Рост" count="2" user="" comment=""><inputCells r="A1" val="12"/>...</scenario>
+//	  <scenario name="Growth" count="2" user="" comment=""><inputCells r="A1" val="12"/>...</scenario>
 //	</scenarios>
 //
 // The element must precede autoFilter, mergeCells, ..., pageMargins in CT_Worksheet order.

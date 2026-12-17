@@ -1,0 +1,745 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpenGrid — Honest Spreadsheet Compatibility &amp; Engine Overview</title>
+  <meta name="description" content="Honest, test-backed compatibility matrix and architecture comparison for OpenGrid: pure-Go spreadsheet engine, native desktop app, CLI, and Go SDK." />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top">
+        <svg class="brand-mark" viewBox="0 0 128 128" aria-hidden="true">
+          <defs>
+            <linearGradient id="og-nav-bg" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#293b5f" />
+              <stop offset="52%" stop-color="#18223d" />
+              <stop offset="100%" stop-color="#12142b" />
+            </linearGradient>
+            <linearGradient id="og-nav-rim" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#ffffff" stop-opacity="0.24" />
+              <stop offset="35%" stop-color="#93c5fd" stop-opacity="0.08" />
+              <stop offset="100%" stop-color="#000000" stop-opacity="0.22" />
+            </linearGradient>
+            <linearGradient id="og-nav-tile-muted" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#92a3ba" />
+              <stop offset="100%" stop-color="#687992" />
+            </linearGradient>
+            <linearGradient id="og-nav-tile-coral" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#ffb347" />
+              <stop offset="50%" stop-color="#f97316" />
+              <stop offset="100%" stop-color="#ea580c" />
+            </linearGradient>
+            <linearGradient id="og-nav-tile-amber" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#fde047" />
+              <stop offset="52%" stop-color="#fb923c" />
+              <stop offset="100%" stop-color="#f59e0b" />
+            </linearGradient>
+            <linearGradient id="og-nav-tile-gold" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#fef08a" />
+              <stop offset="52%" stop-color="#fbbf24" />
+              <stop offset="100%" stop-color="#f59e0b" />
+            </linearGradient>
+            <radialGradient id="og-nav-glow-coral" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="#f97316" stop-opacity="0.52" />
+              <stop offset="55%" stop-color="#ea580c" stop-opacity="0.18" />
+              <stop offset="100%" stop-color="#ea580c" stop-opacity="0" />
+            </radialGradient>
+            <radialGradient id="og-nav-glow-amber" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="#fb923c" stop-opacity="0.56" />
+              <stop offset="55%" stop-color="#f59e0b" stop-opacity="0.20" />
+              <stop offset="100%" stop-color="#f59e0b" stop-opacity="0" />
+            </radialGradient>
+            <radialGradient id="og-nav-glow-gold" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="#fbbf24" stop-opacity="0.60" />
+              <stop offset="55%" stop-color="#f59e0b" stop-opacity="0.22" />
+              <stop offset="100%" stop-color="#f59e0b" stop-opacity="0" />
+            </radialGradient>
+          </defs>
+          <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#og-nav-bg)" />
+          <rect x="6.75" y="6.75" width="114.5" height="114.5" rx="27.25" fill="none" stroke="url(#og-nav-rim)" stroke-width="1.5" />
+          <circle cx="32" cy="96" r="24" fill="url(#og-nav-glow-coral)" />
+          <circle cx="64" cy="64" r="26" fill="url(#og-nav-glow-amber)" />
+          <circle cx="96" cy="32" r="24" fill="url(#og-nav-glow-gold)" />
+          <g fill="url(#og-nav-tile-muted)" stroke="#dbeafe" stroke-opacity="0.32" stroke-width="1">
+            <rect x="20" y="20" width="24" height="24" rx="5.5" />
+            <rect x="52" y="20" width="24" height="24" rx="5.5" />
+            <rect x="20" y="52" width="24" height="24" rx="5.5" />
+            <rect x="84" y="52" width="24" height="24" rx="5.5" />
+            <rect x="52" y="84" width="24" height="24" rx="5.5" />
+            <rect x="84" y="84" width="24" height="24" rx="5.5" />
+          </g>
+          <g stroke="#fef3c7" stroke-opacity="0.58" stroke-width="1.2">
+            <rect x="20" y="84" width="24" height="24" rx="5.5" fill="url(#og-nav-tile-coral)" />
+            <rect x="52" y="52" width="24" height="24" rx="5.5" fill="url(#og-nav-tile-amber)" />
+            <rect x="84" y="20" width="24" height="24" rx="5.5" fill="url(#og-nav-tile-gold)" />
+          </g>
+        </svg>
+        <span>OpenGrid</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#matrix">Compatibility</a>
+        <a href="#comparison">Comparison</a>
+        <a href="#corpus">Corpus &amp; Tests</a>
+        <a href="#developer">CLI &amp; Go SDK</a>
+        <a href="#install">Install</a>
+        <a class="nav-cta" href="compatibility.json">compatibility.json</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="container">
+        <div class="hero-card">
+          <div class="sheet-chrome">
+            <span class="sheet-chrome-cell">
+              <span class="cell-ref">A1</span>
+              <span>=COMPATIBILITY("OpenGrid", "corpus_roundtrip_test.go")</span>
+            </span>
+            <span>MIT License · Pure-Go Core · Wails v2 Desktop</span>
+          </div>
+          <div class="hero-body">
+            <span class="eyebrow">Test-Backed Compatibility Report</span>
+            <h1>Honest Spreadsheet Compatibility, Open Engine.</h1>
+            <p class="hero-lead">
+              OpenGrid is a local-first desktop spreadsheet editor (Go, Wails v2, HTML5 Canvas), headless CLI
+              (<code>opengrid-cli</code>), and pure-Go SDK (<code>pkg/opengrid</code>) with a <code>1,048,576 &times; 16,384</code>
+              sparse grid. Every status on this page maps directly to implemented code and passing tests — including what
+              is read-only, preserved without execution, or intentionally out of scope.
+            </p>
+            <div class="hero-actions">
+              <a class="btn btn-primary" href="#matrix">Browse Compatibility Matrix</a>
+              <a class="btn btn-secondary" href="#comparison">Read Honest Comparison</a>
+              <a class="btn btn-secondary" href="#install">Install / Build</a>
+            </div>
+            <div class="summary-strip" aria-label="Compatibility summary counts">
+              <div class="summary-box">
+                <div class="summary-count">21</div>
+                <div class="summary-label">Full — Tested end-to-end</div>
+              </div>
+              <div class="summary-box">
+                <div class="summary-count">9</div>
+                <div class="summary-label">Partial — Explicit boundaries</div>
+              </div>
+              <div class="summary-box">
+                <div class="summary-count">3</div>
+                <div class="summary-label">Preserved — Passthrough only</div>
+              </div>
+              <div class="summary-box">
+                <div class="summary-count">2</div>
+                <div class="summary-label">Unsupported — Out of scope</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="matrix" aria-labelledby="matrix-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 id="matrix-heading">Compatibility Matrix</h2>
+          <p>
+            Every row cites exact source files and Go tests in the repository. See
+            <a href="compatibility.json"><code>compatibility.json</code></a> for the machine-readable schema.
+          </p>
+        </div>
+
+        <div class="legend-grid" aria-label="Status definitions">
+          <div class="legend-card">
+            <span class="status-badge status-full">Full</span>
+            <p>Implemented interactively or in core I/O and verified by automated roundtrip or parity tests.</p>
+          </div>
+          <div class="legend-card">
+            <span class="status-badge status-partial">Partial</span>
+            <p>Supported with explicit constraints such as read-only import, export-only output, or opt-in host runtime.</p>
+          </div>
+          <div class="legend-card">
+            <span class="status-badge status-preserved">Preserved</span>
+            <p>Archive parts are retained byte-for-byte on <code>.xlsx</code>/<code>.xlsm</code> save without execution or editing.</p>
+          </div>
+          <div class="legend-card">
+            <span class="status-badge status-unsupported">Unsupported</span>
+            <p>Explicitly out of scope; OpenGrid does not parse, render, or execute the feature.</p>
+          </div>
+        </div>
+
+        <div class="filter-bar" aria-label="Compatibility filters">
+          <div class="filter-controls" role="group" aria-label="Filter by status">
+            <button type="button" class="filter-btn is-active" data-status="all" aria-pressed="true">All (35)</button>
+            <button type="button" class="filter-btn" data-status="full" aria-pressed="false">Full (21)</button>
+            <button type="button" class="filter-btn" data-status="partial" aria-pressed="false">Partial (9)</button>
+            <button type="button" class="filter-btn" data-status="preserved" aria-pressed="false">Preserved (3)</button>
+            <button type="button" class="filter-btn" data-status="unsupported" aria-pressed="false">Unsupported (2)</button>
+          </div>
+          <div class="filter-controls">
+            <label for="category-filter" class="filter-meta">Category:</label>
+            <select id="category-filter" class="filter-select">
+              <option value="all">All categories</option>
+              <option value="file-formats">File Formats</option>
+              <option value="calc-engine">Calc Engine &amp; Formulas</option>
+              <option value="formatting-print">Formatting &amp; Print</option>
+              <option value="charts-pivots-bi">Charts, Pivot Tables &amp; BI</option>
+              <option value="automation-devtools">Automation &amp; Developer Tools</option>
+              <option value="preserved-out-of-scope">Explicitly Preserved / Out of Scope</option>
+            </select>
+            <span id="filter-count" class="filter-meta" aria-live="polite">Showing 35 of 35</span>
+          </div>
+        </div>
+
+        <div class="table-wrap matrix-wrap">
+          <table class="sheet-table" id="compatibility-table">
+            <thead>
+              <tr>
+                <th scope="col"><span class="col-idx">A</span>Feature</th>
+                <th scope="col"><span class="col-idx">B</span>Status</th>
+                <th scope="col"><span class="col-idx">C</span>Honest Behavior &amp; Scope Notes</th>
+                <th scope="col"><span class="col-idx">D</span>Code &amp; Test Evidence</th>
+              </tr>
+            </thead>
+            <tbody>
+              <!-- 1. File Formats -->
+              <tr class="category-row" data-category="file-formats">
+                <td colspan="4">
+                  File Formats
+                  <span class="category-desc">Spreadsheet, tabular, columnar, and document import/export support.</span>
+                </td>
+              </tr>
+              <tr class="matrix-row" data-category="file-formats" data-status="full">
+                <td class="feature-title">.xlsx (OOXML Workbook)</td>
+                <td><span class="status-badge status-full">Full</span></td>
+                <td>Atomic read/write with streaming fast reader, StreamWriter for large sheets, password-encrypted <code>.xlsx</code>, cached formula values, and <code>_xlfn.</code> roundtrip.</td>
+                <td><div class="evidence-list"><span class="evidence-chip">corpus_roundtrip_test.go</span><span class="evidence-chip">TestWave8_CompatibilityCorpusRoundTrip</span><span class="evidence-chip">xlsxio_test.go</span><span class="evidence-chip">compat_test.go</span><span class="evidence-chip">fast_read.go</span><span class="evidence-chip">stream_test.go</span></div></td>
+              </tr>
+              <tr class="matrix-row" data-category="file-formats" data-status="preserved">
+                <td class="feature-title">.xlsm (Macro-Enabled OOXML)</td>
+                <td><span class="status-badge status-preserved">Preserved</span></td>
+                <td>Opens <code>.xlsm</code> files, edits cells and sheets, and saves <code>.xlsm</code> while preserving <code>xl/vbaProject.bin</code>, <code>xl/vbaData.xml</code>, content types, and relationships byte-for-byte without executing VBA.</td>
+                <td><div class="evidence-list"><span class="evidence-chip">corpus_roundtrip_test.go</span><span class="evidence-chip">TestWave8_XLSMMacroAndUnknownPartsPassThrough</span><span class="evidence-chip">passthrough.go</span></div></td>
+              </tr>
+              <tr class="matrix-row" data-category="file-formats" data-status="partial">
+                <td class="feature-title">.xls (Legacy BIFF8 / OLE2)</td>
+                <td><span class="status-badge status-partial">Partial</span></td>
+                <td>Read-only BIFF8 import (codepages including CP1251, SST shared strings, numeric/RK/bool/error/formula cached values, merged cells, and row/col metadata). No <code>.xls</code> write export.</td>
+                <td><div class="evidence-list"><span class="evidence-chip">xlsio.go</span><span class="evidence-chip">xlsio_test.go</span><span class="evidence-chip">TestReadBytes_SyntheticBIFF8Stream</span></div></td>
+              </tr>
+              <tr class="matrix-row" data-category="file-formats" data-status="partial">
+                <td class="feature-title">.ods (OpenDocument 1.2/1.3)</td>
+                <td><span class="status-badge status-partial">Partial</span></td>
+                <td>Read/write for sheet values, formulas, styles, comments, and merged cells. OOXML-only structures such as pivot caches, threaded comments, and charts are not serialized to <code>.ods</code>.</td>
+                <td><div class="evidence-list"><span class="evidence-chip">odsio.go</span><span class="evidence-chip">odsio_test.go</span><span class="evidence-chip">TestODS_WriteAndReadRoundtrip</span></div></td>
+              </tr>
+              <tr class="matrix-row" data-category="file-formats" data-status="full">
+                <td class="feature-title">.csv / .tsv (Delimited Text)</td>
+                <td><span class="status-badge status-full">Full</span></td>
+                <td>Read/write with automatic delimiter detection, UTF-8 / Windows-1251 / CP866 encoding detection, import wizard, and streaming BigDataTable ingestion.</td>
+                <td><div class="evidence-list"><span class="evidence-chip">csvio.go</span><span class="evidence-chip">csvio_test.go</span><span class="evidence-chip">wizard.go</span><span class="evidence-chip">wizard_test.go</span></div></td>
+              </tr>
+              <tr class="matrix-row" data-category="file-formats" data-status="partial">
+                <td class="feature-title">.parquet (Apache Parquet)</td>
+                <td><span class="status-badge status-partial">Partial</span></td>
+                <td>Pure-Go <code>parquet-go</code> import into standard worksheets and streaming read-only BigDataTable (beyond 1,048,576 rows). No Parquet write export.</td>
+                <td><div class="evidence-list"><span class="evidence-chip">parquet.go</span><span class="evidence-chip">parquet_test.go</span><span class="evidence-chip">bigdata.go</span><span class="evidence-chip">bigdata_test.go</span></div></td>
+              </tr>
+              <tr class="matrix-row" data-category="file-formats" data-status="partial">
+                <td class="feature-title">.pdf (Document Export)</td>
+                <td><span class="status-badge status-partial">Partial</span></td>
+                <td>Export-only: desktop print-ready HTML layout (<code>printio.go</code>) and headless <code>opengrid-cli convert</code> to PDF 1.4. No PDF import.</td>
+                <td><div class="evidence-list"><span class="evidence-chip">printio.go</span><span class="evidence-chip">printio_test.go</span><span class="evidence-chip">cmd/opengrid-cli/main.go</span><span class="evidence-chip">cmd/opengrid-cli/main_test.go</span></div></td>
+              </tr>
+
+              <!-- 2. Calc Engine & Formulas -->
+              <tr class="category-row" data-category="calc-engine">
+                <td colspan="4">
+                  Calc Engine &amp; Formulas
+                  <span class="category-desc">Dependency graph evaluation, array spilling, modern functions, and optimization.</span>
+                </td>
+              </tr>
+              <tr class="matrix-row" data-category="calc-engine" data-status="full">
+                <td class="feature-title">Dependency DAG &amp; Level-Parallel Recalc</td>
+                <td><span class="status-badge status-full">Full</span></td>
+                <td>AST caching, chunk-indexed range subscriptions, incremental level-parallel recalculation, cycle detection (<code>#CYCLE!</code>), and structural reference rewriting on row/col/sheet edits.</td>
+                <td><div class="evidence-list"><span class="evidence-chip">engine.go</span><span class="evidence-chip">engine_test.go</span><span class="evidence-chip">structural.go</span></div></td>
+              </tr>
+              <tr class="matrix-row" data-category="calc-engine" data-status="full">
+                <td class="feature-title">Dynamic Array Spill &amp; XLDAPR Metadata</td>
+                <td><span class="status-badge status-full">Full</span></td>
+                <td>Spills dynamic array results with <code>#SPILL!</code> collision detection that preserves existing user cells, plus <code>cm="1"</code> and <code>xl/metadata.xml</code> (<code>XLDAPR</code>) OOXML roundtrip.</td>
+                <td><div class="evidence-list"><span class="evidence-chip">dynarray.go</span><span class="evidence-chip">dynarray_test.go</span><span class="evidence-chip">TestExcel365DynamicArraysFullRoundTripNoSpill</span><span class="evidence-chip">excel_parity_test.go</span></div></td>
+              </tr>
+              <tr class="matrix-row" data-category="calc-engine" data-status="full">
+                <td class="feature-title">Iterative Calculation Mode</td>
+                <td><span class="status-badge status-full">Full</span></td>
+                <td>Configurable iterative recalculation (<code>Iterative</code>, <code>MaxIter</code>) in the DAG engine for intentional circular financial models.</td>
+                <td><div class="evidence-list"><span class="evidence-chip">engine.go</span><span class="evidence-chip">engine_test.go</span></div></td>
+              </tr>
+              <tr class="matrix-row" data-category="calc-engine" data-status="full">
+                <td class="feature-title">LET, LAMBDA &amp; Higher-Order Functions</td>
+                <td><span class="status-badge status-full">Full</span></td>
+                <td>Lexical <code>LET</code> bindings, inline <code>LAMBDA</code>, <code>MAP</code>, <code>REDUCE</code>, <code>SCAN</code>, array shaping (<code>VSTACK</code>, <code>HSTACK</code>, <code>TAKE</code>, <code>DROP</code>, <code>TOCOL</code>, <code>CHOOSECOLS</code>), <code>REGEX*</code>, and <code>ODDF*</code>/<code>ODDL*</code> bond functions.</td>
+                <td><div class="evidence-list"><span class="evidence-chip">advanced.go</span><span class="evidence-chip">excel365_wave5.go</span><span class="evidence-chip">odd_bonds.go</span><span class="evidence-chip">odd_bonds_test.go</span><span class="evidence-chip">excel_parity_test.go</span></div></td>
+              </tr>
+              <tr class="matrix-row" data-category="calc-engine" data-status="full">
+                <td class="feature-title">_xlfn. Prefixing &amp; Cached Formula Values</td>
+                <td><span class="status-badge status-full">Full</span></td>
+                <td>Strips <code>_xlfn.</code> / <code>_xlfn._xlws.</code> on import, restores <code>_xlfn.</code> on <code>.xlsx</code> export for post-2010 functions, and writes cached results for external readers.</td>
+                <td><div class="evidence-list"><span class="evidence-chip">xlfn.go</span><span class="evidence-chip">xlfn_coverage_test.go</span><span class="evidence-chip">compat_test.go</span><span class="evidence-chip">round2_compat_test.go</span></div></td>
+              </tr>
+              <tr class="matrix-row" data-category="calc-engine" data-status="partial">
+                <td class="feature-title">Opt-In Local =PY() Formula</td>
+                <td><span class="status-badge status-partial">Partial</span></td>
+                <td>Executes isolated local <code>python3 -I -S</code> expressions with a 3s timeout and 16 MiB stdout cap (<code>AllowLocalPython</code>). Disabled by default and requires <code>python3</code> on the host.</td>
+                <td><div class="evidence-list"><span class="evidence-chip">py_func.go</span><span class="evidence-chip">py_func_test.go</span></div></td>
+              </tr>
+              <tr class="matrix-row" data-category="calc-engine" data-status="full">
+                <td class="feature-title">Simplex LP &amp; Nonlinear Solver</td>
+                <td><span class="status-badge status-full">Full</span></td>
+                <td>Two-phase Simplex linear solver, constrained nonlinear optimization, binary/integer knapsack solving, and Goal Seek.</td>
+                <td><div class="evidence-list"><span class="evidence-chip">solver.go</span><span class="evidence-chip">simplex.go</span><span class="evidence-chip">nonlinear.go</span><span class="evidence-chip">solver_test.go</span></div></td>
+              </tr>
+
+              <!-- 3. Formatting & Print -->
+              <tr class="category-row" data-category="formatting-print">
+                <td colspan="4">
+                  Formatting &amp; Print
+                  <span class="category-desc">Cell styles, accounting formatting, conditional rules, sheet layout, and comments.</span>
+                </td>
+              </tr>
+              <tr class="matrix-row" data-category="formatting-print" data-status="full">
+                <td class="feature-title">Fonts, Fills, Alignment, Themes &amp; Cell Styles</td>
+                <td><span class="status-badge status-full">Full</span></td>
+                <td>Deduplicated style store, theme color palette roundtrip, text rotation, wrapping, rich-text runs, and custom <code>&lt;cellStyles&gt;</code>/<code>&lt;cellStyleXfs&gt;</code> gallery roundtrip.</td>
+                <td><div class="evidence-list"><span class="evidence-chip">corpus_roundtrip_test.go</span><span class="evidence-chip">theme_export.go</span><span class="evidence-chip">theme_export_test.go</span><span class="evidence-chip">cellstyles_xml.go</span><span class="evidence-chip">cellstyles_xml_test.go</span><span class="evidence-chip">richtext.go</span></div></td>
+              </tr>
+              <tr class="matrix-row" data-category="formatting-print" data-status="full">
+                <td class="feature-title">Accounting Format &amp; Double Accounting Underline</td>
+                <td><span class="status-badge status-full">Full</span></td>
+                <td>Edge-pinned currency signs, <code>*</code> repeat-fill padding, zero dashes, <code>_(</code> / <code>_)</code> padding, built-in formats 5..8 and 37..44, and <code>doubleAccounting</code> underline roundtrip.</td>
+                <td><div class="evidence-list"><span class="evidence-chip">numfmt.go</span><span class="evidence-chip">accounting_test.go</span><span class="evidence-chip">underline.go</span><span class="evidence-chip">corpus_roundtrip_test.go</span></div></td>
+              </tr>
+              <tr class="matrix-row" data-category="formatting-print" data-status="full">
+                <td class="feature-title">Conditional Formatting &amp; Rules Manager</td>
+                <td><span class="status-badge status-full">Full</span></td>
+                <td>Color scales, data bars, icon sets, top/bottom N and N%, above/below average, date rules, formula rules, rule priority, Stop If True, and <code>&lt;dxfs&gt;</code> OOXML roundtrip.</td>
+                <td><div class="evidence-list"><span class="evidence-chip">condfmt.go</span><span class="evidence-chip">condfmt_wave12.go</span><span class="evidence-chip">condfmt_wave12_test.go</span><span class="evidence-chip">condfmt_xml.go</span><span class="evidence-chip">condfmt_xml_test.go</span></div></td>
+              </tr>
+              <tr class="matrix-row" data-category="formatting-print" data-status="full">
+                <td class="feature-title">Merges, Freeze Panes, Hidden Rows/Cols &amp; Named Ranges</td>
+                <td><span class="status-badge status-full">Full</span></td>
+                <td>Double roundtrip verified for merged cells, freeze panes, hidden rows/columns, outline groups, sheet/workbook protection, and cross-sheet defined names.</td>
+                <td><div class="evidence-list"><span class="evidence-chip">corpus_roundtrip_test.go</span><span class="evidence-chip">TestWave8_CompatibilityCorpusRoundTrip</span><span class="evidence-chip">outline.go</span><span class="evidence-chip">outline_test.go</span></div></td>
+              </tr>
+              <tr class="matrix-row" data-category="formatting-print" data-status="full">
+                <td class="feature-title">Page Setup, Breaks &amp; Print Layout</td>
+                <td><span class="status-badge status-full">Full</span></td>
+                <td>Paper size, orientation, fit-to-page/scale, margins, print area/titles, manual row/col breaks, headers/footers, gridlines, and subtotal-per-page print HTML.</td>
+                <td><div class="evidence-list"><span class="evidence-chip">pagesetup.go</span><span class="evidence-chip">pagesetup_test.go</span><span class="evidence-chip">corpus_roundtrip_test.go</span><span class="evidence-chip">printio.go</span><span class="evidence-chip">printio_subtotals_test.go</span></div></td>
+              </tr>
+              <tr class="matrix-row" data-category="formatting-print" data-status="full">
+                <td class="feature-title">Legacy Notes &amp; Threaded Comments</td>
+                <td><span class="status-badge status-full">Full</span></td>
+                <td>Supports classic cell notes alongside <code>xl/threadedComments/*</code> and <code>xl/persons/person.xml</code> (replies, resolved status, author metadata) roundtrip.</td>
+                <td><div class="evidence-list"><span class="evidence-chip">corpus_roundtrip_test.go</span><span class="evidence-chip">threaded_comments.go</span><span class="evidence-chip">threaded_comments_test.go</span></div></td>
+              </tr>
+
+              <!-- 4. Charts, Pivot Tables & BI -->
+              <tr class="category-row" data-category="charts-pivots-bi">
+                <td colspan="4">
+                  Charts, Pivot Tables &amp; BI
+                  <span class="category-desc">Data visualization, pivot aggregation, SQL querying, ETL pipelines, and big-data sheets.</span>
+                </td>
+              </tr>
+              <tr class="matrix-row" data-category="charts-pivots-bi" data-status="partial">
+                <td class="feature-title">Native 2D Charts &amp; Sparklines</td>
+                <td><span class="status-badge status-partial">Partial</span></td>
+                <td>Column, Stacked Column, Bar, Stacked Bar, Line, Area, Pie, Doughnut, Scatter, Combo/extended metadata, and <code>x14</code> Sparklines roundtrip in <code>.xlsx</code> and render as SVG. 3D charts are not rendered.</td>
+                <td><div class="evidence-list"><span class="evidence-chip">objects.go</span><span class="evidence-chip">objects_xml.go</span><span class="evidence-chip">objects_roundtrip_test.go</span><span class="evidence-chip">TestInsertObjectsRoundTrip</span></div></td>
+              </tr>
+              <tr class="matrix-row" data-category="charts-pivots-bi" data-status="full">
+                <td class="feature-title">Pivot Tables v3 &amp; OOXML Cache Roundtrip</td>
+                <td><span class="status-badge status-full">Full</span></td>
+                <td>Multiple value fields, multi-level row/column groups, calculated fields, value sorting, double-click drill-down sheets, table refresh, and <code>pivotTableDefinition</code>/<code>pivotCacheDefinition</code> roundtrip.</td>
+                <td><div class="evidence-list"><span class="evidence-chip">pivot.go</span><span class="evidence-chip">pivot_v3_test.go</span><span class="evidence-chip">pivot_xml.go</span><span class="evidence-chip">pivot_xml_test.go</span></div></td>
+              </tr>
+              <tr class="matrix-row" data-category="charts-pivots-bi" data-status="full">
+                <td class="feature-title">In-Memory SQLite SQL Console</td>
+                <td><span class="status-badge status-full">Full</span></td>
+                <td>Pure-Go <code>modernc.org/sqlite</code> read-only SQL queries across sheets and BigDataTables (<code>JOIN</code>, <code>WITH</code> CTEs, subqueries, <code>GROUP BY</code>, <code>HAVING</code>, multi-key <code>ORDER BY</code>, strict column errors).</td>
+                <td><div class="evidence-list"><span class="evidence-chip">sqlquery.go</span><span class="evidence-chip">sqlquery_sqlite_test.go</span><span class="evidence-chip">round3_pivot_sql_test.go</span></div></td>
+              </tr>
+              <tr class="matrix-row" data-category="charts-pivots-bi" data-status="full">
+                <td class="feature-title">Step-Based Query Pipeline (ETL)</td>
+                <td><span class="status-badge status-full">Full</span></td>
+                <td>Recorded source &rarr; filter &rarr; join &rarr; group &rarr; column types / unpivot / computed column / dedup / sort pipelines stored in <code>customXml/opengrid_queries.xml</code> with Refresh.</td>
+                <td><div class="evidence-list"><span class="evidence-chip">query_pipeline.go</span><span class="evidence-chip">query_pipeline_test.go</span><span class="evidence-chip">queries_xml.go</span><span class="evidence-chip">queries_xml_test.go</span></div></td>
+              </tr>
+              <tr class="matrix-row" data-category="charts-pivots-bi" data-status="partial">
+                <td class="feature-title">Big-Data Read-Only Columnar Mode (10M+ Rows)</td>
+                <td><span class="status-badge status-partial">Partial</span></td>
+                <td>Separate read-only columnar <code>BigDataTable</code> for CSV/Parquet datasets beyond the 1,048,576-row limit with viewport streaming, filtering, pivot aggregation, and SQL. Read-only; no cell formulas.</td>
+                <td><div class="evidence-list"><span class="evidence-chip">bigdata.go</span><span class="evidence-chip">bigdata_test.go</span><span class="evidence-chip">TestBigData_ExceedsExcelRowLimit_1200000Rows</span><span class="evidence-chip">sqlquery_sqlite_test.go</span></div></td>
+              </tr>
+              <tr class="matrix-row" data-category="charts-pivots-bi" data-status="full">
+                <td class="feature-title">Dashboard Canvas &amp; KPI Cards</td>
+                <td><span class="status-badge status-full">Full</span></td>
+                <td>Dedicated <code>IsDashboard</code> sheet canvas with pinned <code>KPICardSpec</code> cards (value, delta, sparkline), 1-page print layout, and <code>customXml/opengrid_dashboard.xml</code> roundtrip.</td>
+                <td><div class="evidence-list"><span class="evidence-chip">dashboard.go</span><span class="evidence-chip">dashboard_xml.go</span><span class="evidence-chip">dashboard_xml_test.go</span></div></td>
+              </tr>
+              <tr class="matrix-row" data-category="charts-pivots-bi" data-status="partial">
+                <td class="feature-title">Database Connectors</td>
+                <td><span class="status-badge status-partial">Partial</span></td>
+                <td>Query and refresh data from PostgreSQL, MySQL, SQLite, ClickHouse (HTTP), and MS SQL. Connection metadata saves in <code>customXml/opengrid_dbconns.xml</code> without writing passwords to disk (session cache only).</td>
+                <td><div class="evidence-list"><span class="evidence-chip">dbio.go</span><span class="evidence-chip">dbio_test.go</span><span class="evidence-chip">dbconn_xml.go</span><span class="evidence-chip">dbconn_xml_test.go</span></div></td>
+              </tr>
+
+              <!-- 5. Automation & Developer Tools -->
+              <tr class="category-row" data-category="automation-devtools">
+                <td colspan="4">
+                  Automation &amp; Developer Tools
+                  <span class="category-desc">Sandboxed scripting, macro recording, headless CLI, and pure-Go embedding.</span>
+                </td>
+              </tr>
+              <tr class="matrix-row" data-category="automation-devtools" data-status="full">
+                <td class="feature-title">Starlark Sandboxed Macros &amp; Macro Recorder</td>
+                <td><span class="status-badge status-full">Full</span></td>
+                <td>Deterministic <code>go.starlark.net</code> sandbox (<code>get</code>, <code>set</code>, <code>clear</code>, <code>range</code>, <code>set_style</code>, <code>sheets</code>, <code>add_sheet</code>, <code>log</code>) with 200k-step and 5s limits, 1-step Undo, legacy DSL compatibility, and interactive recorder.</td>
+                <td><div class="evidence-list"><span class="evidence-chip">starlark_macro.go</span><span class="evidence-chip">starlark_macro_test.go</span><span class="evidence-chip">script.go</span></div></td>
+              </tr>
+              <tr class="matrix-row" data-category="automation-devtools" data-status="full">
+                <td class="feature-title">opengrid-cli Headless CLI</td>
+                <td><span class="status-badge status-full">Full</span></td>
+                <td>Zero-GUI CLI supporting <code>convert</code>, <code>calc</code>, and <code>sql</code> subcommands across <code>.xlsx</code>, <code>.csv</code>, <code>.ods</code>, <code>.parquet</code> (input) and <code>.xlsx</code>, <code>.csv</code>, <code>.ods</code>, <code>.pdf</code> (output).</td>
+                <td><div class="evidence-list"><span class="evidence-chip">cmd/opengrid-cli/main.go</span><span class="evidence-chip">cmd/opengrid-cli/main_test.go</span></div></td>
+              </tr>
+              <tr class="matrix-row" data-category="automation-devtools" data-status="full">
+                <td class="feature-title">pkg/opengrid Pure-Go SDK</td>
+                <td><span class="status-badge status-full">Full</span></td>
+                <td>Public Go package wrapping <code>internal/core</code> for programmatic workbook creation, <code>.xlsx</code>/<code>.csv</code>/<code>.parquet</code> I/O, formula recalculation, undo/redo, SQL queries, and Starlark macros.</td>
+                <td><div class="evidence-list"><span class="evidence-chip">pkg/opengrid/opengrid.go</span><span class="evidence-chip">pkg/opengrid/example_test.go</span></div></td>
+              </tr>
+
+              <!-- 6. Explicitly Preserved / Out of Scope -->
+              <tr class="category-row" data-category="preserved-out-of-scope">
+                <td colspan="4">
+                  Explicitly Preserved / Out of Scope
+                  <span class="category-desc">Features intentionally kept untouched on save or excluded from OpenGrid.</span>
+                </td>
+              </tr>
+              <tr class="matrix-row" data-category="preserved-out-of-scope" data-status="preserved">
+                <td class="feature-title">VBA Macro Execution (.xlsm)</td>
+                <td><span class="status-badge status-preserved">Preserved</span></td>
+                <td>VBA projects (<code>xl/vbaProject.bin</code>, <code>xl/vbaData.xml</code>) are never executed and are preserved byte-for-byte on save. Use Starlark macros, <code>opengrid-cli</code>, or <code>pkg/opengrid</code> for automation.</td>
+                <td><div class="evidence-list"><span class="evidence-chip">corpus_roundtrip_test.go</span><span class="evidence-chip">TestWave8_XLSMMacroAndUnknownPartsPassThrough</span><span class="evidence-chip">passthrough.go</span></div></td>
+              </tr>
+              <tr class="matrix-row" data-category="preserved-out-of-scope" data-status="preserved">
+                <td class="feature-title">External Links, Custom XML &amp; Third-Party OLE / ActiveX Parts</td>
+                <td><span class="status-badge status-preserved">Preserved</span></td>
+                <td>OpenGrid embedded objects (<code>Insert → Object</code>) store files in <code>xl/embeddings/*</code> with OS open and edit sync; unknown third-party <code>customXml/</code>, <code>xl/externalLinks/</code>, <code>xl/ctrlProps/</code>, <code>xl/activeX/</code>, and <code>oleObject</code> binaries pass through byte-for-byte.</td>
+                <td><div class="evidence-list"><span class="evidence-chip">passthrough.go</span><span class="evidence-chip">rich_objects_xml.go</span><span class="evidence-chip">corpus_roundtrip_test.go</span></div></td>
+              </tr>
+              <tr class="matrix-row" data-category="preserved-out-of-scope" data-status="partial">
+                <td class="feature-title">SmartArt Diagrams, OOXML Equations &amp; Screenshot Capture</td>
+                <td><span class="status-badge status-partial">Partial</span></td>
+                <td>LaTeX-to-<code>m:oMath</code> equations, 9 SmartArt layouts across 7 categories with <code>xl/diagrams/*</code> export (plus read-only fallback for unknown Excel diagrams), and region/window screenshot capture are implemented; 3D charts remain unsupported.</td>
+                <td><div class="evidence-list"><span class="evidence-chip">rich_objects_xml.go</span><span class="evidence-chip">rich_objects_xml_test.go</span><span class="evidence-chip">binding_rich_objects.go</span><span class="evidence-chip">binding_screenshot.go</span><span class="evidence-chip">RichObjectsOverlay.test.ts</span></div></td>
+              </tr>
+              <tr class="matrix-row" data-category="preserved-out-of-scope" data-status="unsupported">
+                <td class="feature-title">Real-Time Multi-User Co-Authoring</td>
+                <td><span class="status-badge status-unsupported">Unsupported</span></td>
+                <td>OpenGrid is a local-first single-user desktop, CLI, and Go library engine with no cloud sync or live multiplayer editing.</td>
+                <td><div class="evidence-list"><span class="evidence-chip">README.md</span><span class="evidence-chip">cmd/opengrid/main.go</span></div></td>
+              </tr>
+              <tr class="matrix-row" data-category="preserved-out-of-scope" data-status="unsupported">
+                <td class="feature-title">Built-In AI Assistant &amp; Cloud Telemetry</td>
+                <td><span class="status-badge status-unsupported">Unsupported</span></td>
+                <td>Explicitly out of scope. Crash and file-issue diagnostics are strictly manual and opt-in with automatic home-directory redaction and zero cell/formula payload.</td>
+                <td><div class="evidence-list"><span class="evidence-chip">docs/NEXT_TASKS.md</span></div></td>
+              </tr>
+            </tbody>
+          </table>
+          <div id="matrix-empty" class="empty-state is-hidden">
+            No compatibility rows match the selected filter.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="comparison" aria-labelledby="comparison-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 id="comparison-heading">Honest Comparison</h2>
+          <p>
+            How OpenGrid stacks up against Traditional Desktop Spreadsheets, LibreOffice Calc, and Web Spreadsheets —
+            highlighting genuine engineering strengths alongside explicit trade-offs.
+          </p>
+        </div>
+
+        <div class="table-wrap">
+          <table class="sheet-table">
+            <thead>
+              <tr>
+                <th scope="col"><span class="col-idx">A</span>Capability</th>
+                <th scope="col" class="cmp-opengrid"><span class="col-idx">B</span>OpenGrid</th>
+                <th scope="col"><span class="col-idx">C</span>Traditional Desktop Spreadsheets</th>
+                <th scope="col"><span class="col-idx">D</span>LibreOffice Calc</th>
+                <th scope="col"><span class="col-idx">E</span>Web Spreadsheets</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="feature-title">Runtime &amp; Footprint</td>
+                <td class="cmp-opengrid"><span class="cmp-good">Single native binary</span> (Go + Wails v2 + Canvas); zero runtime dependencies.</td>
+                <td>Heavy proprietary desktop suite install.</td>
+                <td>Large C++ office suite install.</td>
+                <td>Browser tab + cloud service backend.</td>
+              </tr>
+              <tr>
+                <td class="feature-title">Privacy &amp; Offline Operation</td>
+                <td class="cmp-opengrid"><span class="cmp-good">100% local &amp; offline</span>; zero telemetry; manual redacted issue reports only.</td>
+                <td>Offline capable; cloud accounts &amp; telemetry often integrated.</td>
+                <td>100% local &amp; offline.</td>
+                <td>Cloud-hosted by default; offline mode limited.</td>
+              </tr>
+              <tr>
+                <td class="feature-title">SQL, Parquet &amp; 10M+ Row Big-Data</td>
+                <td class="cmp-opengrid"><span class="cmp-good">Built-in SQLite SQL</span>, pure-Go Parquet (no DuckDB needed), step ETL pipeline, &amp; <span class="cmp-tradeoff">read-only 10M+ columnar sheets</span>.</td>
+                <td>1,048,576-row grid limit; external add-ins/query engines required for Parquet/SQL.</td>
+                <td>1,048,576-row limit (16M experimental); no native Parquet or in-sheet SQL console.</td>
+                <td>Strict browser memory / cell limits; server connectors vary.</td>
+              </tr>
+              <tr>
+                <td class="feature-title">Automation, CLI &amp; Embedding</td>
+                <td class="cmp-opengrid"><span class="cmp-good">Sandboxed Starlark macros</span> (1-step Undo) + <code>opengrid-cli</code> + <code>pkg/opengrid</code> Go SDK.</td>
+                <td>VBA / vendor script APIs; no lightweight embeddable Go SDK or headless Unix CLI.</td>
+                <td>Basic / Python macros + <code>soffice --headless</code> conversion.</td>
+                <td>Cloud JavaScript macros + REST APIs; requires network/auth.</td>
+              </tr>
+              <tr>
+                <td class="feature-title">VBA Macro Execution</td>
+                <td class="cmp-opengrid"><span class="cmp-tradeoff">Not executed</span> — preserved byte-for-byte inside <code>.xlsm</code> so files roundtrip safely.</td>
+                <td>Full native VBA execution.</td>
+                <td>Partial VBA compatibility layer.</td>
+                <td>Not supported.</td>
+              </tr>
+              <tr>
+                <td class="feature-title">Real-Time Multiplayer</td>
+                <td class="cmp-opengrid"><span class="cmp-no">Not supported</span> — single-user local files.</td>
+                <td>Available via cloud storage subscriptions.</td>
+                <td>Limited / external via Collabora Online.</td>
+                <td><span class="cmp-good">Best-in-class live co-authoring</span>.</td>
+              </tr>
+              <tr>
+                <td class="feature-title">SmartArt, Equations &amp; 3D Charts</td>
+                <td class="cmp-opengrid"><span class="cmp-tradeoff">Partial</span> — LaTeX/<code>m:oMath</code> equations, 9 SmartArt layouts (plus read-only Excel cache fallback), screenshots &amp; embedded objects; 2D SVG charts only.</td>
+                <td>Full native rendering &amp; editing.</td>
+                <td>Supported with varying OOXML fidelity.</td>
+                <td>Basic 2D/selected charts; limited SmartArt/OLE.</td>
+              </tr>
+              <tr>
+                <td class="feature-title">License</td>
+                <td class="cmp-opengrid"><span class="cmp-good">MIT Open Source</span></td>
+                <td>Commercial / subscription</td>
+                <td>MPL-2.0 Open Source</td>
+                <td>Proprietary SaaS</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="corpus" aria-labelledby="corpus-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 id="corpus-heading">How Compatibility Is Verified</h2>
+          <p>
+            Instead of marketing percentages, OpenGrid gates every claim on automated Go tests in
+            <code>internal/core</code>.
+          </p>
+        </div>
+
+        <div class="cards-2">
+          <div class="info-card">
+            <h3>Double Roundtrip Corpus</h3>
+            <p>
+              <code>TestWave8_CompatibilityCorpusRoundTrip</code> in
+              <code>internal/core/io/xlsxio/corpus_roundtrip_test.go</code> writes, opens, recalculates, re-saves, and
+              reopens a multi-sheet workbook to prove zero drift across two consecutive cycles.
+            </p>
+            <ul>
+              <li>Cross-sheet formulas, defined names, and leading-zero text formats (<code>@</code>).</li>
+              <li>Fonts, <code>doubleAccounting</code> underline, fills, alignment, and integral theme colors.</li>
+              <li>Cell comments, freeze panes, hidden rows/columns, merged ranges, page setup, breaks, and grouped shapes.</li>
+              <li><code>TestWave8_XLSMMacroAndUnknownPartsPassThrough</code> asserts byte-for-byte retention of <code>xl/vbaProject.bin</code>, <code>customXml/</code>, and <code>xl/externalLinks/</code>.</li>
+            </ul>
+          </div>
+          <div class="info-card">
+            <h3>Specialized Feature Suites</h3>
+            <p>
+              Complex OOXML subsystems and analytical engines carry dedicated package test suites:
+            </p>
+            <ul>
+              <li><code>dynarray_test.go</code> — Dynamic array <code>cm="1"</code> / <code>xl/metadata.xml</code> (<code>XLDAPR</code>) roundtrip without <code>#SPILL!</code>.</li>
+              <li><code>pivot_xml_test.go</code> &amp; <code>pivot_v3_test.go</code> — Pivot caches, multi-level groups, calculated fields, and drill-down.</li>
+              <li><code>threaded_comments_test.go</code> — <code>xl/threadedComments/*</code> and <code>xl/persons/person.xml</code> replies &amp; resolution.</li>
+              <li><code>starlark_macro_test.go</code> — Sandbox limits, sheet protection enforcement, and atomic rollback on timeout.</li>
+              <li><code>sqlquery_sqlite_test.go</code> &amp; <code>bigdata_test.go</code> — SQLite CTE/JOIN queries and 1.2M+ row columnar datasets.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="developer" aria-labelledby="developer-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 id="developer-heading">Headless CLI &amp; Pure-Go SDK</h2>
+          <p>
+            Use the exact same calculation, OOXML, SQL, and Parquet engine outside the desktop GUI.
+          </p>
+        </div>
+
+        <div class="cards-2">
+          <div class="info-card">
+            <h3>opengrid-cli</h3>
+            <p>Zero-GUI command-line tool from <code>cmd/opengrid-cli</code> for CI pipelines and batch jobs.</p>
+            <pre class="code-block"><code>go build -o opengrid-cli ./cmd/opengrid-cli
+
+# Convert between .xlsx, .csv, .ods, .parquet -&gt; .xlsx, .csv, .ods, .pdf
+opengrid-cli convert input.csv output.xlsx
+
+# Recalculate formulas and inspect a cell or sheet
+opengrid-cli calc model.xlsx --sheet Summary --cell B4
+
+# Query workbook sheets with SQL
+opengrid-cli sql sales.xlsx "SELECT Region, SUM(Amount) AS Total FROM Sheet1 GROUP BY Region"</code></pre>
+          </div>
+          <div class="info-card">
+            <h3>pkg/opengrid Go Library</h3>
+            <p>Embed the pure-Go spreadsheet engine directly in Go services with zero OS/UI dependencies.</p>
+            <pre class="code-block"><code>import "opengrid/pkg/opengrid"
+
+wb := opengrid.New()
+sh := wb.ActiveSheet()
+_ = sh.Set("A1", "10")
+_ = sh.Set("A2", "20")
+_ = sh.Set("A3", "=SUM(A1:A2)")
+wb.Recalc()
+
+total, err := sh.Float("A3") // 30
+_ = wb.SaveXLSX("out.xlsx")</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="install" aria-labelledby="install-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 id="install-heading">Install OpenGrid</h2>
+          <p>
+            Prebuilt native binaries require no Go or Node.js toolchain. Release artifacts are verified against
+            <code>SHA256SUMS</code>.
+          </p>
+        </div>
+
+        <div class="cards-2">
+          <div class="info-card">
+            <h3>macOS &amp; Linux</h3>
+            <p>Installs the desktop app plus <code>opengrid-update</code> and <code>opengrid-uninstall</code>.</p>
+            <pre class="code-block"><code>curl -fsSL https://raw.githubusercontent.com/mrevds/opengrid/main/scripts/install.sh | bash</code></pre>
+          </div>
+          <div class="info-card">
+            <h3>Windows 10/11 (PowerShell)</h3>
+            <p>Downloads and verifies the latest Windows x64 release archive.</p>
+            <pre class="code-block"><code>irm https://raw.githubusercontent.com/mrevds/opengrid/main/scripts/install.ps1 | iex</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>OpenGrid · MIT License · Zero external CDN dependencies</span>
+      <span>
+        Source: <a href="https://github.com/mrevds/opengrid">github.com/mrevds/opengrid</a> ·
+        Data: <a href="compatibility.json">compatibility.json</a>
+      </span>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      document.documentElement.classList.add("js-enabled");
+
+      var buttons = Array.prototype.slice.call(document.querySelectorAll(".filter-btn[data-status]"));
+      var categorySelect = document.getElementById("category-filter");
+      var rows = Array.prototype.slice.call(document.querySelectorAll("#compatibility-table tbody tr.matrix-row"));
+      var categoryRows = Array.prototype.slice.call(document.querySelectorAll("#compatibility-table tbody tr.category-row"));
+      var countEl = document.getElementById("filter-count");
+      var emptyEl = document.getElementById("matrix-empty");
+
+      var activeStatus = "all";
+      var activeCategory = "all";
+
+      function applyFilters() {
+        var visibleTotal = 0;
+        var visibleByCategory = Object.create(null);
+
+        rows.forEach(function (row) {
+          var rowStatus = row.getAttribute("data-status");
+          var rowCat = row.getAttribute("data-category");
+          var matchStatus = activeStatus === "all" || rowStatus === activeStatus;
+          var matchCat = activeCategory === "all" || rowCat === activeCategory;
+          var show = matchStatus && matchCat;
+
+          row.classList.toggle("is-hidden", !show);
+          if (show) {
+            visibleTotal += 1;
+            visibleByCategory[rowCat] = (visibleByCategory[rowCat] || 0) + 1;
+          }
+        });
+
+        categoryRows.forEach(function (catRow) {
+          var cat = catRow.getAttribute("data-category");
+          var showCat = (visibleByCategory[cat] || 0) > 0;
+          catRow.classList.toggle("is-hidden", !showCat);
+        });
+
+        if (countEl) {
+          countEl.textContent = "Showing " + visibleTotal + " of " + rows.length;
+        }
+        if (emptyEl) {
+          emptyEl.classList.toggle("is-hidden", visibleTotal > 0);
+        }
+      }
+
+      buttons.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          activeStatus = btn.getAttribute("data-status") || "all";
+          buttons.forEach(function (other) {
+            var isCurrent = other === btn;
+            other.classList.toggle("is-active", isCurrent);
+            other.setAttribute("aria-pressed", isCurrent ? "true" : "false");
+          });
+          applyFilters();
+        });
+      });
+
+      if (categorySelect) {
+        categorySelect.addEventListener("change", function () {
+          activeCategory = categorySelect.value || "all";
+          applyFilters();
+        });
+      }
+
+      applyFilters();
+    })();
+  </script>
+</body>
+</html>

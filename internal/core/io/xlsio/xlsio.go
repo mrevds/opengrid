@@ -81,7 +81,7 @@ func ReadFile(path string) (*workbook.Workbook, error) {
 // ReadBytes parses a legacy BIFF8 .xls binary (OLE2 compound file or raw BIFF8 stream).
 func ReadBytes(raw []byte) (*workbook.Workbook, error) {
 	if len(raw) < 8 {
-		return nil, fmt.Errorf("xlsio: файл слишком мал для формата .xls")
+		return nil, fmt.Errorf("xlsio: file too small for .xls format")
 	}
 	stream, err := extractWorkbookStream(raw)
 	if err != nil {
@@ -98,23 +98,23 @@ func extractWorkbookStream(raw []byte) ([]byte, error) {
 		if binary.LittleEndian.Uint16(raw[:2]) == recBOF {
 			return raw, nil
 		}
-		return nil, fmt.Errorf("xlsio: неподдерживаемый заголовок файла .xls (ожидается OLE2/BIFF8)")
+		return nil, fmt.Errorf("xlsio: unsupported .xls file header (expected OLE2/BIFF8)")
 	}
 	doc, err := mscfb.New(bytes.NewReader(raw))
 	if err != nil {
-		return nil, fmt.Errorf("xlsio: ошибка чтения контейнера OLE2: %w", err)
+		return nil, fmt.Errorf("xlsio: failed to read OLE2 container: %w", err)
 	}
 	for entry, err := doc.Next(); err == nil; entry, err = doc.Next() {
 		name := strings.ToLower(strings.TrimSpace(entry.Name))
 		if name == "workbook" || name == "book" {
 			data, rErr := io.ReadAll(entry)
 			if rErr != nil {
-				return nil, fmt.Errorf("xlsio: ошибка чтения потока %q: %w", entry.Name, rErr)
+				return nil, fmt.Errorf("xlsio: failed to read stream %q: %w", entry.Name, rErr)
 			}
 			return data, nil
 		}
 	}
-	return nil, fmt.Errorf("xlsio: в файле .xls не найден поток Workbook/Book")
+	return nil, fmt.Errorf("xlsio: Workbook/Book stream not found in .xls file")
 }
 
 func readRecords(stream []byte) []biffRecord {
@@ -139,7 +139,7 @@ func readRecords(stream []byte) []biffRecord {
 func parseBIFF8Stream(stream []byte) (*workbook.Workbook, error) {
 	recs := readRecords(stream)
 	if len(recs) == 0 {
-		return nil, fmt.Errorf("xlsio: пустой поток BIFF8")
+		return nil, fmt.Errorf("xlsio: empty BIFF8 stream")
 	}
 
 	wb := &workbook.Workbook{
@@ -198,7 +198,7 @@ func parseBIFF8Stream(stream []byte) (*workbook.Workbook, error) {
 	}
 
 	if len(sheets) == 0 {
-		return nil, fmt.Errorf("xlsio: в книге .xls не найдено ни одного листа")
+		return nil, fmt.Errorf("xlsio: no worksheets found in .xls workbook")
 	}
 
 	// Build a lookup from byte offset -> record index for each sheet BOF.

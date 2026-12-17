@@ -25,10 +25,10 @@ func (a *App) ChooseCSVFile() (string, error) {
 	}
 	return wailsruntime.OpenFileDialog(a.ctx, wailsruntime.OpenDialogOptions{
 		DefaultDirectory: a.dialogDir(),
-		Title:            "Выберите CSV-файл для импорта",
+		Title:            "Select CSV File to Import",
 		Filters: []wailsruntime.FileFilter{
-			{DisplayName: "CSV / TSV / Текст (*.csv, *.tsv, *.txt)", Pattern: "*.csv;*.tsv;*.txt"},
-			{DisplayName: "Все файлы (*.*)", Pattern: "*.*"},
+			{DisplayName: "CSV / TSV / Text (*.csv, *.tsv, *.txt)", Pattern: "*.csv;*.tsv;*.txt"},
+			{DisplayName: "All Files (*.*)", Pattern: "*.*"},
 		},
 	})
 }
@@ -37,11 +37,11 @@ func (a *App) ChooseCSVFile() (string, error) {
 func (a *App) PreviewCSVFile(opts dto.CSVWizardOptions) (dto.CSVPreviewResponse, error) {
 	path := strings.TrimSpace(opts.Path)
 	if path == "" {
-		return dto.CSVPreviewResponse{}, fmt.Errorf("выберите CSV-файл")
+		return dto.CSVPreviewResponse{}, fmt.Errorf("select a CSV file")
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return dto.CSVPreviewResponse{}, fmt.Errorf("не удалось прочитать файл: %w", err)
+		return dto.CSVPreviewResponse{}, fmt.Errorf("failed to read file: %w", err)
 	}
 	wOpts, err := parseCSVWizardOptions(opts, path)
 	if err != nil {
@@ -73,11 +73,11 @@ func (a *App) PreviewCSVFile(opts dto.CSVWizardOptions) (dto.CSVPreviewResponse,
 func (a *App) ImportCSVWithOptions(sheetID string, opts dto.CSVWizardOptions) (dto.CSVImportResponse, error) {
 	path := strings.TrimSpace(opts.Path)
 	if path == "" {
-		return dto.CSVImportResponse{}, fmt.Errorf("выберите CSV-файл")
+		return dto.CSVImportResponse{}, fmt.Errorf("select a CSV file")
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return dto.CSVImportResponse{}, fmt.Errorf("не удалось прочитать файл: %w", err)
+		return dto.CSVImportResponse{}, fmt.Errorf("failed to read file: %w", err)
 	}
 	wOpts, err := parseCSVWizardOptions(opts, path)
 	if err != nil {
@@ -94,12 +94,12 @@ func (a *App) ImportCSVWithOptions(sheetID string, opts dto.CSVWizardOptions) (d
 			baseName = sanitizeCSVSheetName(strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)))
 		}
 		if baseName == "" {
-			baseName = "Импорт CSV"
+			baseName = "CSV Import"
 		}
 		sheetName := a.uniqueSheetNameLocked(baseName)
 		var rowsWritten, colsWritten int
 		cs, err := a.history.Execute(a.wb, &command.CreateSheetCommand{
-			LabelText:      "Импорт CSV",
+			LabelText:      "CSV Import",
 			SheetName:      sheetName,
 			RecalcOnChange: true,
 			Populate: func(sh *workbook.Sheet) error {
@@ -124,7 +124,7 @@ func (a *App) ImportCSVWithOptions(sheetID string, opts dto.CSVWizardOptions) (d
 	}
 
 	if dest != "activeCell" {
-		return dto.CSVImportResponse{}, fmt.Errorf("неизвестное назначение импорта %q", dest)
+		return dto.CSVImportResponse{}, fmt.Errorf("unknown import destination %q", dest)
 	}
 	sh, err := a.wb.SheetByID(sheetID)
 	if err != nil {
@@ -139,7 +139,7 @@ func (a *App) ImportCSVWithOptions(sheetID string, opts dto.CSVWizardOptions) (d
 	endRow := startRow + int32(rows) - 1
 	endCol := startCol + int32(cols) - 1
 	if endRow >= coord.MaxRows || endCol >= coord.MaxCols {
-		return dto.CSVImportResponse{}, fmt.Errorf("импортируемая таблица (%d×%d) не помещается на лист", rows, cols)
+		return dto.CSVImportResponse{}, fmt.Errorf("imported table (%d×%d) does not fit on sheet", rows, cols)
 	}
 	if err := a.checkRangeEditableLocked(sheetID, coord.RangeRef{
 		Start: coord.CellRef{Row: startRow, Col: startCol},
@@ -197,7 +197,7 @@ func (a *App) ImportCSVWithOptions(sheetID string, opts dto.CSVWizardOptions) (d
 		}
 	}
 	if _, err := a.history.Execute(a.wb, &command.BatchCommand{
-		Name:     "Импорт CSV",
+		Name:     "CSV Import",
 		Commands: cmds,
 	}); err != nil {
 		return dto.CSVImportResponse{}, err
@@ -226,7 +226,7 @@ func parseCSVWizardOptions(opts dto.CSVWizardOptions, path string) (csvio.Wizard
 	default:
 		r, size := utf8.DecodeRuneInString(opts.Delimiter)
 		if r == utf8.RuneError || size != len(opts.Delimiter) {
-			return csvio.WizardOptions{}, fmt.Errorf("разделитель должен быть одним символом")
+			return csvio.WizardOptions{}, fmt.Errorf("delimiter must be a single character")
 		}
 		delim = r
 	}
@@ -240,7 +240,7 @@ func parseCSVWizardOptions(opts dto.CSVWizardOptions, path string) (csvio.Wizard
 	case ".":
 		decSep = '.'
 	default:
-		return csvio.WizardOptions{}, fmt.Errorf("некорректный десятичный разделитель %q", opts.DecimalSep)
+		return csvio.WizardOptions{}, fmt.Errorf("invalid decimal separator %q", opts.DecimalSep)
 	}
 
 	colTypes := make([]csvio.ColumnType, len(opts.ColumnTypes))
@@ -253,7 +253,7 @@ func parseCSVWizardOptions(opts dto.CSVWizardOptions, path string) (csvio.Wizard
 		case csvio.ColAuto, csvio.ColText, csvio.ColNumber, csvio.ColDate, csvio.ColSkip:
 			colTypes[i] = ct
 		default:
-			return csvio.WizardOptions{}, fmt.Errorf("неизвестный тип столбца %q", t)
+			return csvio.WizardOptions{}, fmt.Errorf("unknown column type %q", t)
 		}
 	}
 

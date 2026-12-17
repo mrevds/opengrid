@@ -110,7 +110,7 @@ func DecodeBytes(data []byte, enc Encoding) (string, Encoding, error) {
 		}
 		return string(decoded), EncodingCP866, nil
 	default:
-		return "", "", fmt.Errorf("неподдерживаемая кодировка %q", enc)
+		return "", "", fmt.Errorf("unsupported encoding %q", enc)
 	}
 }
 
@@ -209,7 +209,7 @@ func Preview(data []byte, opts WizardOptions, maxRows int) (PreviewResult, error
 		maxRows = 25
 	}
 	if opts.SkipRows < 0 {
-		return PreviewResult{}, fmt.Errorf("число пропускаемых строк не может быть отрицательным")
+		return PreviewResult{}, fmt.Errorf("rows to skip cannot be negative")
 	}
 	text, detEnc, err := DecodeBytes(data, opts.Encoding)
 	if err != nil {
@@ -236,7 +236,7 @@ func Preview(data []byte, opts WizardOptions, maxRows int) (PreviewResult, error
 			break
 		}
 		if readErr != nil {
-			return PreviewResult{}, fmt.Errorf("ошибка чтения CSV в строке %d: %w", opts.SkipRows+totalRows+1, readErr)
+			return PreviewResult{}, fmt.Errorf("CSV read error at row %d: %w", opts.SkipRows+totalRows+1, readErr)
 		}
 		totalRows++
 		if len(rec) > numCols {
@@ -299,7 +299,7 @@ func Preview(data []byte, opts WizardOptions, maxRows int) (PreviewResult, error
 // (skipping ColSkip columns and shifting remaining columns densely from 0).
 func ParseAll(data []byte, opts WizardOptions) ([]DecodedCell, int, int, error) {
 	if opts.SkipRows < 0 {
-		return nil, 0, 0, fmt.Errorf("число пропускаемых строк не может быть отрицательным")
+		return nil, 0, 0, fmt.Errorf("rows to skip cannot be negative")
 	}
 	text, _, err := DecodeBytes(data, opts.Encoding)
 	if err != nil {
@@ -325,7 +325,7 @@ func ParseAll(data []byte, opts WizardOptions) ([]DecodedCell, int, int, error) 
 			break
 		}
 		if readErr != nil {
-			return nil, 0, 0, fmt.Errorf("ошибка чтения CSV в строке %d: %w", opts.SkipRows+len(allRows)+1, readErr)
+			return nil, 0, 0, fmt.Errorf("CSV read error at row %d: %w", opts.SkipRows+len(allRows)+1, readErr)
 		}
 		if len(allRows) >= int(coord.MaxRows) {
 			break
@@ -337,7 +337,7 @@ func ParseAll(data []byte, opts WizardOptions) ([]DecodedCell, int, int, error) 
 	}
 
 	if len(allRows) == 0 {
-		return nil, 0, 0, fmt.Errorf("в файле нет данных для импорта")
+		return nil, 0, 0, fmt.Errorf("file contains no data to import")
 	}
 
 	effTypes := effectiveColumnTypes(numCols, opts.ColumnTypes, nil)
@@ -352,7 +352,7 @@ func ParseAll(data []byte, opts WizardOptions) ([]DecodedCell, int, int, error) 
 		outCols++
 	}
 	if outCols == 0 {
-		return nil, 0, 0, fmt.Errorf("все столбцы помечены как «Пропустить» — выберите хотя бы один столбец")
+		return nil, 0, 0, fmt.Errorf("all columns are marked as \"Skip\" — select at least one column")
 	}
 
 	cells := make([]DecodedCell, 0, len(allRows)*int(outCols))
@@ -390,7 +390,7 @@ func PopulateSheet(wb *workbook.Workbook, sh *workbook.Sheet, startRow, startCol
 		return 0, 0, err
 	}
 	if int(startRow)+rows > int(coord.MaxRows) || int(startCol)+cols > int(coord.MaxCols) {
-		return 0, 0, fmt.Errorf("импортируемая таблица (%d×%d) не помещается на лист", rows, cols)
+		return 0, 0, fmt.Errorf("imported table (%d×%d) does not fit on sheet", rows, cols)
 	}
 
 	baseSt := wb.Styles.Get(style.DefaultStyleID)
@@ -490,13 +490,16 @@ func parseWizardCell(raw string, colType ColumnType, commaDec bool) DecodedCell 
 			return DecodedCell{IsFormula: true, FormulaRaw: parsed.FormulaRaw, Value: value.Empty()}
 		}
 		var fmtCode string
-		if parsed.IsDate {
+		switch {
+		case parsed.IsDate:
 			fmtCode = parsed.DateFormat
 			if fmtCode == "" {
 				fmtCode = "dd.mm.yyyy"
 			}
-		} else if parsed.IsPercent {
+		case parsed.IsPercent:
 			fmtCode = "0%"
+		case parsed.NumFmt != "":
+			fmtCode = parsed.NumFmt
 		}
 		return DecodedCell{Value: parsed.Value, NumFmt: fmtCode}
 	}

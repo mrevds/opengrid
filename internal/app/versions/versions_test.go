@@ -34,19 +34,19 @@ func TestStoreDedupesTrimsAndGuardsIDs(t *testing.T) {
 	doc := filepath.Join(dir, "zz_doc.xlsx")
 	base := time.Date(2026, 12, 11, 10, 0, 0, 0, time.Local)
 
-	writeZip(t, doc, map[string]string{"xl/sheet1.xml": "Альфа", "docProps/core.xml": "10:00:00"})
+	writeZip(t, doc, map[string]string{"xl/sheet1.xml": "Alpha", "docProps/core.xml": "10:00:00"})
 	if err := st.Add(doc, base); err != nil {
 		t.Fatal(err)
 	}
 	// Only the save time changed: no new version.
-	writeZip(t, doc, map[string]string{"xl/sheet1.xml": "Альфа", "docProps/core.xml": "10:00:07"})
+	writeZip(t, doc, map[string]string{"xl/sheet1.xml": "Alpha", "docProps/core.xml": "10:00:07"})
 	if err := st.Add(doc, base.Add(7*time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	if l, _ := st.List(doc); len(l) != 1 {
 		t.Fatalf("versions %d, want 1", len(l))
 	}
-	for i, body := range []string{"Бета", "Гамма"} {
+	for i, body := range []string{"Beta", "Gamma"} {
 		writeZip(t, doc, map[string]string{"xl/sheet1.xml": body})
 		if err := st.Add(doc, base.Add(time.Duration(i+1)*time.Minute)); err != nil {
 			t.Fatal(err)

@@ -1,0 +1,442 @@
+{
+  "project": "OpenGrid",
+  "repository": "https://github.com/mrevds/opengrid",
+  "license": "MIT",
+  "evidence_basis": "Verified against OpenGrid source files and Go test suite including internal/core/io/xlsxio/corpus_roundtrip_test.go",
+  "statuses": [
+    {
+      "id": "full",
+      "label": "Full",
+      "summary": "Implemented end-to-end and verified by automated tests."
+    },
+    {
+      "id": "partial",
+      "label": "Partial",
+      "summary": "Working support with explicit scope boundaries (for example read-only, export-only, or opt-in)."
+    },
+    {
+      "id": "preserved",
+      "label": "Preserved",
+      "summary": "OOXML archive parts are retained byte-for-byte on save without execution or interactive editing."
+    },
+    {
+      "id": "unsupported",
+      "label": "Unsupported",
+      "summary": "Explicitly out of scope; not parsed, rendered, or executed."
+    }
+  ],
+  "categories": [
+    {
+      "id": "file-formats",
+      "name": "File Formats",
+      "description": "Spreadsheet, tabular, columnar, and document import/export support.",
+      "items": [
+        {
+          "feature": ".xlsx (OOXML Workbook)",
+          "status": "full",
+          "notes": "Atomic read/write with streaming fast reader, StreamWriter for large sheets, password-encrypted .xlsx, cached formula values, and _xlfn. roundtrip.",
+          "evidence": [
+            "corpus_roundtrip_test.go",
+            "TestWave8_CompatibilityCorpusRoundTrip",
+            "xlsxio_test.go",
+            "compat_test.go",
+            "fast_read.go",
+            "stream_test.go"
+          ]
+        },
+        {
+          "feature": ".xlsm (Macro-Enabled OOXML)",
+          "status": "preserved",
+          "notes": "Opens .xlsm files, edits cells and sheets, and saves .xlsm while preserving xl/vbaProject.bin, xl/vbaData.xml, content types, and relationships byte-for-byte without executing VBA.",
+          "evidence": [
+            "corpus_roundtrip_test.go",
+            "TestWave8_XLSMMacroAndUnknownPartsPassThrough",
+            "passthrough.go"
+          ]
+        },
+        {
+          "feature": ".xls (Legacy BIFF8 / OLE2)",
+          "status": "partial",
+          "notes": "Read-only BIFF8 import (codepages including CP1251, SST shared strings, numeric/RK/bool/error/formula cached values, merged cells, and row/col metadata). No .xls write export.",
+          "evidence": [
+            "xlsio.go",
+            "xlsio_test.go",
+            "TestReadBytes_SyntheticBIFF8Stream"
+          ]
+        },
+        {
+          "feature": ".ods (OpenDocument 1.2/1.3)",
+          "status": "partial",
+          "notes": "Read/write for sheet values, formulas, styles, comments, and merged cells. OOXML-only structures such as pivot caches, threaded comments, and charts are not serialized to .ods.",
+          "evidence": [
+            "odsio.go",
+            "odsio_test.go",
+            "TestODS_WriteAndReadRoundtrip"
+          ]
+        },
+        {
+          "feature": ".csv / .tsv (Delimited Text)",
+          "status": "full",
+          "notes": "Read/write with automatic delimiter detection, UTF-8 / Windows-1251 / CP866 encoding detection, import wizard, and streaming BigDataTable ingestion.",
+          "evidence": [
+            "csvio.go",
+            "csvio_test.go",
+            "wizard.go",
+            "wizard_test.go"
+          ]
+        },
+        {
+          "feature": ".parquet (Apache Parquet)",
+          "status": "partial",
+          "notes": "Pure-Go parquet-go import into standard worksheets and streaming read-only BigDataTable (beyond 1,048,576 rows). No Parquet write export.",
+          "evidence": [
+            "parquet.go",
+            "parquet_test.go",
+            "bigdata.go",
+            "bigdata_test.go"
+          ]
+        },
+        {
+          "feature": ".pdf (Document Export)",
+          "status": "partial",
+          "notes": "Export-only: desktop print-ready HTML layout (printio.go) and headless opengrid-cli convert to PDF 1.4. No PDF import.",
+          "evidence": [
+            "printio.go",
+            "printio_test.go",
+            "cmd/opengrid-cli/main.go",
+            "cmd/opengrid-cli/main_test.go"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "calc-engine",
+      "name": "Calc Engine & Formulas",
+      "description": "Dependency graph evaluation, array spilling, modern functions, and optimization.",
+      "items": [
+        {
+          "feature": "Dependency DAG & Level-Parallel Recalc",
+          "status": "full",
+          "notes": "AST caching, chunk-indexed range subscriptions, incremental level-parallel recalculation, cycle detection (#CYCLE!), and structural reference rewriting on row/col/sheet edits.",
+          "evidence": [
+            "engine.go",
+            "engine_test.go",
+            "structural.go"
+          ]
+        },
+        {
+          "feature": "Dynamic Array Spill & XLDAPR Metadata",
+          "status": "full",
+          "notes": "Spills dynamic array results with #SPILL! collision detection that preserves existing user cells, plus cm=\"1\" and xl/metadata.xml (XLDAPR) OOXML roundtrip.",
+          "evidence": [
+            "dynarray.go",
+            "dynarray_test.go",
+            "TestExcel365DynamicArraysFullRoundTripNoSpill",
+            "excel_parity_test.go"
+          ]
+        },
+        {
+          "feature": "Iterative Calculation Mode",
+          "status": "full",
+          "notes": "Configurable iterative recalculation (Iterative, MaxIter) in the DAG engine for intentional circular financial models.",
+          "evidence": [
+            "engine.go",
+            "engine_test.go"
+          ]
+        },
+        {
+          "feature": "LET, LAMBDA & Higher-Order Functions",
+          "status": "full",
+          "notes": "Lexical LET bindings, inline LAMBDA, MAP, REDUCE, SCAN, array shaping (VSTACK, HSTACK, TAKE, DROP, TOCOL, CHOOSECOLS), REGEX*, and ODDF*/ODDL* bond functions.",
+          "evidence": [
+            "advanced.go",
+            "excel365_wave5.go",
+            "odd_bonds.go",
+            "odd_bonds_test.go",
+            "excel_parity_test.go"
+          ]
+        },
+        {
+          "feature": "_xlfn. Prefixing & Cached Formula Values",
+          "status": "full",
+          "notes": "Strips _xlfn. / _xlfn._xlws. on import, restores _xlfn. on .xlsx export for post-2010 functions, and writes cached results for external readers.",
+          "evidence": [
+            "xlfn.go",
+            "xlfn_coverage_test.go",
+            "compat_test.go",
+            "round2_compat_test.go"
+          ]
+        },
+        {
+          "feature": "Opt-In Local =PY() Formula",
+          "status": "partial",
+          "notes": "Executes isolated local python3 -I -S expressions with a 3s timeout and 16 MiB stdout cap (AllowLocalPython). Disabled by default and requires python3 on the host.",
+          "evidence": [
+            "py_func.go",
+            "py_func_test.go"
+          ]
+        },
+        {
+          "feature": "Simplex LP & Nonlinear Solver",
+          "status": "full",
+          "notes": "Two-phase Simplex linear solver, constrained nonlinear optimization, binary/integer knapsack solving, and Goal Seek.",
+          "evidence": [
+            "solver.go",
+            "simplex.go",
+            "nonlinear.go",
+            "solver_test.go"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "formatting-print",
+      "name": "Formatting & Print",
+      "description": "Cell styles, accounting formatting, conditional rules, sheet layout, and comments.",
+      "items": [
+        {
+          "feature": "Fonts, Fills, Alignment, Themes & Cell Styles",
+          "status": "full",
+          "notes": "Deduplicated style store, Office Theme color palette roundtrip, text rotation, wrapping, rich-text runs, and custom <cellStyles>/<cellStyleXfs> gallery roundtrip.",
+          "evidence": [
+            "corpus_roundtrip_test.go",
+            "theme_export.go",
+            "theme_export_test.go",
+            "cellstyles_xml.go",
+            "cellstyles_xml_test.go",
+            "richtext.go"
+          ]
+        },
+        {
+          "feature": "Accounting Format & Double Accounting Underline",
+          "status": "full",
+          "notes": "Edge-pinned currency signs, * repeat-fill padding, zero dashes, _( / _) padding, built-in formats 5..8 and 37..44, and doubleAccounting underline roundtrip.",
+          "evidence": [
+            "numfmt.go",
+            "accounting_test.go",
+            "underline.go",
+            "corpus_roundtrip_test.go"
+          ]
+        },
+        {
+          "feature": "Conditional Formatting & Rules Manager",
+          "status": "full",
+          "notes": "Color scales, data bars, icon sets, top/bottom N and N%, above/below average, date rules, formula rules, rule priority, Stop If True, and <dxfs> OOXML roundtrip.",
+          "evidence": [
+            "condfmt.go",
+            "condfmt_wave12.go",
+            "condfmt_wave12_test.go",
+            "condfmt_xml.go",
+            "condfmt_xml_test.go"
+          ]
+        },
+        {
+          "feature": "Merges, Freeze Panes, Hidden Rows/Cols & Named Ranges",
+          "status": "full",
+          "notes": "Double roundtrip verified for merged cells, freeze panes, hidden rows/columns, outline groups, sheet/workbook protection, and cross-sheet defined names.",
+          "evidence": [
+            "corpus_roundtrip_test.go",
+            "TestWave8_CompatibilityCorpusRoundTrip",
+            "outline.go",
+            "outline_test.go"
+          ]
+        },
+        {
+          "feature": "Page Setup, Breaks & Print Layout",
+          "status": "full",
+          "notes": "Paper size, orientation, fit-to-page/scale, margins, print area/titles, manual row/col breaks, headers/footers, gridlines, and subtotal-per-page print HTML.",
+          "evidence": [
+            "pagesetup.go",
+            "pagesetup_test.go",
+            "corpus_roundtrip_test.go",
+            "printio.go",
+            "printio_subtotals_test.go"
+          ]
+        },
+        {
+          "feature": "Legacy Notes & Threaded Comments",
+          "status": "full",
+          "notes": "Supports classic cell notes alongside xl/threadedComments/* and xl/persons/person.xml (replies, resolved status, author metadata) roundtrip.",
+          "evidence": [
+            "corpus_roundtrip_test.go",
+            "threaded_comments.go",
+            "threaded_comments_test.go"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "charts-pivots-bi",
+      "name": "Charts, Pivot Tables & BI",
+      "description": "Data visualization, pivot aggregation, SQL querying, ETL pipelines, and big-data sheets.",
+      "items": [
+        {
+          "feature": "Native 2D Charts & Sparklines",
+          "status": "partial",
+          "notes": "Column, Stacked Column, Bar, Stacked Bar, Line, Area, Pie, Doughnut, Scatter, Combo/extended metadata, and x14 Sparklines roundtrip in .xlsx and render as SVG. 3D charts are not rendered.",
+          "evidence": [
+            "objects.go",
+            "objects_xml.go",
+            "objects_roundtrip_test.go",
+            "TestInsertObjectsRoundTrip"
+          ]
+        },
+        {
+          "feature": "Pivot Tables v3 & OOXML Cache Roundtrip",
+          "status": "full",
+          "notes": "Multiple value fields, multi-level row/column groups, calculated fields, value sorting, double-click drill-down sheets, table refresh, and pivotTableDefinition/pivotCacheDefinition roundtrip.",
+          "evidence": [
+            "pivot.go",
+            "pivot_v3_test.go",
+            "pivot_xml.go",
+            "pivot_xml_test.go"
+          ]
+        },
+        {
+          "feature": "In-Memory SQLite SQL Console",
+          "status": "full",
+          "notes": "Pure-Go modernc.org/sqlite read-only SQL queries across sheets and BigDataTables (JOIN, WITH CTEs, subqueries, GROUP BY, HAVING, multi-key ORDER BY, strict column errors).",
+          "evidence": [
+            "sqlquery.go",
+            "sqlquery_sqlite_test.go",
+            "round3_pivot_sql_test.go"
+          ]
+        },
+        {
+          "feature": "Step-Based Query Pipeline (ETL)",
+          "status": "full",
+          "notes": "Recorded source -> filter -> join -> group -> column types / unpivot / computed column / dedup / sort pipelines stored in customXml/opengrid_queries.xml with Refresh.",
+          "evidence": [
+            "query_pipeline.go",
+            "query_pipeline_test.go",
+            "queries_xml.go",
+            "queries_xml_test.go"
+          ]
+        },
+        {
+          "feature": "Big-Data Read-Only Columnar Mode (10M+ Rows)",
+          "status": "partial",
+          "notes": "Separate read-only columnar BigDataTable for CSV/Parquet datasets beyond the 1,048,576-row limit with viewport streaming, filtering, pivot aggregation, and SQL. Read-only; no cell formulas.",
+          "evidence": [
+            "bigdata.go",
+            "bigdata_test.go",
+            "TestBigData_ExceedsExcelRowLimit_1200000Rows",
+            "sqlquery_sqlite_test.go"
+          ]
+        },
+        {
+          "feature": "Dashboard Canvas & KPI Cards",
+          "status": "full",
+          "notes": "Dedicated IsDashboard sheet canvas with pinned KPICardSpec cards (value, delta, sparkline), 1-page print layout, and customXml/opengrid_dashboard.xml roundtrip.",
+          "evidence": [
+            "dashboard.go",
+            "dashboard_xml.go",
+            "dashboard_xml_test.go"
+          ]
+        },
+        {
+          "feature": "Database Connectors",
+          "status": "partial",
+          "notes": "Query and refresh data from PostgreSQL, MySQL, SQLite, ClickHouse (HTTP), and MS SQL. Connection metadata saves in customXml/opengrid_dbconns.xml without writing passwords to disk (session cache only).",
+          "evidence": [
+            "dbio.go",
+            "dbio_test.go",
+            "dbconn_xml.go",
+            "dbconn_xml_test.go"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "automation-devtools",
+      "name": "Automation & Developer Tools",
+      "description": "Sandboxed scripting, macro recording, headless CLI, and pure-Go embedding.",
+      "items": [
+        {
+          "feature": "Starlark Sandboxed Macros & Macro Recorder",
+          "status": "full",
+          "notes": "Deterministic go.starlark.net sandbox (get, set, clear, range, set_style, sheets, add_sheet, log) with 200k-step and 5s limits, 1-step Undo, legacy DSL compatibility, and interactive recorder.",
+          "evidence": [
+            "starlark_macro.go",
+            "starlark_macro_test.go",
+            "script.go"
+          ]
+        },
+        {
+          "feature": "opengrid-cli Headless CLI",
+          "status": "full",
+          "notes": "Zero-GUI CLI supporting convert, calc, and sql subcommands across .xlsx, .csv, .ods, .parquet (input) and .xlsx, .csv, .ods, .pdf (output).",
+          "evidence": [
+            "cmd/opengrid-cli/main.go",
+            "cmd/opengrid-cli/main_test.go"
+          ]
+        },
+        {
+          "feature": "pkg/opengrid Pure-Go SDK",
+          "status": "full",
+          "notes": "Public Go package wrapping internal/core for programmatic workbook creation, .xlsx/.csv/.parquet I/O, formula recalculation, undo/redo, SQL queries, and Starlark macros.",
+          "evidence": [
+            "pkg/opengrid/opengrid.go",
+            "pkg/opengrid/example_test.go"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "preserved-out-of-scope",
+      "name": "Explicitly Preserved / Out of Scope",
+      "description": "Features intentionally kept untouched on save or excluded from OpenGrid.",
+      "items": [
+        {
+          "feature": "VBA Macro Execution (.xlsm)",
+          "status": "preserved",
+          "notes": "VBA projects (xl/vbaProject.bin, xl/vbaData.xml) are never executed and are preserved byte-for-byte on save. Use Starlark macros, opengrid-cli, or pkg/opengrid for automation.",
+          "evidence": [
+            "corpus_roundtrip_test.go",
+            "TestWave8_XLSMMacroAndUnknownPartsPassThrough",
+            "passthrough.go"
+          ]
+        },
+        {
+          "feature": "External Links, Custom XML & Third-Party OLE / ActiveX Parts",
+          "status": "preserved",
+          "notes": "OpenGrid embedded objects (Insert -> Object) store files in xl/embeddings/* with OS open and edit sync; unknown third-party customXml/, xl/externalLinks/, xl/ctrlProps/, xl/activeX/, and oleObject binaries pass through byte-for-byte.",
+          "evidence": [
+            "passthrough.go",
+            "rich_objects_xml.go",
+            "corpus_roundtrip_test.go"
+          ]
+        },
+        {
+          "feature": "SmartArt Diagrams, OOXML Equations & Screenshot Capture",
+          "status": "partial",
+          "notes": "LaTeX-to-m:oMath equations, 9 SmartArt layouts across 7 categories with xl/diagrams/* export (plus read-only fallback for unknown Excel diagrams), and region/window screenshot capture are implemented; 3D charts remain unsupported.",
+          "evidence": [
+            "rich_objects_xml.go",
+            "rich_objects_xml_test.go",
+            "binding_rich_objects.go",
+            "binding_screenshot.go",
+            "RichObjectsOverlay.test.ts"
+          ]
+        },
+        {
+          "feature": "Real-Time Multi-User Co-Authoring",
+          "status": "unsupported",
+          "notes": "OpenGrid is a local-first single-user desktop, CLI, and Go library engine with no cloud sync or live multiplayer editing.",
+          "evidence": [
+            "README.md",
+            "cmd/opengrid/main.go"
+          ]
+        },
+        {
+          "feature": "Built-In AI Assistant & Cloud Telemetry",
+          "status": "unsupported",
+          "notes": "Explicitly out of scope. Crash and file-issue diagnostics are strictly manual and opt-in with automatic home-directory redaction and zero cell/formula payload.",
+          "evidence": [
+            "docs/NEXT_TASKS.md"
+          ]
+        }
+      ]
+    }
+  ]
+}

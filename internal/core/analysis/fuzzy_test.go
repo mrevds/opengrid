@@ -11,13 +11,12 @@ import (
 )
 
 func TestFuzzyNormalizeAndSimilarity(t *testing.T) {
-	// Russian org normalization: "ООО «Ромашка»" == "Ромашка ООО" == `Общество с ограниченной ответственностью "РОМАШКА"`.
+	// International org normalization: "Acme LLC" == "LLC Acme" == `Limited Liability Company "ACME"`.
 	cases := [][2]string{
-		{"ООО «Ромашка»", "Ромашка ООО"},
-		{"ООО \"Ромашка\"", "Общество с ограниченной ответственностью «Ромашка»"},
-		{"ИП Пётр Иванов", "Иванов Петр ИП"},
-		{"ПАО «Альфа-Банк»", "Альфа Банк ПАО"},
-		{"АО «Гамма Трейд»", "Трейд Гамма ЗАО"},
+		{"Acme LLC", "LLC Acme"},
+		{`LLC "Acme"`, `Limited Liability Company "Acme"`},
+		{"Alpha-Bank Inc.", "Inc Alpha Bank"},
+		{"Gamma Trade Corp", "Trade Gamma Ltd"},
 	}
 	for _, pair := range cases {
 		sim := FuzzySimilarity(pair[0], pair[1], true)
@@ -26,18 +25,18 @@ func TestFuzzyNormalizeAndSimilarity(t *testing.T) {
 		}
 	}
 
-	// Single-char typo in "Ромашка" (7 runes): distance = 1 -> similarity = 6/7 ≈ 0.8571.
-	simTypo := FuzzySimilarity("ООО «Ромашка»", "Рамашка ООО", true)
-	if math.Abs(simTypo-6.0/7.0) > 1e-9 {
-		t.Errorf("typo similarity = %.6f, want %.6f", simTypo, 6.0/7.0)
+	// Single-char typo in "Marigold" (8 runes): distance = 1 -> similarity = 7/8 = 0.875.
+	simTypo := FuzzySimilarity(`"Marigold" LLC`, "Marigeld LLC", true)
+	if math.Abs(simTypo-7.0/8.0) > 1e-9 {
+		t.Errorf("typo similarity = %.6f, want %.6f", simTypo, 7.0/8.0)
 	}
 	// Unrelated companies must have low similarity.
-	if simDiff := FuzzySimilarity("ООО «Ромашка»", "ООО «Вектор»", true); simDiff > 0.3 {
+	if simDiff := FuzzySimilarity("Marigold LLC", "Vector Corp", true); simDiff > 0.3 {
 		t.Errorf("unrelated similarity = %.4f, want <= 0.3", simDiff)
 	}
 	// Pure legal-form string must not collapse to empty and match empty.
-	if simEmpty := FuzzySimilarity("ООО", "", true); simEmpty != 0 {
-		t.Errorf("FuzzySimilarity(ООО, '') = %.4f, want 0", simEmpty)
+	if simEmpty := FuzzySimilarity("LLC", "", true); simEmpty != 0 {
+		t.Errorf("FuzzySimilarity(LLC, '') = %.4f, want 0", simEmpty)
 	}
 }
 
@@ -47,12 +46,12 @@ func TestRemoveDuplicatesFuzzy(t *testing.T) {
 	sh := wb.ActiveSheet()
 
 	rows := [][]string{
-		{"Контрагент", "Город"},
-		{"ООО «Ромашка»", "Москва"},
-		{"Ромашка ООО", "Москва"},
-		{"ООО \"Рамашка\"", "Москва"}, // 1 typo: 6/7 ≈ 0.857 >= 0.85 -> duplicate
-		{"ООО «Вектор»", "Казань"},
-		{"ЗАО Вектор", "Пермь"}, // different city -> NOT a duplicate across both columns
+		{"Company", "City"},
+		{"Marigold LLC", "Boston"},
+		{"LLC Marigold", "Boston"},
+		{`"Marigeld" LLC`, "Boston"}, // 1 typo: 7/8 = 0.875 >= 0.85 -> duplicate
+		{"Vector Corp", "Austin"},
+		{"Vector Ltd", "Denver"}, // different city -> NOT a duplicate across both columns
 	}
 	for r, row := range rows {
 		for c, s := range row {
@@ -68,15 +67,15 @@ func TestRemoveDuplicatesFuzzy(t *testing.T) {
 	if removed != 2 {
 		t.Fatalf("removed = %d, want 2", removed)
 	}
-	// Kept rows: header + Ромашка/Москва + Вектор/Казань + Вектор/Пермь (rows 0..3).
-	if got := sh.ValueAt(coord.CellRef{Row: 1, Col: 0}); got != value.String("ООО «Ромашка»") {
+	// Kept rows: header + Marigold/Boston + Vector/Austin + Vector/Denver (rows 0..3).
+	if got := sh.ValueAt(coord.CellRef{Row: 1, Col: 0}); got != value.String("Marigold LLC") {
 		t.Errorf("row 1 = %+v", got)
 	}
-	if got := sh.ValueAt(coord.CellRef{Row: 2, Col: 0}); got != value.String("ООО «Вектор»") {
+	if got := sh.ValueAt(coord.CellRef{Row: 2, Col: 0}); got != value.String("Vector Corp") {
 		t.Errorf("row 2 = %+v", got)
 	}
-	if got := sh.ValueAt(coord.CellRef{Row: 3, Col: 1}); got != value.String("Пермь") {
-		t.Errorf("row 3 col 1 = %+v, want Пермь", got)
+	if got := sh.ValueAt(coord.CellRef{Row: 3, Col: 1}); got != value.String("Denver") {
+		t.Errorf("row 3 col 1 = %+v, want Denver", got)
 	}
 	if !sh.ValueAt(coord.CellRef{Row: 4, Col: 0}).IsEmpty() {
 		t.Errorf("row 4 should be cleared")
@@ -86,33 +85,33 @@ func TestRemoveDuplicatesFuzzy(t *testing.T) {
 	if _, err := hist.Undo(wb); err != nil {
 		t.Fatal(err)
 	}
-	if got := sh.ValueAt(coord.CellRef{Row: 5, Col: 1}); got != value.String("Пермь") {
-		t.Errorf("after Undo row 5 col 1 = %+v, want Пермь", got)
+	if got := sh.ValueAt(coord.CellRef{Row: 5, Col: 1}); got != value.String("Denver") {
+		t.Errorf("after Undo row 5 col 1 = %+v, want Denver", got)
 	}
 }
 
 func TestJoinSheetsFuzzy(t *testing.T) {
 	wb := workbook.New()
 	left := wb.ActiveSheet()
-	left.Name = "Оплаты"
-	right, _ := wb.AddSheet("Справочник")
+	left.Name = "Payments"
+	right, _ := wb.AddSheet("Directory")
 
 	setRow := func(sh *workbook.Sheet, r int32, vals ...value.Value) {
 		for c, v := range vals {
 			sh.Grid.SetValue(coord.CellRef{Row: r, Col: int32(c)}, v)
 		}
 	}
-	setRow(left, 0, value.String("Контрагент"), value.String("Сумма"))
-	setRow(left, 1, value.String("ООО «Ромашка»"), value.Number(1000))
-	setRow(left, 2, value.String("ООО «Рамашка»"), value.Number(500)) // typo -> matches Ромашка ООО (85.7%)
-	setRow(left, 3, value.String("ООО «Сигма»"), value.Number(300))   // no match
+	setRow(left, 0, value.String("Company"), value.String("Amount"))
+	setRow(left, 1, value.String("Marigold LLC"), value.Number(1000))
+	setRow(left, 2, value.String("Marigeld LLC"), value.Number(500)) // typo -> matches LLC Marigold (87.5%)
+	setRow(left, 3, value.String("Sigma Inc"), value.Number(300))    // no match
 
-	setRow(right, 0, value.String("Название"), value.String("ИНН"))
-	setRow(right, 1, value.String("Ромашка ООО"), value.String("0077012345"))
-	setRow(right, 2, value.String("Вектор АО"), value.String("0077999999"))
+	setRow(right, 0, value.String("Name"), value.String("Code"))
+	setRow(right, 1, value.String("LLC Marigold"), value.String("0077012345"))
+	setRow(right, 2, value.String("Vector Corp"), value.String("0077999999"))
 
 	// INNER JOIN with threshold 0.85: matches rows 1 and 2, drops row 3.
-	inner, err := JoinSheetsFuzzy(wb, left.ID, right.ID, "Контрагент", "Название", "inner", FuzzyOptions{Threshold: 0.85, NormalizeOrg: true})
+	inner, err := JoinSheetsFuzzy(wb, left.ID, right.ID, "Company", "Name", "inner", FuzzyOptions{Threshold: 0.85, NormalizeOrg: true})
 	if err != nil {
 		t.Fatalf("JoinSheetsFuzzy inner: %v", err)
 	}
@@ -122,12 +121,12 @@ func TestJoinSheetsFuzzy(t *testing.T) {
 	if inner.Rows[0][inner.ScoreCol].Num != 1.0 || inner.Rows[0][4] != value.String("0077012345") {
 		t.Errorf("row 0 unexpected: %+v", inner.Rows[0])
 	}
-	if math.Abs(inner.Rows[1][inner.ScoreCol].Num-6.0/7.0) > 1e-6 || inner.Rows[1][4] != value.String("0077012345") {
+	if math.Abs(inner.Rows[1][inner.ScoreCol].Num-7.0/8.0) > 1e-6 || inner.Rows[1][4] != value.String("0077012345") {
 		t.Errorf("row 1 unexpected: %+v", inner.Rows[1])
 	}
 
-	// LEFT JOIN keeps unmatched "ООО «Сигма»" with empty match score & right columns.
-	leftRes, err := JoinSheetsFuzzy(wb, left.ID, right.ID, "Контрагент", "Название", "left", FuzzyOptions{Threshold: 0.85, NormalizeOrg: true})
+	// LEFT JOIN keeps unmatched "Sigma Inc" with empty match score & right columns.
+	leftRes, err := JoinSheetsFuzzy(wb, left.ID, right.ID, "Company", "Name", "left", FuzzyOptions{Threshold: 0.85, NormalizeOrg: true})
 	if err != nil {
 		t.Fatalf("JoinSheetsFuzzy left: %v", err)
 	}

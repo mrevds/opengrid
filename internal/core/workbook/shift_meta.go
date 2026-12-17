@@ -12,6 +12,8 @@ import (
 type SheetMetadataSnapshot struct {
 	Merges          []coord.RangeRef
 	Comments        map[coord.CellRef]string
+	Threads         map[coord.CellRef]*ThreadComment
+	RichTexts       map[coord.CellRef]RichText
 	Hyperlinks      map[coord.CellRef]string
 	AutoFilterRange *coord.RangeRef
 	ColumnFilters   map[int32]map[string]struct{}
@@ -30,6 +32,8 @@ type SheetMetadataSnapshot struct {
 	UnlockedCells   map[coord.CellRef]bool
 	WorkbookNames   map[string]string
 	PageSetup       PageSetup
+	IsDashboard     bool
+	KPICards        []KPICardSpec
 }
 
 // ClearSpilledValues removes all secondary spilled cell values (Spilled==true) and clears sh.Spills.
@@ -58,6 +62,8 @@ func (wb *Workbook) SnapshotSheetMeta(sh *Sheet) SheetMetadataSnapshot {
 	snap := SheetMetadataSnapshot{
 		Merges:        append([]coord.RangeRef(nil), sh.Merges...),
 		Comments:      maps.Clone(sh.Comments),
+		Threads:       CloneThreads(sh.Threads),
+		RichTexts:     cloneRichTexts(sh.RichTexts),
 		Hyperlinks:    maps.Clone(sh.Hyperlinks),
 		CFRules:       append([]CFRule(nil), sh.CFRules...),
 		Validations:   append([]ValidationRule(nil), sh.Validations...),
@@ -74,6 +80,8 @@ func (wb *Workbook) SnapshotSheetMeta(sh *Sheet) SheetMetadataSnapshot {
 		UnlockedCells: maps.Clone(sh.UnlockedCells),
 		WorkbookNames: maps.Clone(wb.Names),
 		PageSetup:     sh.PageSetup.Clone(),
+		IsDashboard:   sh.IsDashboard,
+		KPICards:      CloneKPICards(sh.KPICards),
 	}
 	if sh.AutoFilterRange != nil {
 		cp := *sh.AutoFilterRange
@@ -92,6 +100,8 @@ func (wb *Workbook) SnapshotSheetMeta(sh *Sheet) SheetMetadataSnapshot {
 func (wb *Workbook) RestoreSheetMeta(sh *Sheet, snap SheetMetadataSnapshot) {
 	sh.Merges = append([]coord.RangeRef(nil), snap.Merges...)
 	sh.Comments = nonNilMap(snap.Comments)
+	sh.Threads = CloneThreads(snap.Threads)
+	sh.RichTexts = cloneRichTexts(snap.RichTexts)
 	sh.Hyperlinks = nonNilMap(snap.Hyperlinks)
 	sh.CFRules = append([]CFRule(nil), snap.CFRules...)
 	sh.Validations = append([]ValidationRule(nil), snap.Validations...)
@@ -106,6 +116,8 @@ func (wb *Workbook) RestoreSheetMeta(sh *Sheet, snap SheetMetadataSnapshot) {
 	sh.ColGroups = append([]OutlineGroup(nil), snap.ColGroups...)
 	sh.Sparklines = nonNilMap(snap.Sparklines)
 	sh.UnlockedCells = nonNilMap(snap.UnlockedCells)
+	sh.IsDashboard = snap.IsDashboard
+	sh.KPICards = CloneKPICards(snap.KPICards)
 	if snap.AutoFilterRange != nil {
 		cp := *snap.AutoFilterRange
 		sh.AutoFilterRange = &cp
@@ -187,6 +199,28 @@ func (s *Sheet) ShiftMetadataBand(isCol bool, atIndex, delta, bandLo, bandHi int
 			}
 		}
 		s.Comments = next
+	}
+
+	// Threaded Comments
+	if len(s.Threads) > 0 {
+		next := make(map[coord.CellRef]*ThreadComment, len(s.Threads))
+		for ref, tc := range s.Threads {
+			if shifted, ok := bandCell(ref, isCol, atIndex, delta); ok {
+				next[shifted] = tc.Clone()
+			}
+		}
+		s.Threads = next
+	}
+
+	// Rich text runs
+	if len(s.RichTexts) > 0 {
+		next := make(map[coord.CellRef]RichText, len(s.RichTexts))
+		for ref, runs := range s.RichTexts {
+			if shifted, ok := bandCell(ref, isCol, atIndex, delta); ok {
+				next[shifted] = runs
+			}
+		}
+		s.RichTexts = next
 	}
 
 	// Hyperlinks

@@ -1,4 +1,4 @@
-# OpenGrid installer for Windows 10/11. Installs a ready-made build; Go and Node.js are not needed.
+﻿# OpenGrid installer for Windows 10/11. Installs a ready-made build; Go and Node.js are not needed.
 #   irm https://raw.githubusercontent.com/mrevds/opengrid/main/scripts/install.ps1 | iex
 # A specific version:  $env:OPENGRID_VERSION = "1.2.3"; irm ... | iex
 # Run it again to update; settings and files are kept.
@@ -20,20 +20,20 @@ $Base = "https://github.com/$Repo/releases/download/v$Version"
 $Tmp = Join-Path ([IO.Path]::GetTempPath()) ("opengrid-" + [Guid]::NewGuid())
 New-Item -ItemType Directory -Path $Tmp | Out-Null
 try {
-    Write-Host "==> Скачиваю OpenGrid $Version"
+    Write-Host "==> Downloading OpenGrid $Version"
     Invoke-WebRequest -Uri "$Base/$Name" -OutFile (Join-Path $Tmp $Name) -UseBasicParsing
     try {
         Invoke-WebRequest -Uri "$Base/SHA256SUMS" -OutFile (Join-Path $Tmp 'SHA256SUMS') -UseBasicParsing
         $want = (Get-Content (Join-Path $Tmp 'SHA256SUMS') | Where-Object { $_ -match " $([regex]::Escape($Name))$" } | Select-Object -First 1).Split(' ')[0]
         $got = (Get-FileHash (Join-Path $Tmp $Name) -Algorithm SHA256).Hash.ToLower()
-        if ($want -ne $got) { throw "Контрольная сумма не совпала — файл повреждён или подменён" }
-        Write-Host '==> Контрольная сумма совпала'
+        if ($want -ne $got) { throw "Checksum mismatch — file corrupted or tampered with" }
+        Write-Host '==> Checksum verified'
     } catch [System.Net.WebException] {
-        Write-Warning 'SHA256SUMS не найден — контрольная сумма не проверена'
+        Write-Warning 'SHA256SUMS not found — checksum verification skipped'
     }
 
     if (Get-Process -Name opengrid -ErrorAction SilentlyContinue) {
-        throw 'OpenGrid запущен. Закройте программу и повторите.'
+        throw 'OpenGrid is running. Close the application and try again.'
     }
     Expand-Archive -Path (Join-Path $Tmp $Name) -DestinationPath $Tmp -Force
     if (Test-Path $Dir) { Remove-Item -Recurse -Force $Dir }
@@ -78,8 +78,8 @@ try {
     Set-ItemProperty -Path $un -Name NoRepair -Value 1 -Type DWord
     Set-ItemProperty -Path $un -Name UninstallString -Value "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$Dir\uninstall.ps1`""
 
-    Write-Host "==> Готово: $Exe (меню Пуск → OpenGrid)"
-    Write-Host '    Обновить: запустите эту же команду ещё раз. Удалить: Параметры → Приложения → OpenGrid'
+    Write-Host "==> Done: $Exe (Start menu → OpenGrid)"
+    Write-Host '    Update: run this command again. Uninstall: Settings → Apps → OpenGrid'
 } finally {
     Remove-Item -Recurse -Force $Tmp -ErrorAction SilentlyContinue
 }

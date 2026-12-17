@@ -12,7 +12,7 @@ import (
 	"opengrid/internal/core/workbook"
 )
 
-// Step describes one step in Excel's "Evaluate Formula" ("Вычислить формулу") stepper:
+// Step describes one step in the "Evaluate Formula" stepper:
 // Formula is the full formula text at this step (starting with "="), HighlightStart/HighlightEnd
 // are rune indices inside Formula marking the active subexpression SubExpr, and Result is what
 // SubExpr evaluates to before it is substituted into the next step.
@@ -23,17 +23,18 @@ type Step struct {
 	SubExpr        string `json:"subExpr"`
 	Result         string `json:"result"`
 	IsError        bool   `json:"isError"`
+	Explanation    string `json:"explanation,omitempty"`
 }
 
 // EvaluateSteps produces an ordered bottom-up step-by-step evaluation trace of rawFormula.
 func (e *Evaluator) EvaluateSteps(wb *workbook.Workbook, sheetID string, currentRef coord.CellRef, rawFormula string) ([]Step, error) {
 	trimmed := strings.TrimSpace(rawFormula)
 	if !strings.HasPrefix(trimmed, "=") {
-		return nil, fmt.Errorf("ячейка не содержит формулу")
+		return nil, fmt.Errorf("cell does not contain a formula")
 	}
 	expr, err := parser.Parse(trimmed)
 	if err != nil {
-		return nil, fmt.Errorf("ошибка разбора формулы: %w", err)
+		return nil, fmt.Errorf("formula parse error: %w", err)
 	}
 
 	const maxSteps = 64
@@ -57,6 +58,10 @@ func (e *Evaluator) EvaluateSteps(wb *workbook.Workbook, sheetID string, current
 		res := e.EvalResult(wb, sheetID, currentRef, target)
 		resText, resLit := resultToStepLiteral(res)
 		isErr := res.Scalar.Kind == value.KindError && !res.IsArray
+		var errExp string
+		if isErr {
+			errExp = e.ExplainError(wb, sheetID, currentRef, fullFormula, res.Scalar.Err)
+		}
 
 		steps = append(steps, Step{
 			Formula:        fullFormula,
@@ -65,6 +70,7 @@ func (e *Evaluator) EvaluateSteps(wb *workbook.Workbook, sheetID string, current
 			SubExpr:        target.Format(),
 			Result:         resText,
 			IsError:        isErr,
+			Explanation:    errExp,
 		})
 
 		if resLit == nil || target == cur {
@@ -76,13 +82,19 @@ func (e *Evaluator) EvaluateSteps(wb *workbook.Workbook, sheetID string, current
 	// Append final resolved value step so the user sees the completed result clearly.
 	finalRes := e.EvalResult(wb, sheetID, currentRef, expr)
 	finalText, _ := resultToStepLiteral(finalRes)
+	finalErr := finalRes.Scalar.Kind == value.KindError && !finalRes.IsArray
+	var finalExp string
+	if finalErr {
+		finalExp = e.ExplainError(wb, sheetID, currentRef, trimmed, finalRes.Scalar.Err)
+	}
 	steps = append(steps, Step{
 		Formula:        finalText,
 		HighlightStart: 0,
 		HighlightEnd:   len([]rune(finalText)),
 		SubExpr:        finalText,
 		Result:         finalText,
-		IsError:        finalRes.Scalar.Kind == value.KindError && !finalRes.IsArray,
+		IsError:        finalErr,
+		Explanation:    finalExp,
 	})
 	return steps, nil
 }
@@ -263,7 +275,7 @@ func resultToStepLiteral(res Result) (string, ast.Expr) {
 	if res.IsArray {
 		mat := res.Array
 		if mat.Rows*mat.Cols > 16 {
-			return fmt.Sprintf("{Массив %d×%d}", mat.Rows, mat.Cols), nil
+			return fmt.Sprintf("{Array %d×%d}", mat.Rows, mat.Cols), nil
 		}
 		rows := make([][]ast.Expr, mat.Rows)
 		for r := 0; r < mat.Rows; r++ {

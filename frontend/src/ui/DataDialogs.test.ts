@@ -65,7 +65,7 @@ describe("advanced filter dialog", () => {
     expect(list.value).toBe("A1:C9");
     expect(dest.disabled).toBe(true);
     type(crit, " F1:F2 ");
-    btn("ОК").click();
+    btn("OK").click();
     expect(onApply).toHaveBeenCalledWith({ listRange: "A1:C9", criteriaRange: "F1:F2", copyTo: "", unique: false });
     expect(document.querySelector(".og-modal-card")).toBeNull();
   });
@@ -78,11 +78,11 @@ describe("advanced filter dialog", () => {
     copyMode.dispatchEvent(new Event("change"));
     const dest = field(2);
     expect(dest.disabled).toBe(false);
-    btn("ОК").click();
+    btn("OK").click();
     expect(onApply).not.toHaveBeenCalled();
     type(dest, "H1");
     (one("input[type=checkbox]") as HTMLInputElement).checked = true;
-    btn("ОК").click();
+    btn("OK").click();
     expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ copyTo: "H1", unique: true }));
   });
 
@@ -98,16 +98,16 @@ describe("advanced filter dialog", () => {
 describe("consolidate dialog", () => {
   it("collects unique sources, the function and the options", () => {
     const onApply = vi.fn();
-    openConsolidateModal({ reference: "Север!A1:B5", dest: "D1" }, onApply);
+    openConsolidateModal({ reference: "North!A1:B5", dest: "D1" }, onApply);
     const ref = field(0);
-    btn("Добавить").click();
-    type(ref, "север!a1:b5"); // same range, other case: ignored
-    btn("Добавить").click();
-    type(ref, "Юг!A1:B5"); // left in the field: added on OK
+    btn("Add").click();
+    type(ref, "north!a1:b5"); // same range, other case: ignored
+    btn("Add").click();
+    type(ref, "South!A1:B5"); // left in the field: added on OK
     (one("select.og-select") as HTMLSelectElement).value = "MAX";
-    btn("ОК").click();
+    btn("OK").click();
     expect(onApply).toHaveBeenCalledWith({
-      sources: ["Север!A1:B5", "Юг!A1:B5"],
+      sources: ["North!A1:B5", "South!A1:B5"],
       dest: "D1",
       func: "MAX",
       topRow: true,
@@ -119,7 +119,7 @@ describe("consolidate dialog", () => {
   it("requires at least one source", () => {
     const onApply = vi.fn();
     openConsolidateModal({ reference: "", dest: "D1" }, onApply);
-    btn("ОК").click();
+    btn("OK").click();
     expect(onApply).not.toHaveBeenCalled();
     expect(document.querySelector(".og-modal-card")).not.toBeNull();
   });
@@ -130,10 +130,10 @@ describe("data table dialog", () => {
     const onApply = vi.fn();
     openDataTableModal("A2:B5", onApply);
     expect(modal().textContent).toContain("A2:B5");
-    btn("ОК").click();
+    btn("OK").click();
     expect(onApply).not.toHaveBeenCalled();
     type(field(1), " A1 ");
-    btn("ОК").click();
+    btn("OK").click();
     expect(onApply).toHaveBeenCalledWith("", "A1");
   });
 });
@@ -175,57 +175,57 @@ describe("scenario manager", () => {
     const f = fakeApi();
     openScenarioManagerModal(f.api, "A1");
     await flush();
-    expect(modal().textContent).toContain("Сценариев нет");
+    expect(modal().textContent).toContain("No scenarios");
 
-    btn("Добавить…").click();
+    btn("Add…").click();
     await flush();
     const name = field(0);
     const changing = field(1);
     expect(changing.value).toBe("A1");
-    type(name, "Рост");
+    type(name, "Growth");
     const value = field(3);
     expect(value.value).toBe("10"); // current value offered
     type(value, "15");
-    btn("Добавить сценарий").click();
+    btn("Add Scenario").click();
     await flush();
-    expect(f.save).toHaveBeenCalledWith("", { name: "Рост", comment: "", changingCells: "A1", values: ["15"] });
-    expect(modal().querySelector("option")?.textContent).toBe("Рост");
+    expect(f.save).toHaveBeenCalledWith("", { name: "Growth", comment: "", changingCells: "A1", values: ["15"] });
+    expect(modal().querySelector("option")?.textContent).toBe("Growth");
     expect(modal().textContent).toContain("A1 = 15");
 
-    btn("Показать").click();
+    btn("Show").click();
     await flush();
-    expect(f.show).toHaveBeenCalledWith("Рост");
+    expect(f.show).toHaveBeenCalledWith("Growth");
 
-    btn("Удалить").click();
+    btn("Delete").click();
     await flush();
-    expect(f.remove).toHaveBeenCalledWith("Рост");
+    expect(f.remove).toHaveBeenCalledWith("Growth");
     expect(f.store).toHaveLength(0);
     expect(f.onError).not.toHaveBeenCalled();
   });
 
   it("reports backend errors instead of failing silently", async () => {
     const f = fakeApi();
-    f.api.save = () => Promise.reject(new Error("имя уже занято"));
+    f.api.save = () => Promise.reject(new Error("name already exists"));
     openScenarioManagerModal(f.api, "A1");
     await flush();
-    btn("Добавить…").click();
+    btn("Add…").click();
     await flush();
-    type(field(0), "Рост");
-    btn("Добавить сценарий").click();
+    type(field(0), "Growth");
+    btn("Add Scenario").click();
     await flush();
-    expect(f.onError).toHaveBeenCalledWith(expect.stringContaining("имя уже занято"));
+    expect(f.onError).toHaveBeenCalledWith(expect.stringContaining("name already exists"));
   });
 
   it("asks for result cells and builds the report", async () => {
     const f = fakeApi();
-    f.store.push({ name: "Рост", comment: "", cells: [{ ref: "A1", value: "15" }] });
+    f.store.push({ name: "Growth", comment: "", cells: [{ ref: "A1", value: "15" }] });
     openScenarioManagerModal(f.api, "A1");
     await flush();
-    btn("Отчёт…").click();
+    btn("Summary…").click();
     const field = document.querySelector<HTMLInputElement>(".og-modal-card input");
     if (!field) throw new Error("report prompt is not open");
     field.value = "B1";
-    btn("Создать отчёт").click();
+    btn("Create Report").click();
     await flush();
     expect(f.summary).toHaveBeenCalledWith("B1");
   });
@@ -236,7 +236,7 @@ describe("forecast sheet dialog", () => {
     chart: {
       spec: {
         sheetId: "s",
-        title: "Прогноз",
+        title: "Forecast",
         type: "line" as const,
         dataRange: { start: { r: 0, c: 0 }, end: { r: 3, c: 2 } },
         x: 0,
@@ -246,12 +246,12 @@ describe("forecast sheet dialog", () => {
       },
       categories: ["01.01.2025", "01.02.2025", "01.03.2025"],
       series: [
-        { name: "Факт", values: [10, 20, 0], missing: [false, false, true] },
-        { name: "Прогноз", values: [0, 20, 30], missing: [true, false, false] }
+        { name: "Actual", values: [10, 20, 0], missing: [false, false, true] },
+        { name: "Forecast", values: [0, 20, 30], missing: [true, false, false] }
       ]
     },
     historyCount: 2,
-    stepLabel: "1 мес.",
+    stepLabel: "1 mo",
     endLabel: "01.03.2025",
     seasonality: 0
   });
@@ -280,7 +280,7 @@ describe("forecast sheet dialog", () => {
       })
     );
     expect(modal().querySelector(".og-pv-chart svg")).not.toBeNull();
-    expect(modal().textContent).toContain("шаг: 1 мес.");
+    expect(modal().textContent).toContain("step: 1 mo");
 
     // Change horizon, chart type, confidence level, manual seasonality and stats checkbox.
     type(field(2), "4");
@@ -292,7 +292,7 @@ describe("forecast sheet dialog", () => {
     type(field(4), "4");
     (one("input[type=checkbox]", 1) as HTMLInputElement).checked = true;
 
-    btn("Создать").click();
+    btn("Create").click();
     await flush();
 
     expect(create).toHaveBeenCalledWith({
@@ -312,15 +312,15 @@ describe("forecast sheet dialog", () => {
 
   it("keeps dialog open and reports error if create rejects", async () => {
     const preview = vi.fn(() => Promise.resolve(samplePreview()));
-    const create = vi.fn(() => Promise.reject(new Error("шаг дат неравномерен")));
+    const create = vi.fn(() => Promise.reject(new Error("date intervals are not uniform")));
     const onError = vi.fn();
     openForecastSheetModal({ timelineRange: "A1:A5", valuesRange: "B1:B5" }, { preview, create, onError });
     await flush();
 
-    btn("Создать").click();
+    btn("Create").click();
     await flush();
 
-    expect(onError).toHaveBeenCalledWith("шаг дат неравномерен");
+    expect(onError).toHaveBeenCalledWith("date intervals are not uniform");
     expect(document.querySelector(".og-modal-card")).not.toBeNull();
   });
 });
@@ -335,7 +335,7 @@ describe("solver dialog", () => {
       dirty: true,
       canUndo: true,
       canRedo: false,
-      undoLabel: "Поиск решения",
+      undoLabel: "Solver",
       redoLabel: "",
       autoRecalc: true,
       iterativeCalc: false,
@@ -351,7 +351,7 @@ describe("solver dialog", () => {
       Promise.resolve({
         mutation: okMutation,
         status: "optimal" as const,
-        message: "Решение найдено",
+        message: "Solver found a solution",
         methodUsed: "simplex",
         iterations: 3,
         originalObj: 0,
@@ -365,14 +365,14 @@ describe("solver dialog", () => {
     // Add two constraints: C2:C3 <= D2:D3 and B2:B3 int (auto-disables RHS).
     type(field(3), "C2:C3");
     type(field(4), "D2:D3");
-    btn("Добавить").click();
+    btn("Add").click();
 
     type(field(3), "B2:B3");
     const opSel = one("select.og-select", 0) as HTMLSelectElement;
     opSel.value = "int";
     opSel.dispatchEvent(new Event("change"));
     expect(field(4).disabled).toBe(true);
-    btn("Добавить").click();
+    btn("Add").click();
 
     // Choose Min goal, Simplex method, create Answer Report.
     const minRadio = one("input[type=radio]", 1) as HTMLInputElement;
@@ -381,7 +381,7 @@ describe("solver dialog", () => {
     (one("select.og-select", 2) as HTMLSelectElement).value = "simplex";
     (one("input[type=checkbox]", 1) as HTMLInputElement).checked = true;
 
-    btn("Найти решение").click();
+    btn("Solve").click();
     await flush();
 
     expect(onSolve).toHaveBeenCalledWith({
@@ -405,7 +405,7 @@ describe("solver dialog", () => {
       Promise.resolve({
         mutation: okMutation,
         status: "infeasible" as const,
-        message: "допустимого решения не существует",
+        message: "Solver could not find a feasible solution",
         methodUsed: "simplex",
         iterations: 2,
         originalObj: 0,
@@ -415,10 +415,10 @@ describe("solver dialog", () => {
       })
     );
     openSolverModal({ objectiveCell: "B5", changingCells: "B2:B3" }, onSolve);
-    btn("Найти решение").click();
+    btn("Solve").click();
     await flush();
 
-    expect(modal().textContent).toContain("допустимого решения не существует");
+    expect(modal().textContent).toContain("Solver could not find a feasible solution");
     expect(document.querySelector(".og-modal-card")).not.toBeNull();
   });
 });
@@ -433,12 +433,12 @@ describe("csv import wizard dialog", () => {
     numCols: 3,
     suggestedTypes: ["auto", "text", "number"] as ("auto" | "text" | "number")[],
     rows: [
-      ["Компания", "ИНН", "Сумма"],
-      ["ООО Альфа", "0077012345", "12345.67"]
+      ["Company", "TaxID", "Amount"],
+      ["Acme Corp", "0077012345", "12345.67"]
     ],
     rawRows: [
-      ["Компания", "ИНН", "Сумма"],
-      ["ООО Альфа", "0077012345", "12 345,67"]
+      ["Company", "TaxID", "Amount"],
+      ["Acme Corp", "0077012345", "12 345,67"]
     ]
   });
 
@@ -458,7 +458,7 @@ describe("csv import wizard dialog", () => {
 
     expect(modal().textContent).toContain("windows-1251");
     expect(modal().textContent).toContain("0077012345");
-    // Column 1 (ИНН) must default to suggested "text" in its header select.
+    // Column 1 (TaxID) must default to suggested "text" in its header select.
     const colSels = Array.from(modal().querySelectorAll<HTMLSelectElement>("select.og-csv-col-sel"));
     expect(colSels).toHaveLength(3);
     expect(colSels[1]?.value).toBe("text");
@@ -477,7 +477,7 @@ describe("csv import wizard dialog", () => {
     activeCellRadio.checked = true;
     activeCellRadio.dispatchEvent(new Event("change"));
 
-    btn("Импортировать").click();
+    btn("Import").click();
     await flush();
 
     expect(importFile).toHaveBeenCalledWith(
@@ -511,7 +511,7 @@ describe("fill series dialog", () => {
 
     type(field(0), "2");
     type(field(1), "46000");
-    btn("ОК").click();
+    btn("OK").click();
 
     expect(onApply).toHaveBeenCalledWith({
       direction: "cols",
@@ -528,12 +528,12 @@ describe("fill series dialog", () => {
 describe("review dialogs (workbook stats and spellcheck)", () => {
   it("renders workbook statistics table", () => {
     openWorkbookStatsModal({
-      currentSheet: { name: "Лист1", dataCells: 12, formulaCells: 4, tables: 1, pivots: 0, charts: 2, images: 0, shapes: 1, comments: 3, merges: 2 },
+      currentSheet: { name: "Sheet1", dataCells: 12, formulaCells: 4, tables: 1, pivots: 0, charts: 2, images: 0, shapes: 1, comments: 3, merges: 2 },
       workbook: { sheets: 3, dataCells: 40, formulaCells: 10, tables: 2, pivots: 1, charts: 3, images: 1, shapes: 1, comments: 5, merges: 4 }
     });
-    expect(modal().textContent).toContain("Лист «Лист1»");
+    expect(modal().textContent).toContain('Sheet "Sheet1"');
     expect(modal().textContent).toContain("40");
-    btn("ОК").click();
+    btn("OK").click();
     expect(document.querySelector(".og-modal-card")).toBeNull();
   });
 
@@ -544,8 +544,8 @@ describe("review dialogs (workbook stats and spellcheck)", () => {
     const api: SpellcheckDialogApi = {
       check: () =>
         Promise.resolve([
-          { sheetId: "s1", row: 0, col: 0, addr: "A1", word: "Бухгалтирия", cellText: "Бухгалтирия", suggestions: ["Бухгалтерия"] },
-          { sheetId: "s1", row: 1, col: 0, addr: "A2", word: "ОпенГрид", cellText: "ОпенГрид", suggestions: [] }
+          { sheetId: "s1", row: 0, col: 0, addr: "A1", word: "Accouting", cellText: "Accouting", suggestions: ["Accounting"] },
+          { sheetId: "s1", row: 1, col: 0, addr: "A2", word: "OpenGrid", cellText: "OpenGrid", suggestions: [] }
         ]),
       replace,
       addToDictionary,
@@ -556,17 +556,17 @@ describe("review dialogs (workbook stats and spellcheck)", () => {
     await flush();
 
     expect(jumpTo).toHaveBeenCalledWith(0, 0);
-    expect(field(0).value).toBe("Бухгалтирия");
-    expect(field(1).value).toBe("Бухгалтерия");
+    expect(field(0).value).toBe("Accouting");
+    expect(field(1).value).toBe("Accounting");
 
-    btn("Заменить").click();
+    btn("Replace").click();
     await flush();
-    expect(replace).toHaveBeenCalledWith("s1", 0, 0, "Бухгалтирия", "Бухгалтерия");
+    expect(replace).toHaveBeenCalledWith("s1", 0, 0, "Accouting", "Accounting");
 
-    expect(field(0).value).toBe("ОпенГрид");
-    btn("Добавить в словарь").click();
+    expect(field(0).value).toBe("OpenGrid");
+    btn("Add to dictionary").click();
     await flush();
-    expect(addToDictionary).toHaveBeenCalledWith("ОпенГрид");
-    expect(modal().textContent).toContain("Проверка орфографии завершена");
+    expect(addToDictionary).toHaveBeenCalledWith("OpenGrid");
+    expect(modal().textContent).toContain("Spelling check complete");
   });
 });

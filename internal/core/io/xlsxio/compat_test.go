@@ -48,9 +48,9 @@ func TestExcel365XLFNImportAndExportCachedValuesAndPerms(t *testing.T) {
 		t.Fatalf("imported formula should strip _xlfn. for display, got %q", raw)
 	}
 
-	// 2. Write Russian formula =СУММ(B1:B2) and modern =XLOOKUP(...), then inspect raw saved .xlsx!
+	// 2. Write formula =SUM(B1:B2) and modern =XLOOKUP(...), then inspect raw saved .xlsx!
 	hist := command.NewHistory(20)
-	_, _ = hist.Execute(wb, &command.SetCellInputCommand{SheetID: sh.ID, Ref: coord.CellRef{Row: 3, Col: 0}, Raw: "=СУММ(B1:B2)"})
+	_, _ = hist.Execute(wb, &command.SetCellInputCommand{SheetID: sh.ID, Ref: coord.CellRef{Row: 3, Col: 0}, Raw: "=SUM(B1:B2)"})
 	sh.TabColor = "#B45309"
 
 	outPath := filepath.Join(t.TempDir(), "exported.xlsx")
@@ -84,7 +84,7 @@ func TestExcel365XLFNImportAndExportCachedValuesAndPerms(t *testing.T) {
 	}
 	defer func() { _ = check.Close() }()
 
-	// Russian СУММ must be exported as English SUM!
+	// SUM must be exported as English SUM!
 	fA4, _ := check.GetCellFormula("Sheet1", "A4")
 	if !strings.HasPrefix(strings.ToUpper(fA4), "SUM(") {
 		t.Fatalf("exported A4 formula = %q, want English SUM(...)", fA4)

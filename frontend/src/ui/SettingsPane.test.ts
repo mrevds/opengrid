@@ -16,8 +16,9 @@ const defaults: UserSettings = {
   maxIterations: 100,
   maxChange: 0.001,
   formulaAutocomplete: true,
+  r1c1: false,
+  allowLocalPython: false,
   enterMove: "down",
-  numberLocale: "en",
   tourDone: true,
   keepVersions: 30,
   showFormulaBar: true,
@@ -27,7 +28,9 @@ const defaults: UserSettings = {
   autoSave: true,
   autoSaveMinutes: 1,
   defaultFolder: "",
-  recentLimit: 20
+  recentLimit: 20,
+  excelLikeMode: false,
+  keymapPreset: "default"
 };
 
 const options = (onSave: (s: UserSettings) => Promise<UserSettings>, folder = ""): SettingsPaneOptions => ({
@@ -80,37 +83,39 @@ afterEach(() => {
 describe("settings pane", () => {
   it("shows current values on pages and saves the edited ones", async () => {
     const onSave = vi.fn((s: UserSettings) => Promise.resolve(s));
-    open({ ...defaults, autoSave: false, autoSaveMinutes: 5 }, options(onSave, "/zz/Альфа"));
+    open({ ...defaults, autoSave: false, autoSaveMinutes: 5 }, options(onSave, "/zz/Alpha"));
     const pages = Array.from(card().querySelectorAll<HTMLElement>(".og-settings-page"));
     expect(pages.map((p) => p.hidden)).toEqual([false, true, true, true, true]);
-    page("Сохранение").click();
+    page("Saving").click();
     expect(pages[4]?.hidden).toBe(false);
-    expect(input("Интервал, мин").disabled).toBe(true);
-    expect(input("Предельное число итераций").disabled).toBe(true);
+    expect(input("Interval, min").disabled).toBe(true);
+    expect(input("Maximum iterations").disabled).toBe(true);
 
-    input("Имя пользователя").value = "  Альфа ";
-    select("Тема").value = "system";
-    select("Цвет оформления").value = "teal";
-    select("Шрифт новых книг").value = "Arial";
-    input("Размер шрифта").value = "10";
-    input("Число листов в новой книге").value = "3";
-    select("Вычисления в книге").value = "manual";
-    const iter = checkbox("Включить итеративные вычисления");
+    input("User name").value = "  Alpha ";
+    select("Theme").value = "system";
+    select("Accent palette").value = "teal";
+    select("Default font for new workbooks").value = "Arial";
+    input("Font size").value = "10";
+    input("Sheets in new workbook").value = "3";
+    select("Workbook calculation").value = "manual";
+    const iter = checkbox("Enable iterative calculation");
     iter.checked = true;
     iter.dispatchEvent(new Event("change"));
-    expect(input("Предельное число итераций").disabled).toBe(false);
-    input("Предельное число итераций").value = "50";
-    checkbox("Подсказывать функции при вводе формул").checked = false;
-    select("После нажатия Enter переходить").value = "right";
-    checkbox("Сетка").checked = false;
-    input("Масштаб при запуске, %").value = "120";
-    btn("Выбрать…").click();
+    expect(input("Maximum iterations").disabled).toBe(false);
+    input("Maximum iterations").value = "50";
+    checkbox("Formula autocomplete").checked = false;
+    checkbox("R1C1 reference style").checked = true;
+    checkbox("Allow local PY() formulas (requires python3)").checked = true;
+    select("After pressing Enter, move selection").value = "right";
+    checkbox("Gridlines").checked = false;
+    input("Default zoom, %").value = "120";
+    btn("Browse…").click();
     await flush();
-    btn("Сохранить").click();
+    btn("Save").click();
     await flush();
     expect(onSave).toHaveBeenCalledWith({
       ...defaults,
-      userName: "Альфа",
+      userName: "Alpha",
       theme: "system",
       palette: "teal",
       fontFamily: "Arial",
@@ -120,45 +125,150 @@ describe("settings pane", () => {
       iterative: true,
       maxIterations: 50,
       formulaAutocomplete: false,
+      r1c1: true,
+      allowLocalPython: true,
       enterMove: "right",
       showGridlines: false,
       defaultZoom: 120,
       autoSave: false,
       autoSaveMinutes: 5,
-      defaultFolder: "/zz/Альфа"
+      defaultFolder: "/zz/Alpha"
     });
     // The form stays on the page with the saved values and the same section.
-    expect(card().querySelector(".og-field-error")?.textContent).toBe("Сохранено");
-    expect(input("Имя пользователя").value).toBe("Альфа");
-    expect(card().querySelector(".og-settings-tab.active")?.textContent).toBe("Сохранение");
+    expect(card().querySelector(".og-field-error")?.textContent).toBe("Saved");
+    expect(input("User name").value).toBe("Alpha");
+    expect(card().querySelector(".og-settings-tab.active")?.textContent).toBe("Saving");
   });
 
   it("discards unsaved edits", () => {
     open(defaults, options(() => Promise.resolve(defaults)));
-    input("Имя пользователя").value = "Бета";
-    btn("Отменить изменения").click();
-    expect(input("Имя пользователя").value).toBe("");
+    input("User name").value = "Beta";
+    btn("Discard changes").click();
+    expect(input("User name").value).toBe("");
   });
 
   it("keeps a font that is not installed in the list", () => {
-    open({ ...defaults, fontFamily: "Бета Sans" }, options(() => Promise.resolve(defaults)));
-    expect(select("Шрифт новых книг").value).toBe("Бета Sans");
+    open({ ...defaults, fontFamily: "Beta Sans" }, options(() => Promise.resolve(defaults)));
+    expect(select("Default font for new workbooks").value).toBe("Beta Sans");
   });
 
   it("keeps the dialog open on bad input or a backend error and shows the page with the error", async () => {
-    const onSave = vi.fn(() => Promise.reject(new Error("число листов должно быть от 1 до 255")));
+    const onSave = vi.fn(() => Promise.reject(new Error("sheet count must be between 1 and 255")));
     open(defaults, options(onSave));
-    page("Вид").click();
-    input("Число листов в новой книге").value = "0";
-    btn("Сохранить").click();
+    page("View").click();
+    input("Sheets in new workbook").value = "0";
+    btn("Save").click();
     expect(onSave).not.toHaveBeenCalled();
-    expect(card().querySelector(".og-field-error")?.textContent).toContain("от 1 до 255");
+    expect(card().querySelector(".og-field-error")?.textContent).toContain("between 1 and 255");
     expect(card().querySelectorAll<HTMLElement>(".og-settings-page")[0]?.hidden).toBe(false);
 
-    input("Число листов в новой книге").value = "2";
-    btn("Сохранить").click();
+    input("Sheets in new workbook").value = "2";
+    btn("Save").click();
     await flush();
     expect(onSave).toHaveBeenCalledTimes(1);
-    expect(card().querySelector(".og-field-error")?.textContent).toContain("число листов");
+    expect(card().querySelector(".og-field-error")?.textContent).toContain("sheet count");
+  });
+
+  it("toggles Excel-like mode and keymap preset and saves them", async () => {
+    const onSave = vi.fn((s: UserSettings) => Promise.resolve(s));
+    open(defaults, options(onSave));
+    checkbox("Excel-like mode (familiar layout & shortcuts)").checked = true;
+    select("Keymap preset").value = "excel";
+    btn("Save").click();
+    await flush();
+    expect(onSave).toHaveBeenCalledWith({
+      ...defaults,
+      excelLikeMode: true,
+      keymapPreset: "excel"
+    });
+  });
+
+  it("applies Excel-like preset to draft controls and saves updated values", async () => {
+    const onSave = vi.fn((s: UserSettings) => Promise.resolve(s));
+    open({
+      ...defaults,
+      palette: "cobalt",
+      fontFamily: "Arial",
+      fontSize: 13,
+      enterMove: "right",
+      showFormulaBar: false,
+      showGridlines: false,
+      showStatusBar: false
+    }, options(onSave));
+    btn("Apply Excel-like Preset").click();
+    expect(checkbox("Excel-like mode (familiar layout & shortcuts)").checked).toBe(true);
+    expect(select("Keymap preset").value).toBe("excel");
+    expect(select("Accent palette").value).toBe("emerald");
+    expect(select("Default font for new workbooks").value).toBe("Calibri");
+    expect(input("Font size").value).toBe("11");
+    btn("Save").click();
+    await flush();
+    expect(onSave).toHaveBeenCalledWith({
+      ...defaults,
+      excelLikeMode: true,
+      keymapPreset: "excel",
+      palette: "emerald",
+      fontFamily: "Calibri",
+      fontSize: 11,
+      enterMove: "down",
+      showFormulaBar: true,
+      showGridlines: true,
+      showStatusBar: true,
+      formulaAutocomplete: true
+    });
+  });
+
+  it("supports optional preset, import, and export hooks", async () => {
+    const onSave = vi.fn((s: UserSettings) => Promise.resolve(s));
+    const presetResult: UserSettings = {
+      ...defaults,
+      excelLikeMode: true,
+      keymapPreset: "excel",
+      palette: "emerald",
+      customShortcuts: { calcNow: "F9" }
+    };
+    const importedResult: UserSettings = {
+      ...defaults,
+      userName: "ImportedUser",
+      excelLikeMode: true,
+      keymapPreset: "excel"
+    };
+    const onApplyExcelPreset = vi.fn(() => Promise.resolve(presetResult));
+    const onImportSettings = vi.fn(() => Promise.resolve(importedResult));
+    const onExportSettings = vi.fn(() => Promise.resolve(JSON.stringify(presetResult)));
+
+    open(defaults, {
+      ...options(onSave),
+      onApplyExcelPreset,
+      onImportSettings,
+      onExportSettings
+    });
+
+    btn("Apply Excel-like Preset").click();
+    await flush();
+    expect(onApplyExcelPreset).toHaveBeenCalledTimes(1);
+    expect(checkbox("Excel-like mode (familiar layout & shortcuts)").checked).toBe(true);
+    expect(select("Keymap preset").value).toBe("excel");
+
+    const createObjUrl = vi.fn(() => "blob:mock");
+    const revokeObjUrl = vi.fn();
+    vi.stubGlobal("URL", { createObjectURL: createObjUrl, revokeObjectURL: revokeObjUrl });
+    const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    btn("Export Settings JSON").click();
+    await flush();
+    expect(onExportSettings).toHaveBeenCalledTimes(1);
+    expect(createObjUrl).toHaveBeenCalledTimes(1);
+    expect(revokeObjUrl).toHaveBeenCalledTimes(1);
+    anchorClick.mockRestore();
+    vi.unstubAllGlobals();
+
+    const fileInput = card().querySelector<HTMLInputElement>('input[type="file"]');
+    if (!fileInput) throw new Error("missing file input");
+    const mockFile = { text: () => Promise.resolve('{"userName":"ImportedUser"}') } as unknown as File;
+    Object.defineProperty(fileInput, "files", { value: [mockFile], configurable: true });
+    fileInput.dispatchEvent(new Event("change"));
+    await flush();
+    expect(onImportSettings).toHaveBeenCalledWith('{"userName":"ImportedUser"}');
+    expect(input("User name").value).toBe("ImportedUser");
   });
 });

@@ -13,7 +13,7 @@ import (
 	"opengrid/internal/core/workbook"
 )
 
-// Data → «Промежуточные итоги» (Excel's Subtotal): a total row after every group of equal values in
+// Data -> Subtotal: a total row after every group of equal values in
 // one column, a grand total, and outline groups to collapse the details.
 
 // SubtotalFuncs maps the dialog's operations to SUBTOTAL codes and the label Excel puts on the row.
@@ -21,11 +21,11 @@ var subtotalFuncs = map[string]struct {
 	code  int
 	label string
 }{
-	"SUM":     {9, "Итог"},
-	"COUNT":   {3, "Количество"},
-	"AVERAGE": {1, "Среднее"},
-	"MAX":     {4, "Максимум"},
-	"MIN":     {5, "Минимум"},
+	"SUM":     {9, "Total"},
+	"COUNT":   {3, "Count"},
+	"AVERAGE": {1, "Average"},
+	"MAX":     {4, "Max"},
+	"MIN":     {5, "Min"},
 }
 
 // SubtotalField describes one column of the selected table for the dialog.
@@ -66,10 +66,10 @@ func (a *App) ApplySubtotals(sheetID string, r1, c1, r2, c2, groupCol int32, fn 
 	r1, c1, r2, c2 = n.Start.Row, n.Start.Col, n.End.Row, n.End.Col
 	f, ok := subtotalFuncs[strings.ToUpper(fn)]
 	if !ok {
-		return dto.MutationResponse{}, fmt.Errorf("неизвестная операция %q", fn)
+		return dto.MutationResponse{}, fmt.Errorf("unknown function %q", fn)
 	}
 	// Ignore blank rows at the bottom of the selection (a whole-column selection, or rows freed by
-	// «Заменить текущие итоги»).
+	// "Replace current subtotals").
 	for r2 > r1 {
 		blank := true
 		for c := c1; c <= c2 && blank; c++ {
@@ -81,10 +81,10 @@ func (a *App) ApplySubtotals(sheetID string, r1, c1, r2, c2, groupCol int32, fn 
 		r2--
 	}
 	if r2 <= r1 {
-		return dto.MutationResponse{}, fmt.Errorf("выделите таблицу с заголовками и хотя бы одной строкой данных")
+		return dto.MutationResponse{}, fmt.Errorf("select a table with headers and at least one data row")
 	}
 	if groupCol < 0 || groupCol > c2-c1 {
-		return dto.MutationResponse{}, fmt.Errorf("столбец группировки вне таблицы")
+		return dto.MutationResponse{}, fmt.Errorf("grouping column is outside the table")
 	}
 	var cols []int32
 	for _, tc := range totalCols {
@@ -93,7 +93,7 @@ func (a *App) ApplySubtotals(sheetID string, r1, c1, r2, c2, groupCol int32, fn 
 		}
 	}
 	if len(cols) == 0 {
-		return dto.MutationResponse{}, fmt.Errorf("отметьте хотя бы один столбец, по которому считать итоги")
+		return dto.MutationResponse{}, fmt.Errorf("select at least one column to subtotal")
 	}
 	slices.Sort(cols)
 
@@ -140,12 +140,9 @@ func (a *App) ApplySubtotals(sheetID string, r1, c1, r2, c2, groupCol int32, fn 
 	last := r2 + int32(len(runs)) // last subtotal row after all inserts
 	grand := last + 1
 	cmds = append(cmds, &command.InsertRowsCommand{SheetID: sheetID, AtRow: grand, Count: 1})
-	grandLabel := "Общий итог"
-	if f.label != "Итог" {
-		grandLabel = "Общий " + strings.ToLower(f.label)
-		if f.label == "Количество" {
-			grandLabel = "Общее количество"
-		}
+	grandLabel := "Grand Total"
+	if f.label != "Total" {
+		grandLabel = "Grand " + f.label
 	}
 	cmds = append(cmds, &command.SetCellInputCommand{SheetID: sheetID, Ref: coord.CellRef{Row: grand, Col: c1 + groupCol}, Raw: grandLabel})
 	for _, off := range cols {
@@ -171,14 +168,14 @@ func (a *App) ApplySubtotals(sheetID string, r1, c1, r2, c2, groupCol int32, fn 
 			return nil
 		},
 	})
-	if _, err := a.history.Execute(a.wb, &command.BatchCommand{Name: "Промежуточные итоги", Commands: cmds}); err != nil {
+	if _, err := a.history.Execute(a.wb, &command.BatchCommand{Name: "Subtotal", Commands: cmds}); err != nil {
 		return dto.MutationResponse{}, err
 	}
 	return a.mutationRespLocked(sheetID, true), nil
 }
 
 // RemoveSubtotals deletes the subtotal rows (rows holding a SUBTOTAL formula) of the range and the
-// outline groups inside it — Excel's «Убрать все». One undo step.
+// outline groups inside it — "Remove All". One undo step.
 func (a *App) RemoveSubtotals(sheetID string, r1, c1, r2, c2 int32) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -201,7 +198,7 @@ func (a *App) RemoveSubtotals(sheetID string, r1, c1, r2, c2 int32) (dto.Mutatio
 		}
 	}
 	if len(rows) == 0 {
-		return dto.MutationResponse{}, fmt.Errorf("в выделенной таблице нет промежуточных итогов")
+		return dto.MutationResponse{}, fmt.Errorf("no subtotals found in the selected table")
 	}
 	var cmds []command.Command
 	cmds = append(cmds, &command.ObjectsCommand{
@@ -227,7 +224,7 @@ func (a *App) RemoveSubtotals(sheetID string, r1, c1, r2, c2 int32) (dto.Mutatio
 	for i := len(rows) - 1; i >= 0; i-- {
 		cmds = append(cmds, &command.DeleteRowsCommand{SheetID: sheetID, AtRow: rows[i], Count: 1})
 	}
-	if _, err := a.history.Execute(a.wb, &command.BatchCommand{Name: "Убрать промежуточные итоги", Commands: cmds}); err != nil {
+	if _, err := a.history.Execute(a.wb, &command.BatchCommand{Name: "Remove Subtotals", Commands: cmds}); err != nil {
 		return dto.MutationResponse{}, err
 	}
 	return a.mutationRespLocked(sheetID, true), nil

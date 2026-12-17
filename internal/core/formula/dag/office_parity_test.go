@@ -7,19 +7,19 @@ import (
 	"opengrid/internal/core/value"
 )
 
-func TestOfficeParityWholeColRuAliasesArrayLitAnd3D(t *testing.T) {
+func TestOfficeParityWholeColArrayLitAnd3D(t *testing.T) {
 	wb, h, sid1 := newTestSheetWithEngine()
 	wb.Sheets[0].Name = "Янв"
 	sh2, _ := wb.AddSheet("Фев")
 	sh3, _ := wb.AddSheet("Мар")
 
-	// Test Russian decimal comma + Russian date input + whole-column SUM(A:A) + Russian aliases!
+	// Test decimal comma + DD.MM.YYYY date input + whole-column SUM(A:A) + semicolon args + array literals!
 	mustSet(t, wb, h, sid1, "A1", "12,50")
 	mustSet(t, wb, h, sid1, "A2", "7,50")
 	mustSet(t, wb, h, sid1, "A3", "08.12.2026")
-	mustSet(t, wb, h, sid1, "B1", "=СУММ(A:A)")
-	mustSet(t, wb, h, sid1, "B2", `=ЕСЛИ(A1>10; "Ок"; "Нет")`)
-	mustSet(t, wb, h, sid1, "B3", "=ГОД(A3)")
+	mustSet(t, wb, h, sid1, "B1", "=SUM(A:A)")
+	mustSet(t, wb, h, sid1, "B2", `=IF(A1>10; "Ok"; "No")`)
+	mustSet(t, wb, h, sid1, "B3", "=YEAR(A3)")
 	mustSet(t, wb, h, sid1, "B4", "=SUM({1,2,3;4,5,6})")
 	mustSet(t, wb, h, sid1, "B5", "=TRANSPOSE({10,20})")
 	mustSet(t, wb, h, sid1, "B7", "=CONVERT(100, \"C\", \"F\")")
@@ -35,8 +35,8 @@ func TestOfficeParityWholeColRuAliasesArrayLitAnd3D(t *testing.T) {
 	if got := getVal(t, wb, sid1, "A1"); got != value.Number(12.5) {
 		t.Errorf("RU comma A1 = %+v, want 12.5", got)
 	}
-	if got := getVal(t, wb, sid1, "B2"); got != value.String("Ок") {
-		t.Errorf("RU ЕСЛИ B2 = %+v, want Ок", got)
+	if got := getVal(t, wb, sid1, "B2"); got != value.String("Ok") {
+		t.Errorf("IF B2 = %+v, want Ok", got)
 	}
 	if got := getVal(t, wb, sid1, "B3"); got != value.Number(2026) {
 		t.Errorf("RU date YEAR B3 = %+v, want 2026", got)

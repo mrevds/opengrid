@@ -257,90 +257,90 @@ export function shapeDefaultSize(kind: ShapeKind): { width: number; height: numb
 
 export const SHAPE_GALLERY: Array<{ title: string; items: Array<[ShapeKind, string]> }> = [
   {
-    title: "Линии и надписи",
+    title: "Lines & Text Boxes",
     items: [
-      ["line", "Линия"],
-      ["textbox", "Надпись"]
+      ["line", "Line"],
+      ["textbox", "Text Box"]
     ]
   },
   {
-    title: "Прямоугольники",
+    title: "Rectangles",
     items: [
-      ["rect", "Прямоугольник"],
-      ["roundRect", "Скруглённый прямоугольник"],
-      ["frame", "Рамка"]
+      ["rect", "Rectangle"],
+      ["roundRect", "Rounded Rectangle"],
+      ["frame", "Frame"]
     ]
   },
   {
-    title: "Основные фигуры",
+    title: "Basic Shapes",
     items: [
-      ["ellipse", "Овал"],
-      ["triangle", "Треугольник"],
-      ["rtTriangle", "Прямоугольный треугольник"],
-      ["diamond", "Ромб"],
-      ["parallelogram", "Параллелограмм"],
-      ["trapezoid", "Трапеция"],
-      ["pentagon", "Пятиугольник"],
-      ["hexagon", "Шестиугольник"],
-      ["octagon", "Восьмиугольник"],
-      ["plus", "Плюс"],
-      ["star4", "Звезда 4"],
-      ["star5", "Звезда 5"],
-      ["star6", "Звезда 6"],
-      ["star8", "Звезда 8"],
-      ["can", "Цилиндр"],
-      ["cube", "Куб"],
-      ["donut", "Кольцо"],
-      ["foldedCorner", "Загнутый уголок"],
-      ["bevel", "Рельефный прямоугольник"],
-      ["cloud", "Облако"],
-      ["heart", "Сердце"],
-      ["lightningBolt", "Молния"],
-      ["sun", "Солнце"],
-      ["moon", "Полумесяц"]
+      ["ellipse", "Oval"],
+      ["triangle", "Triangle"],
+      ["rtTriangle", "Right Triangle"],
+      ["diamond", "Diamond"],
+      ["parallelogram", "Parallelogram"],
+      ["trapezoid", "Trapezoid"],
+      ["pentagon", "Pentagon"],
+      ["hexagon", "Hexagon"],
+      ["octagon", "Octagon"],
+      ["plus", "Cross"],
+      ["star4", "4-Point Star"],
+      ["star5", "5-Point Star"],
+      ["star6", "6-Point Star"],
+      ["star8", "8-Point Star"],
+      ["can", "Cylinder"],
+      ["cube", "Cube"],
+      ["donut", "Donut"],
+      ["foldedCorner", "Folded Corner"],
+      ["bevel", "Bevel"],
+      ["cloud", "Cloud"],
+      ["heart", "Heart"],
+      ["lightningBolt", "Lightning Bolt"],
+      ["sun", "Sun"],
+      ["moon", "Crescent Moon"]
     ]
   },
   {
-    title: "Фигурные стрелки",
+    title: "Block Arrows",
     items: [
-      ["rightArrow", "Стрелка вправо"],
-      ["leftArrow", "Стрелка влево"],
-      ["upArrow", "Стрелка вверх"],
-      ["downArrow", "Стрелка вниз"],
-      ["leftRightArrow", "Двойная стрелка"],
-      ["upDownArrow", "Стрелка вверх-вниз"],
-      ["quadArrow", "Четырёхсторонняя стрелка"],
-      ["homePlate", "Указатель"],
-      ["chevron", "Шеврон"]
+      ["rightArrow", "Right Arrow"],
+      ["leftArrow", "Left Arrow"],
+      ["upArrow", "Up Arrow"],
+      ["downArrow", "Down Arrow"],
+      ["leftRightArrow", "Left-Right Arrow"],
+      ["upDownArrow", "Up-Down Arrow"],
+      ["quadArrow", "Quad Arrow"],
+      ["homePlate", "Pentagon Arrow"],
+      ["chevron", "Chevron"]
     ]
   },
   {
-    title: "Блок-схема",
+    title: "Flowchart",
     items: [
-      ["flowChartProcess", "Процесс"],
-      ["flowChartAlternateProcess", "Альтернативный процесс"],
-      ["flowChartDecision", "Решение"],
-      ["flowChartInputOutput", "Данные"],
-      ["flowChartTerminator", "Начало / конец"],
-      ["flowChartDocument", "Документ"],
-      ["flowChartPredefinedProcess", "Подпрограмма"],
-      ["flowChartPreparation", "Подготовка"],
-      ["flowChartConnector", "Соединитель"],
-      ["flowChartDelay", "Задержка"],
-      ["flowChartDisplay", "Дисплей"],
-      ["flowChartExtract", "Извлечение"],
-      ["flowChartOr", "ИЛИ"],
-      ["flowChartSummingJunction", "Суммирующий переход"],
-      ["flowChartSort", "Сортировка"]
+      ["flowChartProcess", "Process"],
+      ["flowChartAlternateProcess", "Alternate Process"],
+      ["flowChartDecision", "Decision"],
+      ["flowChartInputOutput", "Data"],
+      ["flowChartTerminator", "Terminator"],
+      ["flowChartDocument", "Document"],
+      ["flowChartPredefinedProcess", "Predefined Process"],
+      ["flowChartPreparation", "Preparation"],
+      ["flowChartConnector", "Connector"],
+      ["flowChartDelay", "Delay"],
+      ["flowChartDisplay", "Display"],
+      ["flowChartExtract", "Extract"],
+      ["flowChartOr", "Or"],
+      ["flowChartSummingJunction", "Summing Junction"],
+      ["flowChartSort", "Sort"]
     ]
   },
   {
-    title: "Выноски",
+    title: "Callouts",
     items: [
-      ["wedgeRectCallout", "Прямоугольная выноска"],
-      ["wedgeRoundRectCallout", "Скруглённая выноска"],
-      ["wedgeEllipseCallout", "Овальная выноска"],
-      ["cloudCallout", "Выноска-облако"]
+      ["wedgeRectCallout", "Rectangular Callout"],
+      ["wedgeRoundRectCallout", "Rounded Rectangular Callout"],
+      ["wedgeEllipseCallout", "Oval Callout"],
+      ["cloudCallout", "Cloud Callout"]
     ]
   }
 ];

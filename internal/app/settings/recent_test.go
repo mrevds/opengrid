@@ -10,8 +10,8 @@ func TestRecentOrderLimitAndRemove(t *testing.T) {
 	dir := t.TempDir()
 	r := NewRecent(env{dir: dir})
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	a, b, c := filepath.Join(dir, "Альфа.xlsx"), filepath.Join(dir, "Бета.xlsx"), filepath.Join(dir, "Гамма.xlsx")
-	for i, p := range []string{a, b, c, a} { // reopening Альфа moves it to the top
+	a, b, c := filepath.Join(dir, "Alpha.xlsx"), filepath.Join(dir, "Beta.xlsx"), filepath.Join(dir, "Gamma.xlsx")
+	for i, p := range []string{a, b, c, a} { // reopening Alpha moves it to the top
 		if err := r.Touch(p, 3, t0.Add(time.Duration(i)*time.Hour)); err != nil {
 			t.Fatal(err)
 		}
@@ -23,7 +23,7 @@ func TestRecentOrderLimitAndRemove(t *testing.T) {
 	if !got[0].OpenedAt.Equal(t0.Add(3 * time.Hour)) {
 		t.Fatalf("time of reopened entry = %v", got[0].OpenedAt)
 	}
-	if err := r.Touch(filepath.Join(dir, "Дельта.xlsx"), 3, t0); err != nil {
+	if err := r.Touch(filepath.Join(dir, "Delta.xlsx"), 3, t0); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.List(); len(got) != 3 || got[2].Path != c {
@@ -47,7 +47,7 @@ func TestRecentPinnedStayOnTopAndSurviveClear(t *testing.T) {
 	dir := t.TempDir()
 	r := NewRecent(env{dir: dir})
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	a, b, c := filepath.Join(dir, "Альфа.xlsx"), filepath.Join(dir, "Бета.xlsx"), filepath.Join(dir, "Гамма.xlsx")
+	a, b, c := filepath.Join(dir, "Alpha.xlsx"), filepath.Join(dir, "Beta.xlsx"), filepath.Join(dir, "Gamma.xlsx")
 	for i, p := range []string{a, b} {
 		if err := r.Touch(p, 2, t0.Add(time.Duration(i)*time.Hour)); err != nil {
 			t.Fatal(err)
@@ -77,7 +77,7 @@ func TestRecentPinnedStayOnTopAndSurviveClear(t *testing.T) {
 	if got := r.List(); len(got) != 1 || got[0].Path != a {
 		t.Fatalf("clear must keep pinned: %+v", got)
 	}
-	if err := r.SetPinned(filepath.Join(dir, "нет.xlsx"), true); err == nil {
+	if err := r.SetPinned(filepath.Join(dir, "missing.xlsx"), true); err == nil {
 		t.Fatal("pinning an unknown file must fail")
 	}
 }

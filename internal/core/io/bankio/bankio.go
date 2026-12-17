@@ -53,7 +53,7 @@ type Statement struct {
 // Parse decodes and parses a 1CClientBankExchange text file (Windows-1251, CP866, or UTF-8).
 func Parse(raw []byte) (*Statement, error) {
 	if len(raw) == 0 {
-		return nil, fmt.Errorf("пустой файл выписки")
+		return nil, fmt.Errorf("empty bank statement file")
 	}
 	text := decodeBankText(raw)
 	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
@@ -70,7 +70,7 @@ func Parse(raw []byte) (*Statement, error) {
 		break
 	}
 	if !headerFound {
-		return nil, fmt.Errorf("файл не начинается с заголовка 1CClientBankExchange")
+		return nil, fmt.Errorf("file does not start with 1CClientBankExchange header")
 	}
 
 	st := &Statement{}

@@ -11,7 +11,7 @@ import (
 func TestXLFNPrefixCoverage(t *testing.T) {
 	unprefixed := map[string]bool{"ERROR.TYPE": true, "ISO.CEILING": true, "NETWORKDAYS.INTL": true, "WORKDAY.INTL": true}
 	for _, n := range NewDefaultRegistry().Names() {
-		if !strings.Contains(n, ".") || unprefixed[n] || strings.ContainsAny(n, "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ") {
+		if !strings.Contains(n, ".") || unprefixed[n] {
 			continue
 		}
 		if ToXLSXFuncName(n) != "_xlfn."+n {

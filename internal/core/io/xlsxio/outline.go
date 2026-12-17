@@ -130,51 +130,32 @@ func outlineCollapsedPatches(wb *workbook.Workbook) map[int]outlinePatch {
 }
 
 // importOutlineGroups reconstructs Sheet.RowGroups and Sheet.ColGroups from outline levels and
-// collapsed flags extracted from worksheet XML (falling back to excelize APIs when XML was absent).
-func importOutlineGroups(f *excelize.File, sh *workbook.Sheet, meta worksheetXMLMeta, rowsSeen int32) {
+// collapsed flags extracted from worksheet XML.
+func importOutlineGroups(sh *workbook.Sheet, meta worksheetXMLMeta) {
 	rowLevels := make(map[int32]uint8)
 	collapsedRows := make(map[int32]bool)
 	colLevels := make(map[int32]uint8)
 	collapsedCols := make(map[int32]bool)
 
-	if meta.scanned {
-		for r, p := range meta.rows {
-			if p.outlineLevel > 0 {
-				rowLevels[r] = min(p.outlineLevel, maxOutlineLevel)
-			}
-			if p.collapsed {
-				collapsedRows[r] = true
-			}
+	for r, p := range meta.rows {
+		if p.outlineLevel > 0 {
+			rowLevels[r] = min(p.outlineLevel, maxOutlineLevel)
 		}
-		for c, p := range meta.cols {
-			if p.outlineLevel > 0 {
-				colLevels[c] = min(p.outlineLevel, maxOutlineLevel)
-			}
-			if p.collapsed {
-				collapsedCols[c] = true
-			}
-			if p.hidden {
-				cp := sh.ColMeta[c]
-				cp.Hidden = true
-				sh.ColMeta[c] = cp
-			}
+		if p.collapsed {
+			collapsedRows[r] = true
 		}
-	} else {
-		lastRow := rowsSeen - 1
-		var maxCol int32 = -1
-		if b, ok := sh.Grid.UsedBounds(); ok {
-			lastRow = max(lastRow, b.End.Row)
-			maxCol = min(b.End.Col, 256)
+	}
+	for c, p := range meta.cols {
+		if p.outlineLevel > 0 {
+			colLevels[c] = min(p.outlineLevel, maxOutlineLevel)
 		}
-		for r := int32(0); r <= min(lastRow, maxGeometryRows-1); r++ {
-			if lvl, err := f.GetRowOutlineLevel(sh.Name, int(r+1)); err == nil && lvl > 0 {
-				rowLevels[r] = min(lvl, maxOutlineLevel)
-			}
+		if p.collapsed {
+			collapsedCols[c] = true
 		}
-		for c := int32(0); c <= maxCol; c++ {
-			if lvl, err := f.GetColOutlineLevel(sh.Name, coord.ColToName(c)); err == nil && lvl > 0 {
-				colLevels[c] = min(lvl, maxOutlineLevel)
-			}
+		if p.hidden {
+			cp := sh.ColMeta[c]
+			cp.Hidden = true
+			sh.ColMeta[c] = cp
 		}
 	}
 

@@ -41,10 +41,10 @@ func (a *App) ImportDataDialog() (dto.DataImportResult, error) {
 	}
 	path, err := wailsruntime.OpenFileDialog(a.ctx, wailsruntime.OpenDialogOptions{
 		DefaultDirectory: a.dialogDir(),
-		Title:            "Импорт JSON или XML",
+		Title:            "Import JSON or XML",
 		Filters: []wailsruntime.FileFilter{
-			{DisplayName: "JSON и XML (*.json, *.jsonl, *.xml)", Pattern: "*.json;*.jsonl;*.ndjson;*.xml"},
-			{DisplayName: "Все файлы (*.*)", Pattern: "*.*"},
+			{DisplayName: "JSON & XML (*.json, *.jsonl, *.xml)", Pattern: "*.json;*.jsonl;*.ndjson;*.xml"},
+			{DisplayName: "All Files (*.*)", Pattern: "*.*"},
 		},
 	})
 	if err != nil || path == "" {
@@ -70,10 +70,10 @@ func (a *App) ImportDataFile(path string) (dto.DataImportResult, error) {
 func readLimited(path string) ([]byte, error) {
 	st, err := os.Stat(path)
 	if err != nil {
-		return nil, fmt.Errorf("не удалось открыть файл: %w", err)
+		return nil, fmt.Errorf("failed to open file: %w", err)
 	}
 	if st.Size() > maxDownload {
-		return nil, fmt.Errorf("файл больше %d МБ", maxDownload>>20)
+		return nil, fmt.Errorf("file exceeds %d MB", maxDownload>>20)
 	}
 	return os.ReadFile(path)
 }
@@ -142,7 +142,7 @@ func (a *App) tableSheet(name string, tb dataio.Table) *workbook.Sheet {
 
 func (a *App) addTableSheet(name string, tb dataio.Table) (dto.DataImportResult, error) {
 	if len(tb.Rows)+1 > int(coord.MaxRows) || len(tb.Headers) > int(coord.MaxCols) {
-		return dto.DataImportResult{}, fmt.Errorf("таблица не помещается на лист")
+		return dto.DataImportResult{}, fmt.Errorf("table does not fit on the sheet")
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -150,7 +150,7 @@ func (a *App) addTableSheet(name string, tb dataio.Table) (dto.DataImportResult,
 		return dto.DataImportResult{}, err
 	}
 	sh := a.tableSheet(name, tb)
-	if _, err := a.history.Execute(a.wb, &command.AddPopulatedSheetCommand{LabelText: "Импорт данных", Sheet: sh}); err != nil {
+	if _, err := a.history.Execute(a.wb, &command.AddPopulatedSheetCommand{LabelText: "Import Data", Sheet: sh}); err != nil {
 		return dto.DataImportResult{}, err
 	}
 	return dto.DataImportResult{
@@ -169,7 +169,7 @@ func sourceURL(raw string) (string, error) {
 	s := strings.TrimSpace(raw)
 	u, err := url.Parse(s)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return "", fmt.Errorf("нужна ссылка, начинающаяся с http:// или https://")
+		return "", fmt.Errorf("URL must start with http:// or https://")
 	}
 	if m := googleSheetRe.FindStringSubmatch(s); m != nil {
 		gid := u.Query().Get("gid")
@@ -202,27 +202,27 @@ func (a *App) ImportFromURL(link string) (dto.DataImportResult, error) {
 	req.Header.Set("Accept", "application/json, text/csv, application/xml, text/xml, */*")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return dto.DataImportResult{}, fmt.Errorf("не удалось загрузить: %w", err)
+		return dto.DataImportResult{}, fmt.Errorf("failed to fetch URL: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		if strings.Contains(src, "docs.google.com") {
-			return dto.DataImportResult{}, fmt.Errorf("таблица Google недоступна (код %d): откройте доступ «Все, у кого есть ссылка»", resp.StatusCode)
+			return dto.DataImportResult{}, fmt.Errorf("cannot access Google Sheet (HTTP %d): set sharing to \"Anyone with the link\"", resp.StatusCode)
 		}
-		return dto.DataImportResult{}, fmt.Errorf("сервер ответил кодом %d", resp.StatusCode)
+		return dto.DataImportResult{}, fmt.Errorf("server returned HTTP %d", resp.StatusCode)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxDownload+1))
 	if err != nil {
-		return dto.DataImportResult{}, fmt.Errorf("не удалось загрузить: %w", err)
+		return dto.DataImportResult{}, fmt.Errorf("failed to fetch URL: %w", err)
 	}
 	if len(raw) > maxDownload {
-		return dto.DataImportResult{}, fmt.Errorf("ответ больше %d МБ", maxDownload>>20)
+		return dto.DataImportResult{}, fmt.Errorf("response exceeds %d MB", maxDownload>>20)
 	}
 	return a.importDownloaded(raw, resp.Header.Get("Content-Type"), src)
 }
 
 func (a *App) importDownloaded(raw []byte, contentType, src string) (dto.DataImportResult, error) {
-	name := "Из интернета"
+	name := "From Web"
 	if u, err := url.Parse(src); err == nil {
 		if b := strings.TrimSuffix(filepath.Base(u.Path), filepath.Ext(u.Path)); b != "" && b != "." && b != "/" && b != "export" {
 			name = b
@@ -231,7 +231,7 @@ func (a *App) importDownloaded(raw []byte, contentType, src string) (dto.DataImp
 	ct := strings.ToLower(contentType)
 	trimmed := bytes.TrimLeft(bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf")), " \t\r\n")
 	if strings.Contains(ct, "html") || bytes.HasPrefix(bytes.ToLower(trimmed), []byte("<!doctype html")) || bytes.HasPrefix(bytes.ToLower(trimmed), []byte("<html")) {
-		return dto.DataImportResult{}, fmt.Errorf("по ссылке веб-страница, а не данные. Нужна ссылка на JSON, XML или CSV")
+		return dto.DataImportResult{}, fmt.Errorf("URL points to a web page instead of data; provide a direct JSON, XML, or CSV URL")
 	}
 	isCSV := strings.Contains(ct, "csv") || (len(trimmed) > 0 && trimmed[0] != '{' && trimmed[0] != '[' && trimmed[0] != '<')
 	if !isCSV {
@@ -246,7 +246,7 @@ func (a *App) importDownloaded(raw []byte, contentType, src string) (dto.DataImp
 		return dto.DataImportResult{}, err
 	}
 	if len(wb.Sheets) == 0 {
-		return dto.DataImportResult{}, fmt.Errorf("пустой CSV")
+		return dto.DataImportResult{}, fmt.Errorf("empty CSV")
 	}
 	tb := sheetToTable(wb.Sheets[0])
 	return a.addTableSheet(name, tb)
@@ -262,7 +262,7 @@ func sheetToTable(sh *workbook.Sheet) dataio.Table {
 	for c := int32(0); c <= b.End.Col; c++ {
 		h := strings.TrimSpace(sh.ValueAt(coord.CellRef{Row: 0, Col: c}).DisplayString())
 		if h == "" {
-			h = "Столбец " + strconv.Itoa(int(c)+1)
+			h = "Column " + strconv.Itoa(int(c)+1)
 		}
 		tb.Headers = append(tb.Headers, h)
 	}
@@ -293,10 +293,10 @@ func (a *App) ProfileColumn(sheetID string, r1, c1, r2, c2 int32) (dto.ColumnPro
 		rg.End.Row = min(rg.End.Row, ub.End.Row)
 	}
 	if rg.End.Row < rg.Start.Row {
-		return dto.ColumnProfileDTO{}, fmt.Errorf("в столбце нет данных")
+		return dto.ColumnProfileDTO{}, fmt.Errorf("column contains no data")
 	}
 	if rg.End.Row-rg.Start.Row > 2_000_000 {
-		return dto.ColumnProfileDTO{}, fmt.Errorf("слишком длинный столбец")
+		return dto.ColumnProfileDTO{}, fmt.Errorf("column is too long")
 	}
 	first := sh.ValueAt(coord.CellRef{Row: rg.Start.Row, Col: col})
 	header := ""
@@ -380,7 +380,7 @@ func (a *App) FixTypes(sheetID string, r1, c1, r2, c2 int32) (dto.FixTypesResult
 		res.Mutation = a.mutationRespLocked(sheetID, false)
 		return res, nil
 	}
-	if _, err := a.history.Execute(a.wb, &command.BatchCommand{Name: "Исправить типы", Commands: cmds}); err != nil {
+	if _, err := a.history.Execute(a.wb, &command.BatchCommand{Name: "Fix Types", Commands: cmds}); err != nil {
 		return dto.FixTypesResult{}, err
 	}
 	res.Mutation = a.mutationRespLocked(sheetID, true)
@@ -417,7 +417,7 @@ func (a *App) RegexSplitColumn(req dto.RegexSplitRequest) (dto.MutationResponse,
 		r2 = min(r2, ub.End.Row)
 	}
 	if r2-r1 > 1_000_000 {
-		return dto.MutationResponse{}, fmt.Errorf("слишком много строк")
+		return dto.MutationResponse{}, fmt.Errorf("too many rows")
 	}
 	texts := make([]string, 0, r2-r1+1)
 	for r := r1; r <= r2; r++ {
@@ -428,10 +428,10 @@ func (a *App) RegexSplitColumn(req dto.RegexSplitRequest) (dto.MutationResponse,
 		return dto.MutationResponse{}, err
 	}
 	if width == 0 {
-		return dto.MutationResponse{}, fmt.Errorf("шаблон ничего не нашёл")
+		return dto.MutationResponse{}, fmt.Errorf("pattern matched nothing")
 	}
 	if req.Col+int32(width) >= coord.MaxCols {
-		return dto.MutationResponse{}, fmt.Errorf("не хватает столбцов справа")
+		return dto.MutationResponse{}, fmt.Errorf("not enough columns to the right")
 	}
 	cmds := []command.Command{&command.InsertColsCommand{SheetID: req.SheetID, AtCol: req.Col + 1, Count: int32(width)}}
 	for i, row := range parts {
@@ -446,7 +446,7 @@ func (a *App) RegexSplitColumn(req dto.RegexSplitRequest) (dto.MutationResponse,
 			})
 		}
 	}
-	if _, err := a.history.Execute(a.wb, &command.BatchCommand{Name: "Разбить по шаблону", Commands: cmds}); err != nil {
+	if _, err := a.history.Execute(a.wb, &command.BatchCommand{Name: "Regex Split", Commands: cmds}); err != nil {
 		return dto.MutationResponse{}, err
 	}
 	return a.mutationRespLocked(req.SheetID, true), nil
@@ -469,22 +469,22 @@ type statLine struct {
 }
 
 var descriptiveLines = []statLine{
-	{"Среднее", "=AVERAGE(%[1]s)"},
-	{"Стандартная ошибка", "=STDEV.S(%[1]s)/SQRT(COUNT(%[1]s))"},
-	{"Медиана", "=MEDIAN(%[1]s)"},
-	{"Мода", "=IFERROR(MODE.SNGL(%[1]s),\"—\")"},
-	{"Стандартное отклонение", "=STDEV.S(%[1]s)"},
-	{"Дисперсия выборки", "=VAR.S(%[1]s)"},
-	{"Эксцесс", "=IFERROR(KURT(%[1]s),\"—\")"},
-	{"Асимметричность", "=IFERROR(SKEW(%[1]s),\"—\")"},
-	{"Интервал", "=MAX(%[1]s)-MIN(%[1]s)"},
-	{"Минимум", "=MIN(%[1]s)"},
-	{"Максимум", "=MAX(%[1]s)"},
-	{"Сумма", "=SUM(%[1]s)"},
-	{"Счёт", "=COUNT(%[1]s)"},
+	{"Mean", "=AVERAGE(%[1]s)"},
+	{"Standard Error", "=STDEV.S(%[1]s)/SQRT(COUNT(%[1]s))"},
+	{"Median", "=MEDIAN(%[1]s)"},
+	{"Mode", "=IFERROR(MODE.SNGL(%[1]s),\"—\")"},
+	{"Standard Deviation", "=STDEV.S(%[1]s)"},
+	{"Sample Variance", "=VAR.S(%[1]s)"},
+	{"Kurtosis", "=IFERROR(KURT(%[1]s),\"—\")"},
+	{"Skewness", "=IFERROR(SKEW(%[1]s),\"—\")"},
+	{"Range", "=MAX(%[1]s)-MIN(%[1]s)"},
+	{"Minimum", "=MIN(%[1]s)"},
+	{"Maximum", "=MAX(%[1]s)"},
+	{"Sum", "=SUM(%[1]s)"},
+	{"Count", "=COUNT(%[1]s)"},
 }
 
-// DescriptiveStats writes the "Описательная статистика" table for each column of the
+// DescriptiveStats writes the "Descriptive Statistics" table for each column of the
 // range to a new sheet. The results are formulas, so they follow the source data.
 func (a *App) DescriptiveStats(req dto.StatsRequest) (dto.MutationResponse, error) {
 	a.mu.Lock()
@@ -498,16 +498,16 @@ func (a *App) DescriptiveStats(req dto.StatsRequest) (dto.MutationResponse, erro
 	}
 	rg = rg.Normalize()
 	if rg.End.Col-rg.Start.Col >= 50 {
-		return dto.MutationResponse{}, fmt.Errorf("не больше 50 столбцов")
+		return dto.MutationResponse{}, fmt.Errorf("at most 50 columns supported")
 	}
 	dataStart := rg.Start.Row
 	if req.HasHeader {
 		dataStart++
 	}
 	if dataStart > rg.End.Row {
-		return dto.MutationResponse{}, fmt.Errorf("в диапазоне нет данных")
+		return dto.MutationResponse{}, fmt.Errorf("range contains no data")
 	}
-	sh := workbook.NewSheet(a.nextSheetIDLocked(), a.uniqueSheetNameLocked("Статистика"))
+	sh := workbook.NewSheet(a.nextSheetIDLocked(), a.uniqueSheetNameLocked("Statistics"))
 	bold := a.wb.Styles.Intern(style.Style{Font: style.Font{Bold: true}, FillColor: "#E2E8F0"})
 	num := a.wb.Styles.Intern(style.Style{NumFmt: "0.0000"})
 	sh.SetColWidth(0, 190)
@@ -518,7 +518,7 @@ func (a *App) DescriptiveStats(req dto.StatsRequest) (dto.MutationResponse, erro
 	prefix := coord.QuoteSheetName(src.Name) + "!"
 	for c := rg.Start.Col; c <= rg.End.Col; c++ {
 		out := c - rg.Start.Col + 1
-		name := "Столбец " + coord.ColToName(c)
+		name := "Column " + coord.ColToName(c)
 		if req.HasHeader {
 			if h := strings.TrimSpace(src.ValueAt(coord.CellRef{Row: rg.Start.Row, Col: c}).DisplayString()); h != "" {
 				name = h
@@ -532,19 +532,19 @@ func (a *App) DescriptiveStats(req dto.StatsRequest) (dto.MutationResponse, erro
 		rng := fmt.Sprintf("%s$%s$%d:$%s$%d", prefix, cols, dataStart+1, cols, rg.End.Row+1)
 		for i, ln := range descriptiveLines {
 			st := num
-			if ln.label == "Счёт" {
+			if ln.label == "Count" {
 				st = 0
 			}
 			setCellFormula(sh, coord.CellRef{Row: int32(i + 1), Col: out}, fmt.Sprintf(ln.f, rng), st)
 		}
 	}
-	if _, err := a.history.Execute(a.wb, &command.AddPopulatedSheetCommand{LabelText: "Описательная статистика", Sheet: sh}); err != nil {
+	if _, err := a.history.Execute(a.wb, &command.AddPopulatedSheetCommand{LabelText: "Descriptive Statistics", Sheet: sh}); err != nil {
 		return dto.MutationResponse{}, err
 	}
 	return a.mutationRespLocked(sh.ID, true), nil
 }
 
-// Regression fits Y on X by least squares and writes the "Вывод итогов" report to a
+// Regression fits Y on X by least squares and writes the "SUMMARY OUTPUT" report to a
 // new sheet: regression statistics, ANOVA and coefficients with p-values and 95% bounds.
 func (a *App) Regression(req dto.RegressionRequest) (dto.MutationResponse, error) {
 	a.mu.Lock()
@@ -554,21 +554,21 @@ func (a *App) Regression(req dto.RegressionRequest) (dto.MutationResponse, error
 	}
 	ySh, yRg, err := a.parseSheetRangeLocked(req.SheetID, req.YRange)
 	if err != nil {
-		return dto.MutationResponse{}, fmt.Errorf("диапазон Y: %w", err)
+		return dto.MutationResponse{}, fmt.Errorf("range Y: %w", err)
 	}
 	xSh, xRg, err := a.parseSheetRangeLocked(req.SheetID, req.XRange)
 	if err != nil {
-		return dto.MutationResponse{}, fmt.Errorf("диапазон X: %w", err)
+		return dto.MutationResponse{}, fmt.Errorf("range X: %w", err)
 	}
 	yRg, xRg = yRg.Normalize(), xRg.Normalize()
 	if yRg.Start.Col != yRg.End.Col {
-		return dto.MutationResponse{}, fmt.Errorf("диапазон Y — это один столбец")
+		return dto.MutationResponse{}, fmt.Errorf("range Y must be a single column")
 	}
 	if yRg.End.Row-yRg.Start.Row != xRg.End.Row-xRg.Start.Row {
-		return dto.MutationResponse{}, fmt.Errorf("в диапазонах Y и X должно быть одинаковое число строк")
+		return dto.MutationResponse{}, fmt.Errorf("ranges Y and X must have the same number of rows")
 	}
 	if yRg.End.Row-yRg.Start.Row > 1_000_000 {
-		return dto.MutationResponse{}, fmt.Errorf("слишком много строк")
+		return dto.MutationResponse{}, fmt.Errorf("too many rows")
 	}
 	skip := int32(0)
 	if req.HasHeader {
@@ -591,7 +591,7 @@ func (a *App) Regression(req dto.RegressionRequest) (dto.MutationResponse, error
 	}
 	names := make([]string, k)
 	for j := range k {
-		names[j] = "Переменная X " + strconv.Itoa(j+1)
+		names[j] = "X Variable " + strconv.Itoa(j+1)
 		if req.HasHeader {
 			if h := strings.TrimSpace(xSh.ValueAt(coord.CellRef{Row: xRg.Start.Row, Col: xRg.Start.Col + int32(j)}).DisplayString()); h != "" {
 				names[j] = h
@@ -599,7 +599,7 @@ func (a *App) Regression(req dto.RegressionRequest) (dto.MutationResponse, error
 		}
 	}
 
-	sh := workbook.NewSheet(a.nextSheetIDLocked(), a.uniqueSheetNameLocked("Регрессия"))
+	sh := workbook.NewSheet(a.nextSheetIDLocked(), a.uniqueSheetNameLocked("Regression"))
 	bold := a.wb.Styles.Intern(style.Style{Font: style.Font{Bold: true}})
 	head := a.wb.Styles.Intern(style.Style{Font: style.Font{Bold: true}, FillColor: "#E2E8F0"})
 	num := a.wb.Styles.Intern(style.Style{NumFmt: "0.0000"})
@@ -623,13 +623,13 @@ func (a *App) Regression(req dto.RegressionRequest) (dto.MutationResponse, error
 		}
 		setCellStyle(sh, ref, st)
 	}
-	put(0, 0, "ВЫВОД ИТОГОВ", bold)
-	put(2, 0, "Регрессионная статистика", head)
+	put(0, 0, "SUMMARY OUTPUT", bold)
+	put(2, 0, "Regression Statistics", head)
 	put(2, 1, "", head)
 	stats := []struct {
 		l string
 		v float64
-	}{{"Множественный R", fit.MultR}, {"R-квадрат", fit.R2}, {"Нормированный R-квадрат", fit.AdjR2}, {"Стандартная ошибка", fit.SE}, {"Наблюдения", float64(fit.N)}}
+	}{{"Multiple R", fit.MultR}, {"R Square", fit.R2}, {"Adjusted R Square", fit.AdjR2}, {"Standard Error", fit.SE}, {"Observations", float64(fit.N)}}
 	for i, s := range stats {
 		put(int32(3+i), 0, s.l, 0)
 		st := num
@@ -640,30 +640,30 @@ func (a *App) Regression(req dto.RegressionRequest) (dto.MutationResponse, error
 	}
 	// ANOVA.
 	dfReg, dfRes := fit.K, fit.N-fit.K-1
-	put(9, 0, "Дисперсионный анализ", bold)
-	for c, h := range []string{"", "df", "SS", "MS", "F", "Значимость F"} {
+	put(9, 0, "ANOVA", bold)
+	for c, h := range []string{"", "df", "SS", "MS", "F", "Significance F"} {
 		put(10, int32(c), h, head)
 	}
-	put(11, 0, "Регрессия", 0)
+	put(11, 0, "Regression", 0)
 	put(11, 1, dfReg, 0)
 	put(11, 2, fit.SSReg, num)
 	put(11, 3, "=C12/B12", num)
 	put(11, 4, "=D12/D13", num)
 	put(11, 5, "=F.DIST.RT(E12,B12,B13)", num)
-	put(12, 0, "Остаток", 0)
+	put(12, 0, "Residual", 0)
 	put(12, 1, dfRes, 0)
 	put(12, 2, fit.SSRes, num)
 	put(12, 3, "=C13/B13", num)
-	put(13, 0, "Итого", 0)
+	put(13, 0, "Total", 0)
 	put(13, 1, "=B12+B13", 0)
 	put(13, 2, "=C12+C13", num)
 	// Coefficients.
-	for c, h := range []string{"", "Коэффициенты", "Стандартная ошибка", "t-статистика", "P-значение", "Нижние 95%", "Верхние 95%"} {
+	for c, h := range []string{"", "Coefficients", "Standard Error", "t Stat", "P-value", "Lower 95%", "Upper 95%"} {
 		put(15, int32(c), h, head)
 	}
 	for i := range fit.Coef {
 		r := int32(16 + i)
-		label := "Y-пересечение"
+		label := "Intercept"
 		if i > 0 {
 			label = names[i-1]
 		}
@@ -677,9 +677,9 @@ func (a *App) Regression(req dto.RegressionRequest) (dto.MutationResponse, error
 		put(r, 6, "=B"+row+"+T.INV.2T(0.05,$B$13)*C"+row, num)
 	}
 	if fit.Skipped > 0 {
-		put(int32(17+len(fit.Coef)), 0, fmt.Sprintf("Пропущено строк без чисел: %d", fit.Skipped), 0)
+		put(int32(17+len(fit.Coef)), 0, fmt.Sprintf("Skipped non-numeric rows: %d", fit.Skipped), 0)
 	}
-	if _, err := a.history.Execute(a.wb, &command.AddPopulatedSheetCommand{LabelText: "Регрессия", Sheet: sh}); err != nil {
+	if _, err := a.history.Execute(a.wb, &command.AddPopulatedSheetCommand{LabelText: "Regression", Sheet: sh}); err != nil {
 		return dto.MutationResponse{}, err
 	}
 	return a.mutationRespLocked(sh.ID, true), nil

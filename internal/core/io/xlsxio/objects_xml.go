@@ -26,6 +26,7 @@ type xmlChart struct {
 	title      string
 	categories string
 	values     []string
+	hasNames   bool // series carry a name reference (a header row above the values)
 	fromCol    int32
 	fromRow    int32
 	toCol      int32
@@ -133,6 +134,7 @@ func (r cRef) f() string {
 }
 
 type cSer struct {
+	Tx   cRef `xml:"tx"`
 	Cat  cRef `xml:"cat"`
 	Val  cRef `xml:"val"`
 	XVal cRef `xml:"xVal"`
@@ -176,8 +178,12 @@ func parseChartPart(data []byte) (xmlChart, bool) {
 		switch it.XMLName.Local {
 		case "barChart", "bar3DChart":
 			switch {
+			case it.BarDir.Val == "bar" && it.Grouping.Val == "percentStacked":
+				out.typ = workbook.ChartBarStacked100
 			case it.BarDir.Val == "bar" && stacked:
 				out.typ = workbook.ChartBarStacked
+			case it.Grouping.Val == "percentStacked":
+				out.typ = workbook.ChartColumnStacked100
 			case it.BarDir.Val == "bar":
 				out.typ = workbook.ChartBar
 			case stacked:
@@ -189,6 +195,13 @@ func parseChartPart(data []byte) (xmlChart, bool) {
 			out.typ = workbook.ChartLine
 		case "areaChart", "area3DChart":
 			out.typ = workbook.ChartArea
+			if stacked && it.Grouping.Val == "stacked" {
+				out.typ = workbook.ChartAreaStacked
+			}
+		case "radarChart":
+			out.typ = workbook.ChartRadar
+		case "bubbleChart":
+			out.typ = workbook.ChartBubble
 		case "pieChart", "pie3DChart", "ofPieChart":
 			out.typ = workbook.ChartPie
 		case "doughnutChart":
@@ -200,7 +213,7 @@ func parseChartPart(data []byte) (xmlChart, bool) {
 		}
 		for _, s := range it.Ser {
 			cat, val := s.Cat.f(), s.Val.f()
-			if out.typ == workbook.ChartScatter {
+			if out.typ == workbook.ChartScatter || out.typ == workbook.ChartBubble {
 				cat, val = s.XVal.f(), s.YVal.f()
 			}
 			if val == "" {
@@ -210,6 +223,9 @@ func parseChartPart(data []byte) (xmlChart, bool) {
 				out.categories = cat
 			}
 			out.values = append(out.values, val)
+			if s.Tx.f() != "" {
+				out.hasNames = true
+			}
 		}
 		return out, len(out.values) > 0
 	}

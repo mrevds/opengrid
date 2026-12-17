@@ -23,7 +23,7 @@ type RecalcHook interface {
 	RecalcAll(wb *Workbook)
 }
 
-// WatchEntry records a cell tracked in the Watch Window ("Окно контрольного значения").
+// WatchEntry records a cell tracked in the Watch Window.
 type WatchEntry struct {
 	ID      string `json:"id"`
 	SheetID string `json:"sheetId"`
@@ -60,8 +60,12 @@ type Workbook struct {
 	ActiveSheetID         string
 	Sheets                []*Sheet
 	Styles                *style.Table
-	Names                 map[string]string // uppercase name -> expression/reference (e.g. "Sheet1!$A$1:$A$10" or "0.2")
-	Watches               []WatchEntry      // cells tracked in the Watch Window
+	CellStyles            []NamedCellStyle   // custom & imported named cell styles
+	Queries               []PowerQuery       // repeatable step-based Power Query pipelines
+	DBConnections         []DBConnectionSpec // saved external database query connections (passwordless)
+	NameCase              map[string]string  // uppercase name -> name as typed (display/export spelling)
+	Names                 map[string]string  // uppercase name -> expression/reference (e.g. "Sheet1!$A$1:$A$10" or "0.2")
+	Watches               []WatchEntry       // cells tracked in the Watch Window
 	Recalc                RecalcHook
 	nextSheetSeq          int
 }
@@ -140,6 +144,10 @@ func (wb *Workbook) DefineName(name, refersTo string) error {
 		wb.Names = make(map[string]string)
 	}
 	wb.Names[strings.ToUpper(clean)] = strings.TrimSpace(refersTo)
+	if wb.NameCase == nil {
+		wb.NameCase = make(map[string]string)
+	}
+	wb.NameCase[strings.ToUpper(clean)] = clean
 	if wb.Recalc != nil {
 		wb.Recalc.RecalcAll(wb)
 	}
@@ -152,9 +160,18 @@ func (wb *Workbook) DeleteName(name string) {
 		return
 	}
 	delete(wb.Names, strings.ToUpper(strings.TrimSpace(name)))
+	delete(wb.NameCase, strings.ToUpper(strings.TrimSpace(name)))
 	if wb.Recalc != nil {
 		wb.Recalc.RecalcAll(wb)
 	}
+}
+
+// DisplayName returns the spelling a defined name was typed with (falls back to the stored key).
+func (wb *Workbook) DisplayName(key string) string {
+	if d, ok := wb.NameCase[key]; ok {
+		return d
+	}
+	return key
 }
 
 // ResolveName looks up a defined name (case-insensitive).

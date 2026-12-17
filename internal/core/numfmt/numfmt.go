@@ -4,10 +4,11 @@ package numfmt
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"opengrid/internal/core/value"
 )
@@ -27,6 +28,19 @@ var (
 	ruDaysShort   = [7]string{"вс", "пн", "вт", "ср", "чт", "пт", "сб"}
 )
 
+// FormattedCell holds structured display output for a formatted value, including
+// Excel-style Accounting split alignment (* repeat fill) and width padding (_x).
+type FormattedCell struct {
+	Text     string
+	Color    string
+	HasSplit bool
+	Left     string
+	Right    string
+	FillChar string
+	PadLeft  string
+	PadRight string
+}
+
 // Format renders v using the Excel format string fmtCode (empty or "General" uses default formatting).
 func Format(v value.Value, fmtCode string) string {
 	text, _ := FormatWithColor(v, fmtCode)
@@ -36,76 +50,156 @@ func Format(v value.Value, fmtCode string) string {
 // FormatWithColor renders v using Excel 4-section format codes (pos;neg;zero;text)
 // and returns an optional CSS hex color extracted from color tags like [Red] or [Green].
 func FormatWithColor(v value.Value, fmtCode string) (string, string) {
+	fc := FormatDetailed(v, fmtCode)
+	return fc.Text, fc.Color
+}
+
+// FormatDetailed renders v using Excel 4-section format codes and preserves structured
+// Accounting alignment metadata (*x repeat fill splitting Left/Right and _x width padding).
+func FormatDetailed(v value.Value, fmtCode string) FormattedCell {
 	code := strings.TrimSpace(fmtCode)
 	if code == "" || strings.EqualFold(code, "General") {
-		return v.DisplayString(), ""
+		return FormattedCell{Text: v.DisplayString()}
 	}
 	sections := splitSections(code)
 
 	if v.Kind == value.KindString {
+		var textSec string
+		hasTextSec := false
 		if len(sections) >= 4 {
-			sec, colorHex := extractSectionColor(sections[3])
-			clean := strings.ReplaceAll(stripBrackets(sec), `"`, "")
-			if strings.Contains(clean, "@") {
-				return strings.ReplaceAll(clean, "@", v.Str), colorHex
+			textSec = sections[3]
+			hasTextSec = true
+		} else if len(sections) == 1 {
+			sec, _ := extractSectionColor(sections[0])
+			if hasTextPlaceholder(tokenizeSection(sec)) {
+				textSec = sections[0]
+				hasTextSec = true
 			}
-			return clean, colorHex
 		}
-		return v.DisplayString(), ""
+		if hasTextSec {
+			sec, colorHex := extractSectionColor(textSec)
+			tokens := tokenizeSection(sec)
+			tokens, padLeft, padRight := trimEdgeSkips(tokens)
+			return FormattedCell{
+				Text:     renderTextSectionTokens(tokens, v.Str),
+				Color:    colorHex,
+				PadLeft:  padLeft,
+				PadRight: padRight,
+			}
+		}
+		return FormattedCell{Text: v.DisplayString()}
 	}
 	if v.Kind != value.KindNumber {
-		return v.DisplayString(), ""
+		return FormattedCell{Text: v.DisplayString()}
 	}
 	// A lone text section ("@") does not format numbers: Excel shows them as General.
-	if len(sections) == 1 && strings.Contains(stripBrackets(sections[0]), "@") {
-		return v.DisplayString(), ""
+	if len(sections) == 1 && hasTextPlaceholder(tokenizeSection(sections[0])) {
+		return FormattedCell{Text: v.DisplayString()}
 	}
 
 	section := sections[0]
 	n := v.Num
-	switch {
-	case n < 0 && len(sections) >= 2:
-		section = sections[1]
-		n = math.Abs(n)
-	case n == 0 && len(sections) >= 3:
-		section = sections[2]
+	if idx, ok := pickConditionalSection(sections, v.Num); ok {
+		if idx < 0 {
+			return FormattedCell{Text: v.DisplayString()}
+		}
+		section = stripCondition(sections[idx])
+	} else {
+		switch {
+		case n < 0 && len(sections) >= 2:
+			section = sections[1]
+			n = math.Abs(n)
+		case n == 0 && len(sections) >= 3:
+			section = sections[2]
+		}
 	}
 
 	section, colorHex := extractSectionColor(section)
-	isRu := detectRussianLocale(section) || (russianDisplay.Load() && !detectEnglishLocale(section))
+	isRu := detectRussianLocale(section)
 
 	// Duration format [h]:mm or [h]:mm:ss (elapsed hours > 24).
 	lowerSec := strings.ToLower(section)
 	if strings.Contains(lowerSec, "[h]") || strings.Contains(lowerSec, "[hh]") {
-		return formatElapsedDuration(v.Num, section), colorHex
+		return FormattedCell{Text: formatElapsedDuration(v.Num, section), Color: colorHex}
+	}
+	if t, ok := formatElapsedMinSec(v.Num, lowerSec); ok {
+		return FormattedCell{Text: t, Color: colorHex}
 	}
 
-	section = stripBrackets(section)
-
-	if isDateTimeFormat(section) {
-		return formatDateTime(v.Num, section, isRu), colorHex
+	// Quick check for date/time, fraction, and scientific formats using existing stripBrackets.
+	plainSec := stripBrackets(section)
+	if isDateTimeFormat(plainSec) {
+		return FormattedCell{Text: formatDateTime(v.Num, plainSec, isRu), Color: colorHex}
 	}
-	if isFractionFormat(section) {
-		return formatFraction(n, section), colorHex
+	if isFractionFormat(plainSec) {
+		return FormattedCell{Text: formatFraction(n, plainSec), Color: colorHex}
 	}
-	if isScientificFormat(section) {
-		return formatScientific(n, section), colorHex
+	if isScientificFormat(plainSec) {
+		return FormattedCell{Text: formatScientific(n, plainSec), Color: colorHex}
 	}
-	return formatNumber(n, section, isRu), colorHex
-}
 
-// russianDisplay switches default number/date display to Russian (1 234,56; месяцы по-русски).
-var russianDisplay atomic.Bool
+	tokens := tokenizeSection(section)
+	tokens, padLeft, padRight := trimEdgeSkips(tokens)
 
-// SetRussianDisplay sets the default display locale for formats without an explicit [$-xxx] tag.
-func SetRussianDisplay(on bool) { russianDisplay.Store(on) }
+	repIdx := -1
+	for i, tk := range tokens {
+		if tk.kind == fmtTokRepeat {
+			repIdx = i
+			break
+		}
+	}
+	if repIdx >= 0 {
+		fillChar := tokens[repIdx].text
+		if fillChar == "" {
+			fillChar = " "
+		}
+		leftToks := tokens[:repIdx]
+		rightToks := tokens[repIdx+1:]
 
-// RussianDisplay reports the current default display locale.
-func RussianDisplay() bool { return russianDisplay.Load() }
+		var leftStr, rightStr, qPad string
+		switch {
+		case hasDigitPlaceholder(rightToks):
+			leftStr = renderLiteralTokens(leftToks)
+			rightStr, qPad = formatNumberFromTokens(n, rightToks, isRu)
+		case hasDigitPlaceholder(leftToks):
+			leftStr, qPad = formatNumberFromTokens(n, leftToks, isRu)
+			rightStr = renderLiteralTokens(rightToks)
+		default:
+			leftStr = renderLiteralTokens(leftToks)
+			rightStr = renderLiteralTokens(rightToks)
+		}
 
-func detectEnglishLocale(s string) bool {
-	u := strings.ToUpper(s)
-	return strings.Contains(u, "-409]") || strings.Contains(u, "-0409]")
+		// Preserve leading spaces intentionally kept inside Left/Right after outer _x trim only when non-empty.
+		leftTrim := strings.TrimSpace(leftStr)
+		rightTrim := strings.TrimSpace(rightStr)
+		var combined string
+		switch {
+		case leftTrim != "" && rightTrim != "":
+			combined = leftTrim + " " + rightTrim
+		case leftTrim != "":
+			combined = leftTrim
+		default:
+			combined = rightTrim
+		}
+		return FormattedCell{
+			Text:     combined,
+			Color:    colorHex,
+			HasSplit: true,
+			Left:     leftTrim,
+			Right:    rightTrim,
+			FillChar: fillChar,
+			PadLeft:  padLeft,
+			PadRight: qPad + padRight,
+		}
+	}
+
+	txt, qPad := formatNumberFromTokens(n, tokens, isRu)
+	return FormattedCell{
+		Text:     txt,
+		Color:    colorHex,
+		PadLeft:  padLeft,
+		PadRight: qPad + padRight,
+	}
 }
 
 func detectRussianLocale(s string) bool {
@@ -219,6 +313,36 @@ func formatElapsedDuration(serial float64, fmtStr string) string {
 	return fmt.Sprintf("%s%d:%02d", prefix, hours, mins)
 }
 
+// formatElapsedMinSec handles "[m]", "[mm]", "[m]:ss", "[s]" and "[ss]" (elapsed minutes/seconds).
+func formatElapsedMinSec(serial float64, lowerSec string) (string, bool) {
+	neg := serial < 0
+	totalSec := int64(math.Round(math.Abs(serial) * 86400))
+	prefix := ""
+	if neg {
+		prefix = "-"
+	}
+	switch {
+	case strings.Contains(lowerSec, "[mm]") || strings.Contains(lowerSec, "[m]"):
+		mins := totalSec / 60
+		pad := "%d"
+		if strings.Contains(lowerSec, "[mm]") {
+			pad = "%02d"
+		}
+		out := prefix + fmt.Sprintf(pad, mins)
+		if strings.Contains(lowerSec, "ss") {
+			out += fmt.Sprintf(":%02d", totalSec%60)
+		}
+		return out, true
+	case strings.Contains(lowerSec, "[ss]") || strings.Contains(lowerSec, "[s]"):
+		pad := "%d"
+		if strings.Contains(lowerSec, "[ss]") {
+			pad = "%02d"
+		}
+		return prefix + fmt.Sprintf(pad, totalSec), true
+	}
+	return "", false
+}
+
 func stripQuotedLiterals(s string) string {
 	var b strings.Builder
 	inQuote := false
@@ -247,18 +371,129 @@ func formatScientific(n float64, section string) string {
 	u := strings.ToUpper(stripQuotedLiterals(section))
 	eIdx := strings.IndexByte(u, 'E')
 	decimals := 2
+	expDigits := 2
+	plus := true
 	if eIdx > 0 {
 		mant := u[:eIdx]
 		if dot := strings.IndexByte(mant, '.'); dot >= 0 {
 			decimals = 0
 			for i := dot + 1; i < len(mant); i++ {
-				if mant[i] == '0' || mant[i] == '#' {
+				if mant[i] == '0' || mant[i] == '#' || mant[i] == '?' {
 					decimals++
 				}
 			}
+		} else {
+			decimals = 0
+		}
+		if eIdx+1 < len(u) {
+			plus = u[eIdx+1] == '+'
+			expDigits = 0
+			for _, c := range u[eIdx+2:] {
+				if c == '0' || c == '#' || c == '?' {
+					expDigits++
+				}
+			}
+			if expDigits == 0 {
+				expDigits = 1
+			}
 		}
 	}
-	return strings.ToUpper(strconv.FormatFloat(n, 'e', decimals, 64))
+	base := strconv.FormatFloat(n, 'e', decimals, 64) // d.ddde+XX
+	mant, exp, _ := strings.Cut(base, "e")
+	sign := exp[0]
+	digits := strings.TrimLeft(exp[1:], "0")
+	for len(digits) < expDigits {
+		digits = "0" + digits
+	}
+	out := mant + "E"
+	switch {
+	case sign == '-':
+		out += "-"
+	case plus:
+		out += "+"
+	}
+	return out + digits
+}
+
+// sectionCond is a "[>=100]"-style condition of a format section.
+type sectionCond struct {
+	op  string
+	arg float64
+}
+
+func (c sectionCond) holds(n float64) bool {
+	switch c.op {
+	case "<":
+		return n < c.arg
+	case "<=":
+		return n <= c.arg
+	case ">":
+		return n > c.arg
+	case ">=":
+		return n >= c.arg
+	case "<>":
+		return n != c.arg
+	default:
+		return n == c.arg
+	}
+}
+
+var condRe = regexp.MustCompile(`\[\s*(<=|>=|<>|<|>|=)\s*(-?[0-9.]+(?:[eE][+-]?[0-9]+)?)\s*\]`)
+
+func parseCondition(sec string) (sectionCond, bool) {
+	m := condRe.FindStringSubmatch(sec)
+	if m == nil {
+		return sectionCond{}, false
+	}
+	f, err := strconv.ParseFloat(m[2], 64)
+	if err != nil {
+		return sectionCond{}, false
+	}
+	return sectionCond{op: m[1], arg: f}, true
+}
+
+func stripCondition(sec string) string { return condRe.ReplaceAllString(sec, "") }
+
+// pickConditionalSection implements Excel's rule for formats with "[cond]" sections: the first section
+// whose condition holds wins; a section without a condition is the "otherwise" branch. ok=false means
+// the format has no conditions (default positive/negative/zero rules apply); idx<0 means nothing matched.
+func pickConditionalSection(sections []string, n float64) (idx int, ok bool) {
+	conds := make([]*sectionCond, len(sections))
+	any := false
+	for i, sec := range sections {
+		if i > 2 {
+			break
+		}
+		if c, has := parseCondition(sec); has {
+			cc := c
+			conds[i] = &cc
+			any = true
+		}
+	}
+	if !any {
+		return 0, false
+	}
+	last := min(len(sections), 3) - 1
+	for i := 0; i <= last; i++ {
+		switch {
+		case conds[i] != nil:
+			if conds[i].holds(n) {
+				return i, true
+			}
+		case i == last:
+			return i, true
+		default:
+			// An unconditioned leading section behaves like [>0] (first) or [<0] (second).
+			def := sectionCond{op: ">", arg: 0}
+			if i == 1 {
+				def = sectionCond{op: "<", arg: 0}
+			}
+			if def.holds(n) {
+				return i, true
+			}
+		}
+	}
+	return -1, true
 }
 
 // IsDateFormat reports whether fmtCode displays numbers as a date or time.
@@ -591,55 +826,172 @@ func formatFraction(n float64, section string) string {
 	return fmt.Sprintf("%s%d/%d", sign, bestNum, bestDen)
 }
 
-func formatNumber(n float64, section string, isRu bool) string {
-	unquoted := stripQuotedLiterals(section)
-	isPercent := strings.Contains(unquoted, "%")
-	if isPercent {
+type fmtTokKind uint8
+
+const (
+	fmtTokRaw fmtTokKind = iota
+	fmtTokLit
+	fmtTokSkip
+	fmtTokRepeat
+)
+
+type fmtToken struct {
+	kind fmtTokKind
+	text string
+}
+
+// tokenizeSection parses one Excel format section into typed tokens, preserving
+// currency symbols inside [$sym-locale], quoted literals, backslash escapes,
+// _x width-skips, and *x repeat-fills.
+func tokenizeSection(s string) []fmtToken {
+	var out []fmtToken
+	inQuote := false
+	for i := 0; i < len(s); {
+		ch := s[i]
+		if ch == '"' {
+			inQuote = !inQuote
+			i++
+			continue
+		}
+		if inQuote {
+			r, sz := utf8.DecodeRuneInString(s[i:])
+			out = append(out, fmtToken{kind: fmtTokLit, text: string(r)})
+			i += sz
+			continue
+		}
+		if ch == '\\' && i+1 < len(s) {
+			r, sz := utf8.DecodeRuneInString(s[i+1:])
+			out = append(out, fmtToken{kind: fmtTokLit, text: string(r)})
+			i += 1 + sz
+			continue
+		}
+		if ch == '[' {
+			if end := strings.IndexByte(s[i:], ']'); end > 0 {
+				inner := s[i+1 : i+end]
+				if strings.HasPrefix(inner, "$") {
+					sym, _, _ := strings.Cut(inner[1:], "-")
+					if sym != "" {
+						out = append(out, fmtToken{kind: fmtTokLit, text: sym})
+					}
+				}
+				i += end + 1
+				continue
+			}
+		}
+		if ch == '_' && i+1 < len(s) {
+			r, sz := utf8.DecodeRuneInString(s[i+1:])
+			out = append(out, fmtToken{kind: fmtTokSkip, text: string(r)})
+			i += 1 + sz
+			continue
+		}
+		if ch == '*' && i+1 < len(s) {
+			r, sz := utf8.DecodeRuneInString(s[i+1:])
+			out = append(out, fmtToken{kind: fmtTokRepeat, text: string(r)})
+			i += 1 + sz
+			continue
+		}
+		r, sz := utf8.DecodeRuneInString(s[i:])
+		out = append(out, fmtToken{kind: fmtTokRaw, text: string(r)})
+		i += sz
+	}
+	return out
+}
+
+func trimEdgeSkips(tokens []fmtToken) (trimmed []fmtToken, padLeft, padRight string) {
+	start := 0
+	for start < len(tokens) && tokens[start].kind == fmtTokSkip {
+		padLeft += tokens[start].text
+		start++
+	}
+	end := len(tokens)
+	for end > start && tokens[end-1].kind == fmtTokSkip {
+		end--
+	}
+	for i := end; i < len(tokens); i++ {
+		padRight += tokens[i].text
+	}
+	return tokens[start:end], padLeft, padRight
+}
+
+func hasDigitPlaceholder(tokens []fmtToken) bool {
+	for _, tk := range tokens {
+		if tk.kind == fmtTokRaw && (tk.text == "0" || tk.text == "#" || tk.text == "?") {
+			return true
+		}
+	}
+	return false
+}
+
+func renderLiteralTokens(tokens []fmtToken) string {
+	var b strings.Builder
+	for _, tk := range tokens {
+		switch tk.kind {
+		case fmtTokSkip:
+			b.WriteByte(' ')
+		case fmtTokRepeat:
+			b.WriteByte(' ')
+		default:
+			b.WriteString(tk.text)
+		}
+	}
+	return b.String()
+}
+
+func hasTextPlaceholder(tokens []fmtToken) bool {
+	for _, tk := range tokens {
+		if tk.kind == fmtTokRaw && tk.text == "@" {
+			return true
+		}
+	}
+	return false
+}
+
+func renderTextSectionTokens(tokens []fmtToken, text string) string {
+	var b strings.Builder
+	for _, tk := range tokens {
+		switch tk.kind {
+		case fmtTokSkip, fmtTokRepeat:
+			b.WriteByte(' ')
+		case fmtTokRaw:
+			if tk.text == "@" {
+				b.WriteString(text)
+			} else {
+				b.WriteString(tk.text)
+			}
+		default:
+			b.WriteString(tk.text)
+		}
+	}
+	return b.String()
+}
+
+func formatNumberFromTokens(n float64, tokens []fmtToken, isRu bool) (string, string) {
+	hasPercent := false
+	firstDigit, lastDigit := -1, -1
+	for i, tk := range tokens {
+		if tk.kind == fmtTokRaw {
+			if tk.text == "%" {
+				hasPercent = true
+			}
+			if tk.text == "0" || tk.text == "#" || tk.text == "?" {
+				if firstDigit < 0 {
+					firstDigit = i
+				}
+				lastDigit = i
+			}
+		}
+	}
+	if hasPercent {
 		n *= 100
 	}
-
-	// Parse literal prefix, numeric pattern (including trailing scaling commas), and literal suffix.
-	// Respect double-quoted literals like "M" or "₽".
-	type seg struct {
-		lit bool
-		ch  byte
-	}
-	var chars []seg
-	inQuote := false
-	for i := 0; i < len(section); i++ {
-		if section[i] == '\\' && !inQuote && i+1 < len(section) {
-			i++
-			chars = append(chars, seg{lit: true, ch: section[i]})
-			continue
-		}
-		if section[i] == '"' {
-			inQuote = !inQuote
-			continue
-		}
-		chars = append(chars, seg{lit: inQuote, ch: section[i]})
-	}
-
-	firstDigit, lastDigit := -1, -1
-	for i, c := range chars {
-		if !c.lit && (c.ch == '0' || c.ch == '#' || c.ch == '?') {
-			if firstDigit < 0 {
-				firstDigit = i
-			}
-			lastDigit = i
-		}
-	}
 	if firstDigit < 0 {
-		var sb strings.Builder
-		for _, c := range chars {
-			sb.WriteByte(c.ch)
-		}
-		return strings.TrimSpace(sb.String())
+		return renderLiteralTokens(tokens), ""
 	}
 
 	// Count trailing scaling commas immediately after lastDigit (e.g. #,##0,,"M" divides by 10^6).
 	scaleCommas := 0
 	suffixStart := lastDigit + 1
-	for suffixStart < len(chars) && !chars[suffixStart].lit && chars[suffixStart].ch == ',' {
+	for suffixStart < len(tokens) && tokens[suffixStart].kind == fmtTokRaw && tokens[suffixStart].text == "," {
 		scaleCommas++
 		suffixStart++
 	}
@@ -647,19 +999,24 @@ func formatNumber(n float64, section string, isRu bool) string {
 		n /= math.Pow10(scaleCommas * 3)
 	}
 
-	var prefixB, patternB, suffixB strings.Builder
-	for i := 0; i < firstDigit; i++ {
-		prefixB.WriteByte(chars[i].ch)
-	}
+	prefix := renderLiteralTokens(tokens[:firstDigit])
+	var patternB strings.Builder
 	for i := firstDigit; i <= lastDigit; i++ {
-		patternB.WriteByte(chars[i].ch)
+		if tokens[i].kind == fmtTokSkip {
+			patternB.WriteByte(' ')
+		} else {
+			patternB.WriteString(tokens[i].text)
+		}
 	}
-	for i := suffixStart; i < len(chars); i++ {
-		suffixB.WriteByte(chars[i].ch)
-	}
-	prefix := prefixB.String()
 	pattern := patternB.String()
-	suffix := suffixB.String()
+	suffix := renderLiteralTokens(tokens[suffixStart:])
+
+	// Special zero/dash Accounting placeholder pattern like "-"?? or # with no '0' placeholders.
+	if n == 0 && !strings.Contains(pattern, "0") && !strings.Contains(pattern, "#") && strings.Contains(pattern, "?") {
+		qCount := strings.Count(pattern, "?")
+		qPad := strings.Repeat("0", qCount)
+		return prefix + suffix, qPad
+	}
 
 	useGrouping := strings.Contains(pattern, ",") || strings.Contains(pattern, " ")
 	intPat, fracPat, hasDot := strings.Cut(pattern, ".")
@@ -690,13 +1047,13 @@ func formatNumber(n float64, section string, isRu bool) string {
 	if rounded == 0 {
 		neg = false
 	}
-	formatted := strconv.FormatFloat(rounded, 'f', maxDec, 64)
+	formatted := limitSignificant(strconv.FormatFloat(rounded, 'f', maxDec, 64), 15)
 
 	intPart, fracPart, hasFrac := strings.Cut(formatted, ".")
 	// Apply zero-padding for formats like "00", "000" (e.g. TEXT(5, "00") -> "05").
 	if minIntZeros > len(intPart) {
 		intPart = strings.Repeat("0", minIntZeros-len(intPart)) + intPart
-	} else if minIntZeros == 0 && intPart == "0" && strings.Contains(intPat, "#") && !strings.Contains(intPat, "0") && hasFrac {
+	} else if minIntZeros == 0 && intPart == "0" && strings.Contains(intPat, "#") && !strings.Contains(intPat, "0") && (hasFrac || rounded == 0) {
 		intPart = ""
 	}
 	// Trim optional trailing decimal '#' zeros beyond minDec.
@@ -718,6 +1075,10 @@ func formatNumber(n float64, section string, isRu bool) string {
 		thousandsSep = ' '
 	}
 
+	if embeddedLiterals(tokens[firstDigit:lastDigit+1]) && !hasDot {
+		intPart = applyIntTemplate(intPart, tokens[firstDigit:lastDigit+1])
+		useGrouping = false
+	}
 	if useGrouping && len(intPart) > 3 {
 		intPart = insertGrouping(intPart, thousandsSep)
 	}
@@ -727,13 +1088,86 @@ func formatNumber(n float64, section string, isRu bool) string {
 	if hasFrac {
 		numOut.WriteByte(decSep)
 		numOut.WriteString(fracPart)
+	} else if hasDot {
+		numOut.WriteByte(decSep) // Excel keeps the decimal point: TEXT(12,"0.##") is "12."
 	}
 
 	sign := ""
 	if neg && !strings.HasPrefix(strings.TrimSpace(prefix), "-") && !strings.Contains(prefix, "(") {
 		sign = "-"
 	}
-	return fmt.Sprintf("%s%s%s%s", sign, prefix, numOut.String(), suffix)
+	return fmt.Sprintf("%s%s%s%s", sign, prefix, numOut.String(), suffix), ""
+}
+
+// limitSignificant zeroes every digit after the first n significant ones (Excel keeps 15).
+func limitSignificant(num string, n int) string {
+	b := []byte(num)
+	seen := 0
+	started := false
+	for i, c := range b {
+		if c < '0' || c > '9' {
+			continue
+		}
+		if c != '0' {
+			started = true
+		}
+		if started {
+			seen++
+			if seen > n {
+				b[i] = '0'
+			}
+		}
+	}
+	return string(b)
+}
+
+func isDigitPlaceholder(tk fmtToken) bool {
+	return tk.kind == fmtTokRaw && (tk.text == "0" || tk.text == "#" || tk.text == "?")
+}
+
+// embeddedLiterals reports whether literal text (a dash, parenthesis, quoted text...) sits between digit
+// placeholders, as in "(###) ###-####" or "00\-00".
+func embeddedLiterals(tokens []fmtToken) bool {
+	for _, tk := range tokens {
+		if isDigitPlaceholder(tk) || (tk.kind == fmtTokRaw && (tk.text == "," || tk.text == "." || tk.text == " ")) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// applyIntTemplate pours the digits of intPart into the integer template from the right; surplus digits
+// go in front of it (Excel: 5551234567 with "(###) ###-####" is "(555) 123-4567").
+func applyIntTemplate(intPart string, tokens []fmtToken) string {
+	digits := []byte(intPart)
+	var out []string
+	for i := len(tokens) - 1; i >= 0; i-- {
+		tk := tokens[i]
+		switch {
+		case isDigitPlaceholder(tk):
+			switch {
+			case len(digits) > 0:
+				out = append(out, string(digits[len(digits)-1]))
+				digits = digits[:len(digits)-1]
+			case tk.text == "0":
+				out = append(out, "0")
+			case tk.text == "?":
+				out = append(out, " ")
+			}
+		case tk.kind == fmtTokRaw && tk.text == ",":
+		case tk.kind == fmtTokSkip:
+			out = append(out, " ")
+		default:
+			out = append(out, tk.text)
+		}
+	}
+	var b strings.Builder
+	b.Write(digits)
+	for i := len(out) - 1; i >= 0; i-- {
+		b.WriteString(out[i])
+	}
+	return b.String()
 }
 
 func insertGrouping(intPart string, sep byte) string {

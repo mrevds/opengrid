@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -44,7 +45,7 @@ func (a *App) FlashFill(sheetID string, row, col int32) (dto.FlashFillResponse, 
 	case hasData(row, col+1):
 		seedC = col + 1
 	default:
-		return dto.FlashFillResponse{}, fmt.Errorf("рядом нет данных: поставьте курсор в столбец рядом с таблицей")
+		return dto.FlashFillResponse{}, fmt.Errorf("no adjacent data found: place cursor in a column next to a table")
 	}
 	rg := flashFillRegion(hasData, row, seedC)
 	if col < rg.Start.Col {
@@ -97,15 +98,15 @@ func (a *App) FlashFill(sheetID string, row, col int32) (dto.FlashFillResponse, 
 	startRow := rg.Start.Row
 	prog, ok, nEx := learn(startRow)
 	if !ok && hasData(rg.Start.Row, col) {
-		// The first row is probably a header ("ФИО" → "Инициалы"): retry without it.
+		// The first row is probably a header ("Full Name" → "Initials"): retry without it.
 		startRow = rg.Start.Row + 1
 		prog, ok, nEx = learn(startRow)
 	}
 	if nEx == 0 {
-		return dto.FlashFillResponse{}, fmt.Errorf("введите в столбец пример результата, например в первой строке")
+		return dto.FlashFillResponse{}, fmt.Errorf("enter an example in the column, e.g., in the first row")
 	}
 	if !ok {
-		return dto.FlashFillResponse{}, fmt.Errorf("не удалось найти закономерность: введите ещё один пример")
+		return dto.FlashFillResponse{}, fmt.Errorf("could not detect a pattern: enter one more example")
 	}
 
 	var cmds []command.Command
@@ -124,7 +125,7 @@ func (a *App) FlashFill(sheetID string, row, col int32) (dto.FlashFillResponse, 
 		})
 	}
 	if len(cmds) == 0 {
-		return dto.FlashFillResponse{}, fmt.Errorf("нечего заполнять: все ячейки столбца уже заполнены")
+		return dto.FlashFillResponse{}, fmt.Errorf("nothing to fill: all cells in the column are already populated")
 	}
 	if _, err := a.history.Execute(a.wb, &command.BatchCommand{Name: "Flash Fill", Commands: cmds}); err != nil {
 		return dto.FlashFillResponse{}, err
@@ -181,7 +182,7 @@ func literalRaw(out string) string {
 }
 
 // AdvancedFilter implements Data → Advanced filter. ListRange and CriteriaRange are A1 references
-// ("A1:D20", "Условия!F1:G3"); the list's first row holds headers. With CopyTo empty the list is
+// ("A1:D20", "Criteria!F1:G3"); the list's first row holds headers. With CopyTo empty the list is
 // filtered in place (rows hidden, one undo step); otherwise the header and matching rows are copied
 // as values with their formats to CopyTo on the same sheet. Unique drops repeated records.
 func (a *App) AdvancedFilter(sheetID string, req dto.AdvancedFilterRequest) (dto.AdvancedFilterResponse, error) {
@@ -192,13 +193,13 @@ func (a *App) AdvancedFilter(sheetID string, req dto.AdvancedFilterRequest) (dto
 	}
 	listSh, listRg, err := a.parseSheetRangeLocked(sheetID, req.ListRange)
 	if err != nil {
-		return dto.AdvancedFilterResponse{}, fmt.Errorf("исходный диапазон: %w", err)
+		return dto.AdvancedFilterResponse{}, fmt.Errorf("list range: %w", err)
 	}
 	if listSh.ID != sheetID {
-		return dto.AdvancedFilterResponse{}, fmt.Errorf("исходный диапазон должен быть на текущем листе")
+		return dto.AdvancedFilterResponse{}, fmt.Errorf("list range must be on the active sheet")
 	}
 	if listRg.End.Row <= listRg.Start.Row {
-		return dto.AdvancedFilterResponse{}, fmt.Errorf("в исходном диапазоне нужна строка заголовков и хотя бы одна строка данных")
+		return dto.AdvancedFilterResponse{}, fmt.Errorf("list range must include a header row and at least one data row")
 	}
 
 	cellAt := func(sh *workbook.Sheet, r, c int32) analysis.AdvFilterCell {
@@ -218,10 +219,16 @@ func (a *App) AdvancedFilter(sheetID string, req dto.AdvancedFilterRequest) (dto
 	if strings.TrimSpace(req.CriteriaRange) != "" {
 		critSh, critRg, err := a.parseSheetRangeLocked(sheetID, req.CriteriaRange)
 		if err != nil {
-			return dto.AdvancedFilterResponse{}, fmt.Errorf("диапазон условий: %w", err)
+			return dto.AdvancedFilterResponse{}, fmt.Errorf("criteria range: %w", err)
 		}
 		if critSh.ID == sheetID && critRg.Intersects(listRg) {
-			return dto.AdvancedFilterResponse{}, fmt.Errorf("диапазон условий не должен пересекаться с исходным диапазоном")
+			return dto.AdvancedFilterResponse{}, fmt.Errorf("criteria range must not overlap the list range")
+		}
+		headerSet := make(map[string]bool, len(headers))
+		for _, h := range headers {
+			if k := strings.ToLower(strings.TrimSpace(h)); k != "" {
+				headerSet[k] = true
+			}
 		}
 		var critHeaders []string
 		for c := critRg.Start.Col; c <= critRg.End.Col; c++ {
@@ -231,23 +238,31 @@ func (a *App) AdvancedFilter(sheetID string, req dto.AdvancedFilterRequest) (dto
 		for r := critRg.Start.Row + 1; r <= critRg.End.Row; r++ {
 			var row []string
 			for c := critRg.Start.Col; c <= critRg.End.Col; c++ {
-				row = append(row, cellAt(critSh, r, c).Text)
+				colIdx := int(c - critRg.Start.Col)
+				ref := coord.CellRef{Row: r, Col: c}
+				rec := critSh.Grid.GetRecord(ref)
+				text := cellAt(critSh, r, c).Text
+				if rec.FormulaID != 0 && !headerSet[strings.ToLower(strings.TrimSpace(critHeaders[colIdx]))] {
+					text = critSh.RawInputAt(ref)
+				}
+				row = append(row, text)
 			}
 			critRows = append(critRows, row)
 		}
-		if filter, err = analysis.CompileAdvancedFilter(headers, critHeaders, critRows); err != nil {
+		if filter, err = analysis.CompileAdvancedFilterWithFormulas(headers, critHeaders, critRows); err != nil {
 			return dto.AdvancedFilterResponse{}, err
 		}
 	}
 
 	var matched []int32
 	seen := map[string]bool{}
-	for r := listRg.Start.Row + 1; r <= listRg.End.Row; r++ {
+	dataStartRow := listRg.Start.Row + 1
+	for r := dataStartRow; r <= listRg.End.Row; r++ {
 		row := make([]analysis.AdvFilterCell, 0, len(headers))
 		for c := listRg.Start.Col; c <= listRg.End.Col; c++ {
 			row = append(row, cellAt(listSh, r, c))
 		}
-		if !filter.Match(row) {
+		if !filter.MatchWithRow(a.wb, listSh.ID, dataStartRow, int(r-dataStartRow), row) {
 			continue
 		}
 		if req.Unique {
@@ -284,10 +299,10 @@ func (a *App) AdvancedFilter(sheetID string, req dto.AdvancedFilterRequest) (dto
 
 	destSh, destRg, err := a.parseSheetRangeLocked(sheetID, req.CopyTo)
 	if err != nil {
-		return dto.AdvancedFilterResponse{}, fmt.Errorf("поместить результат в: %w", err)
+		return dto.AdvancedFilterResponse{}, fmt.Errorf("copy to: %w", err)
 	}
 	if destSh.ID != sheetID {
-		return dto.AdvancedFilterResponse{}, fmt.Errorf("результат можно поместить только на текущий лист")
+		return dto.AdvancedFilterResponse{}, fmt.Errorf("results can only be copied to the active sheet")
 	}
 	width := listRg.End.Col - listRg.Start.Col
 	outRg := coord.RangeRef{
@@ -295,10 +310,10 @@ func (a *App) AdvancedFilter(sheetID string, req dto.AdvancedFilterRequest) (dto
 		End:   coord.CellRef{Row: destRg.Start.Row + int32(len(matched)), Col: destRg.Start.Col + width},
 	}
 	if outRg.End.Row >= coord.MaxRows || outRg.End.Col >= coord.MaxCols {
-		return dto.AdvancedFilterResponse{}, fmt.Errorf("результат не помещается на лист")
+		return dto.AdvancedFilterResponse{}, fmt.Errorf("output does not fit on the sheet")
 	}
 	if outRg.Intersects(listRg) {
-		return dto.AdvancedFilterResponse{}, fmt.Errorf("место для результата пересекается с исходным диапазоном")
+		return dto.AdvancedFilterResponse{}, fmt.Errorf("copy-to area overlaps the list range")
 	}
 	srcRows := append([]int32{listRg.Start.Row}, matched...)
 	var cmds []command.Command
@@ -319,11 +334,11 @@ func (a *App) AdvancedFilter(sheetID string, req dto.AdvancedFilterRequest) (dto
 	return dto.AdvancedFilterResponse{Mutation: a.mutationRespLocked(sheetID, true), Matched: len(matched)}, nil
 }
 
-// parseSheetRangeLocked resolves "A1:B5", "$A$1:$B$5" or "Лист2!A1:B5" ('quoted' names too).
+// parseSheetRangeLocked resolves "A1:B5", "$A$1:$B$5" or "Sheet2!A1:B5" ('quoted' names too).
 func (a *App) parseSheetRangeLocked(defaultSheetID, text string) (*workbook.Sheet, coord.RangeRef, error) {
 	text = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(text), "="))
 	if text == "" {
-		return nil, coord.RangeRef{}, fmt.Errorf("укажите диапазон")
+		return nil, coord.RangeRef{}, fmt.Errorf("specify a range")
 	}
 	sh, err := a.wb.SheetByID(defaultSheetID)
 	if err != nil {
@@ -335,13 +350,13 @@ func (a *App) parseSheetRangeLocked(defaultSheetID, text string) (*workbook.Shee
 			name = strings.ReplaceAll(name[1:len(name)-1], "''", "'")
 		}
 		if sh, err = a.wb.SheetByName(name); err != nil {
-			return nil, coord.RangeRef{}, fmt.Errorf("лист «%s» не найден", name)
+			return nil, coord.RangeRef{}, fmt.Errorf("sheet %q not found", name)
 		}
 		text = text[i+1:]
 	}
 	rg, err := coord.ParseRangeA1(strings.ReplaceAll(text, "$", ""))
 	if err != nil {
-		return nil, coord.RangeRef{}, fmt.Errorf("неверная ссылка «%s»", text)
+		return nil, coord.RangeRef{}, fmt.Errorf("invalid reference %q", text)
 	}
 	return sh, rg, nil
 }
@@ -372,7 +387,7 @@ func (a *App) Consolidate(sheetID string, req dto.ConsolidateRequest) (dto.Mutat
 	defer a.mu.Unlock()
 	destSh, destRg, err := a.parseSheetRangeLocked(sheetID, req.Dest)
 	if err != nil {
-		return dto.MutationResponse{}, fmt.Errorf("место для результата: %w", err)
+		return dto.MutationResponse{}, fmt.Errorf("destination: %w", err)
 	}
 	if err := a.checkSheetEditableLocked(destSh.ID); err != nil {
 		return dto.MutationResponse{}, err
@@ -389,7 +404,7 @@ func (a *App) Consolidate(sheetID string, req dto.ConsolidateRequest) (dto.Mutat
 		}
 		sh, rg, err := a.parseSheetRangeLocked(sheetID, text)
 		if err != nil {
-			return dto.MutationResponse{}, fmt.Errorf("диапазон «%s»: %w", text, err)
+			return dto.MutationResponse{}, fmt.Errorf("range %q: %w", text, err)
 		}
 		grid := make([][]analysis.AdvFilterCell, 0, rg.End.Row-rg.Start.Row+1)
 		for r := rg.Start.Row; r <= rg.End.Row; r++ {
@@ -425,15 +440,38 @@ func (a *App) Consolidate(sheetID string, req dto.ConsolidateRequest) (dto.Mutat
 	if len(res.Values) > 0 {
 		nCols = len(res.Values[0])
 	}
+	var rowSources [][]int
+	totalRows := len(res.Values)
+	if req.Links {
+		rowSources = make([][]int, len(res.Values))
+		totalRows = 0
+		for r := range res.Values {
+			seenSrc := map[int]bool{}
+			for _, colContrib := range res.Contrib[r] {
+				for _, cr := range colContrib {
+					if !seenSrc[cr.Source] {
+						seenSrc[cr.Source] = true
+						rowSources[r] = append(rowSources[r], cr.Source)
+					}
+				}
+			}
+			slices.Sort(rowSources[r])
+			if len(rowSources[r]) > 0 {
+				totalRows += len(rowSources[r]) + 1
+			} else {
+				totalRows++
+			}
+		}
+	}
 	outRg := coord.RangeRef{Start: origin, End: coord.CellRef{
-		Row: bodyR + int32(len(res.Values)) - 1, Col: bodyC + int32(nCols) - 1,
+		Row: bodyR + int32(totalRows) - 1, Col: bodyC + int32(nCols) - 1,
 	}}
 	if outRg.End.Row >= coord.MaxRows || outRg.End.Col >= coord.MaxCols {
-		return dto.MutationResponse{}, fmt.Errorf("результат не помещается на лист")
+		return dto.MutationResponse{}, fmt.Errorf("output does not fit on the sheet")
 	}
 	for _, in := range infos {
 		if in.sh.ID == destSh.ID && in.rg.Intersects(outRg) {
-			return dto.MutationResponse{}, fmt.Errorf("место для результата пересекается с исходным диапазоном")
+			return dto.MutationResponse{}, fmt.Errorf("destination overlaps source range")
 		}
 	}
 
@@ -450,38 +488,114 @@ func (a *App) Consolidate(sheetID string, req dto.ConsolidateRequest) (dto.Mutat
 	for c, label := range res.ColLabels {
 		put(coord.CellRef{Row: origin.Row, Col: bodyC + int32(c)}, literalRaw(label), 0)
 	}
-	for r, label := range res.RowLabels {
-		put(coord.CellRef{Row: bodyR + int32(r), Col: origin.Col}, literalRaw(label), 0)
-	}
 	fn := strings.ToUpper(req.Func)
-	for r, row := range res.Values {
-		for c, v := range row {
-			ref := coord.CellRef{Row: bodyR + int32(r), Col: bodyC + int32(c)}
-			contrib := res.Contrib[r][c]
-			if len(contrib) == 0 {
-				put(ref, "", 0)
-				continue
-			}
-			first := infos[contrib[0].Source]
-			style := styleOf(first, contrib[0].Row, contrib[0].Col)
-			if fn == "COUNT" {
-				style = 0 // a count is a plain number, not a date or a currency
-			}
-			if !req.Links {
+	if !req.Links {
+		for r, label := range res.RowLabels {
+			put(coord.CellRef{Row: bodyR + int32(r), Col: origin.Col}, literalRaw(label), 0)
+		}
+		for r, row := range res.Values {
+			for c, v := range row {
+				ref := coord.CellRef{Row: bodyR + int32(r), Col: bodyC + int32(c)}
+				contrib := res.Contrib[r][c]
+				if len(contrib) == 0 {
+					put(ref, "", 0)
+					continue
+				}
+				first := infos[contrib[0].Source]
+				style := styleOf(first, contrib[0].Row, contrib[0].Col)
+				if fn == "COUNT" {
+					style = 0 // a count is a plain number, not a date or a currency
+				}
 				put(ref, valueRaw(v), style)
+			}
+		}
+	} else {
+		var outlineGroups [][2]int32
+		curRow := bodyR
+		for r, row := range res.Values {
+			srcs := rowSources[r]
+			if len(srcs) == 0 {
+				if req.LeftCol && r < len(res.RowLabels) {
+					put(coord.CellRef{Row: curRow, Col: origin.Col}, literalRaw(res.RowLabels[r]), 0)
+				}
+				for c := range row {
+					put(coord.CellRef{Row: curRow, Col: bodyC + int32(c)}, "", 0)
+				}
+				curRow++
 				continue
 			}
-			parts := make([]string, 0, len(contrib))
-			for _, cr := range contrib {
-				in := infos[cr.Source]
-				cell := coord.CellRef{Row: in.rg.Start.Row + int32(cr.Row), Col: in.rg.Start.Col + int32(cr.Col)}
-				parts = append(parts, fmt.Sprintf("%s!$%s$%d", coord.QuoteSheetName(in.sh.Name), coord.ColToName(cell.Col), cell.Row+1))
+			detailStart := curRow
+			for _, si := range srcs {
+				in := infos[si]
+				if req.LeftCol {
+					put(coord.CellRef{Row: curRow, Col: origin.Col}, literalRaw(in.sh.Name), 0)
+				}
+				for c := range row {
+					var refs []analysis.ConsolidateRef
+					for _, cr := range res.Contrib[r][c] {
+						if cr.Source == si {
+							refs = append(refs, cr)
+						}
+					}
+					if len(refs) == 0 {
+						continue
+					}
+					parts := make([]string, 0, len(refs))
+					for _, cr := range refs {
+						cell := coord.CellRef{Row: in.rg.Start.Row + int32(cr.Row), Col: in.rg.Start.Col + int32(cr.Col)}
+						parts = append(parts, fmt.Sprintf("%s!$%s$%d", coord.QuoteSheetName(in.sh.Name), coord.ColToName(cell.Col), cell.Row+1))
+					}
+					formula := "=" + parts[0]
+					if len(parts) > 1 {
+						formula = "=" + fn + "(" + strings.Join(parts, ",") + ")"
+					}
+					put(coord.CellRef{Row: curRow, Col: bodyC + int32(c)}, formula, styleOf(in, refs[0].Row, refs[0].Col))
+				}
+				curRow++
 			}
-			put(ref, "="+fn+"("+strings.Join(parts, ",")+")", style)
+			detailEnd := curRow - 1
+			outlineGroups = append(outlineGroups, [2]int32{detailStart, detailEnd})
+
+			if req.LeftCol && r < len(res.RowLabels) {
+				put(coord.CellRef{Row: curRow, Col: origin.Col}, literalRaw(res.RowLabels[r]), 0)
+			}
+			for c := range row {
+				ref := coord.CellRef{Row: curRow, Col: bodyC + int32(c)}
+				contrib := res.Contrib[r][c]
+				if len(contrib) == 0 {
+					put(ref, "", 0)
+					continue
+				}
+				first := infos[contrib[0].Source]
+				style := styleOf(first, contrib[0].Row, contrib[0].Col)
+				if fn == "COUNT" {
+					style = 0
+				}
+				colName := coord.ColToName(bodyC + int32(c))
+				put(ref, fmt.Sprintf("=%s(%s%d:%s%d)", fn, colName, detailStart+1, colName, detailEnd+1), style)
+			}
+			curRow++
+		}
+		if len(outlineGroups) > 0 {
+			cmds = append(cmds, &command.ObjectsCommand{
+				SheetID: destSh.ID,
+				Name:    "Consolidate outline",
+				Apply: func(s *workbook.Sheet) error {
+					for _, g := range outlineGroups {
+						a.nextID++
+						s.RowGroups = append(s.RowGroups, workbook.OutlineGroup{
+							ID:    fmt.Sprintf("rg-%d", a.nextID),
+							Start: g[0],
+							End:   g[1],
+						})
+					}
+					return nil
+				},
+			})
 		}
 	}
 	if len(cmds) == 0 {
-		return dto.MutationResponse{}, fmt.Errorf("в исходных диапазонах нет чисел для консолидации")
+		return dto.MutationResponse{}, fmt.Errorf("no numeric values found in source ranges to consolidate")
 	}
 	if _, err := a.history.Execute(a.wb, &command.BatchCommand{Name: "Consolidate", Commands: cmds}); err != nil {
 		return dto.MutationResponse{}, err

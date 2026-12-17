@@ -61,34 +61,34 @@ func NormalizeForecastOptions(opt ForecastOptions) (ForecastOptions, error) {
 		opt.Horizon = 6
 	}
 	if opt.Horizon < 1 || opt.Horizon > MaxForecastHorizon {
-		return ForecastOptions{}, fmt.Errorf("число периодов прогноза должно быть от 1 до %d", MaxForecastHorizon)
+		return ForecastOptions{}, fmt.Errorf("forecast horizon must be between 1 and %d", MaxForecastHorizon)
 	}
 	if opt.IncludeConfInt {
 		if opt.ConfidenceLevel == 0 {
 			opt.ConfidenceLevel = 0.95
 		}
 		if opt.ConfidenceLevel <= 0 || opt.ConfidenceLevel >= 1 {
-			return ForecastOptions{}, fmt.Errorf("доверительный интервал должен быть больше 0%% и меньше 100%%")
+			return ForecastOptions{}, fmt.Errorf("confidence level must be > 0%% and < 100%%")
 		}
 	}
 	if opt.Seasonality < 0 {
-		return ForecastOptions{}, fmt.Errorf("сезонность не может быть отрицательной")
+		return ForecastOptions{}, fmt.Errorf("seasonality cannot be negative")
 	}
 	if opt.DataCompletion != 0 && opt.DataCompletion != 1 {
-		return ForecastOptions{}, fmt.Errorf("некорректный способ заполнения пропусков")
+		return ForecastOptions{}, fmt.Errorf("invalid data completion mode")
 	}
 	if opt.Aggregation == 0 {
 		opt.Aggregation = 1
 	}
 	if opt.Aggregation < 1 || opt.Aggregation > 7 {
-		return ForecastOptions{}, fmt.Errorf("некорректная функция агрегации дубликатов")
+		return ForecastOptions{}, fmt.Errorf("invalid duplicate aggregation function")
 	}
 	switch opt.ChartType {
 	case "", workbook.ChartLine:
 		opt.ChartType = workbook.ChartLine
 	case workbook.ChartColumn:
 	default:
-		return ForecastOptions{}, fmt.Errorf("для листа прогноза поддерживаются график или гистограмма")
+		return ForecastOptions{}, fmt.Errorf("forecast sheet supports line or column charts")
 	}
 	return opt, nil
 }
@@ -106,10 +106,10 @@ func BuildForecastPlan(
 		return ForecastPlan{}, err
 	}
 	if len(rawTime) != len(rawVal) {
-		return ForecastPlan{}, fmt.Errorf("диапазоны дат (%d) и значений (%d) должны быть одинаковой длины", len(rawTime), len(rawVal))
+		return ForecastPlan{}, fmt.Errorf("timeline (%d) and values (%d) ranges must have the same length", len(rawTime), len(rawVal))
 	}
 	if len(rawTime) < 2 {
-		return ForecastPlan{}, fmt.Errorf("для прогноза нужно минимум 2 строки с данными")
+		return ForecastPlan{}, fmt.Errorf("forecast requires at least 2 data rows")
 	}
 
 	timeHeader := strings.TrimSpace(fallbackTimeHeader)
@@ -127,10 +127,10 @@ func BuildForecastPlan(
 		start = 1
 	}
 	if timeHeader == "" {
-		timeHeader = "Дата"
+		timeHeader = "Date"
 	}
 	if valHeader == "" {
-		valHeader = "Значения"
+		valHeader = "Values"
 	}
 
 	hist := make([]ForecastPoint, 0, len(rawTime)-start)
@@ -138,21 +138,21 @@ func BuildForecastPlan(
 		tv := rawTime[i]
 		vv := rawVal[i]
 		if tv.IsError() {
-			return ForecastPlan{}, fmt.Errorf("ошибка %s в диапазоне дат (элемент %d)", tv.Err.String(), i+1)
+			return ForecastPlan{}, fmt.Errorf("error %s in timeline range (item %d)", tv.Err.String(), i+1)
 		}
 		if vv.IsError() {
-			return ForecastPlan{}, fmt.Errorf("ошибка %s в диапазоне значений (элемент %d)", vv.Err.String(), i+1)
+			return ForecastPlan{}, fmt.Errorf("error %s in values range (item %d)", vv.Err.String(), i+1)
 		}
 		if tv.Kind != value.KindNumber {
-			return ForecastPlan{}, fmt.Errorf("в диапазоне дат должны быть числа или даты (элемент %d)", i+1)
+			return ForecastPlan{}, fmt.Errorf("timeline range must contain numbers or dates (item %d)", i+1)
 		}
 		if vv.Kind != value.KindEmpty && vv.Kind != value.KindNumber {
-			return ForecastPlan{}, fmt.Errorf("в диапазоне значений должны быть числа или пустые ячейки (элемент %d)", i+1)
+			return ForecastPlan{}, fmt.Errorf("values range must contain numbers or blank cells (item %d)", i+1)
 		}
 		hist = append(hist, ForecastPoint{Time: tv.Num, Val: vv})
 	}
 	if len(hist) < 2 {
-		return ForecastPlan{}, fmt.Errorf("для прогноза нужно минимум 2 точки с данными")
+		return ForecastPlan{}, fmt.Errorf("forecast requires at least 2 data points")
 	}
 
 	// Preserve relative order of identical timestamps while sorting chronologically.
@@ -208,7 +208,7 @@ func detectForecastTimeline(hist []ForecastPoint, agg int) (ForecastTimeline, er
 		i = j
 	}
 	if len(uniq) < 2 {
-		return ForecastTimeline{}, fmt.Errorf("в шкале времени должно быть минимум 2 разные даты или периода")
+		return ForecastTimeline{}, fmt.Errorf("timeline must contain at least 2 distinct dates or periods")
 	}
 
 	minDiff := math.Inf(1)
@@ -219,7 +219,7 @@ func detectForecastTimeline(hist []ForecastPoint, agg int) (ForecastTimeline, er
 		}
 	}
 	if math.IsInf(minDiff, 1) || minDiff <= 0 {
-		return ForecastTimeline{}, fmt.Errorf("не удалось определить шаг шкалы времени")
+		return ForecastTimeline{}, fmt.Errorf("could not detect timeline step interval")
 	}
 
 	isUniformNumeric := true
@@ -238,7 +238,7 @@ func detectForecastTimeline(hist []ForecastPoint, agg int) (ForecastTimeline, er
 	if isUniformNumeric {
 		total := int(math.Round((uniq[len(uniq)-1].t-uniq[0].t)/minDiff)) + 1
 		if total < 2 || total > 100000 {
-			return ForecastTimeline{}, fmt.Errorf("шкала времени содержит слишком много пропущенных интервалов")
+			return ForecastTimeline{}, fmt.Errorf("timeline has too many missing intervals")
 		}
 		tl = ForecastTimeline{Step: minDiff, GridLen: total}
 		present = make([]bool, total)
@@ -254,7 +254,7 @@ func detectForecastTimeline(hist []ForecastPoint, agg int) (ForecastTimeline, er
 		allEnd := true
 		for i, u := range uniq {
 			if math.Abs(u.t-math.Round(u.t)) > 1e-6 || u.t < 1 {
-				return ForecastTimeline{}, fmt.Errorf("шкала времени должна идти с постоянным шагом (дни, недели, месяцы, кварталы или числа)")
+				return ForecastTimeline{}, fmt.Errorf("timeline must have a uniform step (days, weeks, months, quarters, or numbers)")
 			}
 			d := funcs.SerialToDate(math.Round(u.t))
 			months[i] = d.Year()*12 + int(d.Month()) - 1
@@ -266,7 +266,7 @@ func detectForecastTimeline(hist []ForecastPoint, agg int) (ForecastTimeline, er
 		for i := 1; i < len(months); i++ {
 			dm := months[i] - months[i-1]
 			if dm <= 0 {
-				return ForecastTimeline{}, fmt.Errorf("шкала времени должна идти с постоянным шагом")
+				return ForecastTimeline{}, fmt.Errorf("timeline must have a uniform step")
 			}
 			if dm < minM {
 				minM = dm
@@ -274,12 +274,12 @@ func detectForecastTimeline(hist []ForecastPoint, agg int) (ForecastTimeline, er
 		}
 		for i := 1; i < len(months); i++ {
 			if (months[i]-months[i-1])%minM != 0 {
-				return ForecastTimeline{}, fmt.Errorf("шкала времени должна идти с постоянным шагом (например, каждый месяц или квартал)")
+				return ForecastTimeline{}, fmt.Errorf("timeline must have a uniform step (e.g., monthly or quarterly)")
 			}
 		}
 		total := (months[len(months)-1]-months[0])/minM + 1
 		if total < 2 || total > 100000 {
-			return ForecastTimeline{}, fmt.Errorf("шкала времени содержит слишком много пропущенных интервалов")
+			return ForecastTimeline{}, fmt.Errorf("timeline has too many missing intervals")
 		}
 		tl = ForecastTimeline{
 			Step:       (uniq[len(uniq)-1].t - uniq[0].t) / float64(total-1),
@@ -305,7 +305,7 @@ func detectForecastTimeline(hist []ForecastPoint, agg int) (ForecastTimeline, er
 	}
 	tl.Missing = missing
 	if missing == len(present) || float64(missing) > 0.30*float64(len(present))+1e-12 {
-		return ForecastTimeline{}, fmt.Errorf("слишком много пропущенных значений (больше 30%% точек шкалы времени)")
+		return ForecastTimeline{}, fmt.Errorf("too many missing values (more than 30%% of timeline points)")
 	}
 	return tl, nil
 }
@@ -335,18 +335,18 @@ func nextTimelinePoints(tEnd float64, tl ForecastTimeline, horizon int) []float6
 	return out
 }
 
-// ForecastStepLabel returns a short Russian description of the detected timeline step.
+// ForecastStepLabel returns a short description of the detected timeline step.
 func ForecastStepLabel(tl ForecastTimeline, isDate bool) string {
 	if tl.Monthly {
 		switch tl.MonthStep {
 		case 1:
-			return "1 мес."
+			return "1 mo"
 		case 3:
-			return "1 квартал"
+			return "1 quarter"
 		case 12:
-			return "1 год"
+			return "1 yr"
 		default:
-			return fmt.Sprintf("%d мес.", tl.MonthStep)
+			return fmt.Sprintf("%d mo", tl.MonthStep)
 		}
 	}
 	if isDate {
@@ -354,13 +354,13 @@ func ForecastStepLabel(tl ForecastTimeline, isDate bool) string {
 		if math.Abs(tl.Step-rounded) < 1e-6 {
 			switch int(rounded) {
 			case 1:
-				return "1 день"
+				return "1 day"
 			case 7:
-				return "1 неделя"
+				return "1 wk"
 			case 14:
-				return "2 недели"
+				return "2 wk"
 			default:
-				return fmt.Sprintf("%d дн.", int(rounded))
+				return fmt.Sprintf("%d d", int(rounded))
 			}
 		}
 	}

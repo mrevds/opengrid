@@ -170,7 +170,7 @@ func (v Value) DisplayString() string {
 	case KindEmpty:
 		return ""
 	case KindNumber:
-		return strconv.FormatFloat(v.Num, 'g', 15, 64)
+		return strings.Replace(strconv.FormatFloat(v.Num, 'g', 15, 64), "e", "E", 1)
 	case KindString:
 		return v.Str
 	case KindBool:
@@ -191,6 +191,8 @@ type ParsedInput struct {
 	IsPercent  bool
 	IsDate     bool
 	DateFormat string
+	// NumFmt is the number format Excel applies for this spelling ("$#,##0.00", "# ?/?"); empty = General.
+	NumFmt     string
 	FormulaRaw string
 	Value      Value
 }
@@ -227,9 +229,9 @@ func ParseUserInputWithLocale(raw string, commaDecimal bool) ParsedInput {
 	}
 
 	switch strings.ToUpper(trimmed) {
-	case "TRUE", "ИСТИНА":
+	case "TRUE":
 		return ParsedInput{Value: Bool(true)}
-	case "FALSE", "ЛОЖЬ":
+	case "FALSE":
 		return ParsedInput{Value: Bool(false)}
 	}
 
@@ -255,6 +257,10 @@ func ParseUserInputWithLocale(raw string, commaDecimal bool) ParsedInput {
 			DateFormat: fmtCode,
 			Value:      Number(serial),
 		}
+	}
+
+	if p, ok := parseEntryExtras(trimmed); ok {
+		return p
 	}
 
 	// Preserve leading-zero codes (e.g. "00123") and >15-digit identifiers

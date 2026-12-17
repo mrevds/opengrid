@@ -10,7 +10,7 @@ import (
 	"opengrid/internal/core/workbook"
 )
 
-// Bindings behind the Page Layout ("Разметка страницы") ribbon tab.
+// Bindings behind the Page Layout ribbon tab.
 
 // GetPageSetup returns the print layout of sheetID.
 func (a *App) GetPageSetup(sheetID string) (workbook.PageSetup, error) {
@@ -56,24 +56,24 @@ func normalizePageSetup(ps *workbook.PageSetup) error {
 		ps.Paper = "A4"
 	}
 	if _, ok := workbook.PaperSizes[ps.Paper]; !ok {
-		return fmt.Errorf("неизвестный размер бумаги %q", ps.Paper)
+		return fmt.Errorf("unknown paper size %q", ps.Paper)
 	}
 	if ps.Scale != 0 && (ps.Scale < 10 || ps.Scale > 400) {
-		return fmt.Errorf("масштаб должен быть от 10%% до 400%%")
+		return fmt.Errorf("scale must be between 10%% and 400%%")
 	}
 	if ps.FitWidth < 0 || ps.FitHeight < 0 || ps.FitWidth > 999 || ps.FitHeight > 999 {
-		return fmt.Errorf("число страниц должно быть от 0 до 999")
+		return fmt.Errorf("page count must be between 0 and 999")
 	}
 	m := ps.Margins
 	for _, v := range []float64{m.Top, m.Bottom, m.Left, m.Right, m.Header, m.Footer} {
 		if v < 0 || v > 10 {
-			return fmt.Errorf("поля страницы должны быть от 0 до 25 см")
+			return fmt.Errorf("page margins must be between 0 and 25 cm")
 		}
 	}
 	if ps.PrintArea != nil {
 		n := ps.PrintArea.Normalize()
 		if n.Start.Row < 0 || n.Start.Col < 0 || n.End.Row >= coord.MaxRows || n.End.Col >= coord.MaxCols {
-			return fmt.Errorf("область печати выходит за пределы листа")
+			return fmt.Errorf("print area extends beyond sheet bounds")
 		}
 		ps.PrintArea = &n
 	}
@@ -83,7 +83,7 @@ func normalizePageSetup(ps *workbook.PageSetup) error {
 		}
 		a, b := min(t[0], t[1]), max(t[0], t[1])
 		if a < 0 || b >= limit {
-			return nil, fmt.Errorf("сквозные строки или столбцы выходят за пределы листа")
+			return nil, fmt.Errorf("print titles extend beyond sheet bounds")
 		}
 		return &[2]int32{a, b}, nil
 	}

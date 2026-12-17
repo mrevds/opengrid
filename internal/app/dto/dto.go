@@ -10,28 +10,31 @@ import (
 
 // SheetTab describes a worksheet tab in the bottom tab bar.
 type SheetTab struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	TabColor string `json:"tabColor,omitempty"`
-	IsPivot  bool   `json:"isPivot,omitempty"`
-	Hidden   bool   `json:"hidden,omitempty"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	TabColor  string `json:"tabColor,omitempty"`
+	IsPivot   bool   `json:"isPivot,omitempty"`
+	IsBigData bool   `json:"isBigData,omitempty"`
+	Hidden    bool   `json:"hidden,omitempty"`
 }
 
 // WorkbookMeta holds document-level metadata synchronized with the UI chrome.
 type WorkbookMeta struct {
-	FilePath          string          `json:"filePath"`
-	FileName          string          `json:"fileName"`
-	ActiveSheetID     string          `json:"activeSheetId"`
-	Sheets            []SheetTab      `json:"sheets"`
-	Dirty             bool            `json:"dirty"`
-	CanUndo           bool            `json:"canUndo"`
-	CanRedo           bool            `json:"canRedo"`
-	UndoLabel         string          `json:"undoLabel"`
-	RedoLabel         string          `json:"redoLabel"`
-	AutoRecalc        bool            `json:"autoRecalc"`
-	IterativeCalc     bool            `json:"iterativeCalc"`
-	WorkbookProtected bool            `json:"workbookProtected,omitempty"`
-	Theme             *workbook.Theme `json:"theme,omitempty"`
+	FilePath          string     `json:"filePath"`
+	FileName          string     `json:"fileName"`
+	ActiveSheetID     string     `json:"activeSheetId"`
+	Sheets            []SheetTab `json:"sheets"`
+	Dirty             bool       `json:"dirty"`
+	CanUndo           bool       `json:"canUndo"`
+	CanRedo           bool       `json:"canRedo"`
+	UndoLabel         string     `json:"undoLabel"`
+	RedoLabel         string     `json:"redoLabel"`
+	AutoRecalc        bool       `json:"autoRecalc"`
+	IterativeCalc     bool       `json:"iterativeCalc"`
+	WorkbookProtected bool       `json:"workbookProtected,omitempty"`
+	// PythonBlocked: the file has PY() formulas that wait for the user's approval.
+	PythonBlocked bool            `json:"pythonBlocked,omitempty"`
+	Theme         *workbook.Theme `json:"theme,omitempty"`
 	// Workbook default ("Normal") font, used for cells without their own font.
 	DefaultFontFamily string  `json:"defaultFontFamily"`
 	DefaultFontSize   float32 `json:"defaultFontSize"`
@@ -55,18 +58,35 @@ type SparklineDTO struct {
 
 // CellDTO is the compact cell payload sent to the Canvas renderer.
 type CellDTO struct {
-	Row         int32               `json:"r"`
-	Col         int32               `json:"c"`
-	Display     string              `json:"d"`
-	Raw         string              `json:"raw,omitempty"`
-	Kind        uint8               `json:"k"`
-	StyleID     uint32              `json:"s,omitempty"`
-	Formula     bool                `json:"f,omitempty"`
-	Comment     string              `json:"cm,omitempty"`
-	Hyperlink   string              `json:"hl,omitempty"`
-	CF          *analysis.CFOverlay `json:"cf,omitempty"`
-	Sparkline   *SparklineDTO       `json:"sp,omitempty"`
-	HasDropdown bool                `json:"dd,omitempty"`
+	Row              int32               `json:"r"`
+	Col              int32               `json:"c"`
+	Display          string              `json:"d"`
+	Raw              string              `json:"raw,omitempty"`
+	Kind             uint8               `json:"k"`
+	StyleID          uint32              `json:"s,omitempty"`
+	Formula          bool                `json:"f,omitempty"`
+	Comment          string              `json:"cm,omitempty"`
+	HasThread        bool                `json:"th,omitempty"`
+	ThreadResolved   bool                `json:"thr,omitempty"`
+	ThreadCount      int                 `json:"thc,omitempty"`
+	ThreadPreview    string              `json:"thp,omitempty"`
+	Hyperlink        string              `json:"hl,omitempty"`
+	CF               *analysis.CFOverlay `json:"cf,omitempty"`
+	Sparkline        *SparklineDTO       `json:"sp,omitempty"`
+	HasDropdown      bool                `json:"dd,omitempty"`
+	ErrorExplanation string              `json:"errHint,omitempty"`
+	AccountingLeft   string              `json:"al,omitempty"`
+	AccountingRight  string              `json:"ar,omitempty"`
+	AccountingFill   string              `json:"af,omitempty"`
+	PadLeft          string              `json:"pl,omitempty"`
+	PadRight         string              `json:"pr,omitempty"`
+	Rich             []RichRunDTO        `json:"rt,omitempty"`
+}
+
+// RichRunDTO is one formatted span of a cell's rich text.
+type RichRunDTO struct {
+	Text string      `json:"t"`
+	Font *style.Font `json:"f,omitempty"`
 }
 
 // TraceResult holds same-sheet formula audit arrows for a cell.
@@ -74,6 +94,34 @@ type TraceResult struct {
 	Origin     coord.CellRef   `json:"origin"`
 	Precedents []coord.CellRef `json:"precedents"`
 	Dependents []coord.CellRef `json:"dependents"`
+}
+
+// ThreadReplyDTO is one reply inside an Excel 365 threaded comment.
+type ThreadReplyDTO struct {
+	ID        string `json:"id"`
+	Author    string `json:"author"`
+	Text      string `json:"text"`
+	CreatedAt string `json:"createdAt"`
+}
+
+// ThreadCommentDTO describes a cell's threaded comment chain for the UI.
+type ThreadCommentDTO struct {
+	Row       int32            `json:"row"`
+	Col       int32            `json:"col"`
+	Addr      string           `json:"addr"`
+	ID        string           `json:"id"`
+	Author    string           `json:"author"`
+	Text      string           `json:"text"`
+	CreatedAt string           `json:"createdAt"`
+	Resolved  bool             `json:"resolved"`
+	Replies   []ThreadReplyDTO `json:"replies"`
+}
+
+// FormulaSuggestion describes a conservative autocorrect prompt for formula entry.
+type FormulaSuggestion struct {
+	HasSuggestion bool   `json:"hasSuggestion"`
+	Suggested     string `json:"suggested"`
+	Reason        string `json:"reason"`
 }
 
 // MergeDTO describes a rectangular range (used for merges and AutoFilter headers).
@@ -105,11 +153,19 @@ type ViewportResponse struct {
 	UsedEndCol int32                   `json:"usedEndCol"`
 }
 
+// RemoveDupResult reports Remove Duplicates counts like Excel's summary message.
+type RemoveDupResult struct {
+	Removed   int `json:"removed"`
+	Remaining int `json:"remaining"`
+}
+
 // MutationResponse is returned after any command mutating the workbook.
 type MutationResponse struct {
 	Meta         WorkbookMeta `json:"meta"`
 	Revision     uint64       `json:"revision"`
 	FullViewport bool         `json:"fullViewport"`
+	// Cancelled is set when the user dismissed a native dialog and nothing changed.
+	Cancelled bool `json:"cancelled,omitempty"`
 }
 
 // SelectionStats holds quick aggregates shown in the bottom status bar.
@@ -180,7 +236,7 @@ type FindRequest struct {
 	AllSheets bool `json:"allSheets"`
 	// LookIn is "values" (shown text) or "formulas" (what was typed).
 	LookIn string `json:"lookIn"`
-	// OnlyCell limits Replace to one cell of SheetID (the "Заменить" button).
+	// OnlyCell limits Replace to one cell of SheetID (the "Replace" button).
 	OnlyCell *coord.CellRef `json:"onlyCell,omitempty"`
 }
 
@@ -200,20 +256,27 @@ type ReplaceResult struct {
 
 // PivotRequest describes a Pivot Table creation request from the UI.
 type PivotRequest struct {
-	SourceSheetID  string `json:"sourceSheetId"`
-	R1             int32  `json:"r1"`
-	C1             int32  `json:"c1"`
-	R2             int32  `json:"r2"`
-	C2             int32  `json:"c2"`
-	RowFieldCol    int32  `json:"rowFieldCol"`
-	SubRowFieldCol int32  `json:"subRowFieldCol"`
-	ColFieldCol    int32  `json:"colFieldCol"`
-	ValueFieldCol  int32  `json:"valueFieldCol"`
-	FilterFieldCol int32  `json:"filterFieldCol"`
-	FilterValue    string `json:"filterValue"`
-	Agg            string `json:"agg"`
-	ShowAs         string `json:"showAs"`
-	DateGroup      string `json:"dateGroup"`
+	SourceSheetID  string                     `json:"sourceSheetId"`
+	R1             int32                      `json:"r1"`
+	C1             int32                      `json:"c1"`
+	R2             int32                      `json:"r2"`
+	C2             int32                      `json:"c2"`
+	SourceTable    string                     `json:"sourceTable,omitempty"`
+	RowFieldCol    int32                      `json:"rowFieldCol"`
+	SubRowFieldCol int32                      `json:"subRowFieldCol"`
+	ColFieldCol    int32                      `json:"colFieldCol"`
+	ValueFieldCol  int32                      `json:"valueFieldCol"`
+	RowFieldCols   []int32                    `json:"rowFieldCols,omitempty"`
+	ColFieldCols   []int32                    `json:"colFieldCols,omitempty"`
+	ValueFields    []workbook.PivotValueField `json:"valueFields,omitempty"`
+	CalcFields     []workbook.PivotCalcField  `json:"calcFields,omitempty"`
+	SortByCol      int                        `json:"sortByCol,omitempty"`
+	SortDesc       bool                       `json:"sortDesc,omitempty"`
+	FilterFieldCol int32                      `json:"filterFieldCol"`
+	FilterValue    string                     `json:"filterValue"`
+	Agg            string                     `json:"agg"`
+	ShowAs         string                     `json:"showAs"`
+	DateGroup      string                     `json:"dateGroup"`
 }
 
 // VersionDTO is one saved version of the open file.
@@ -359,7 +422,7 @@ type FormulaPreview struct {
 	ErrorMsg string `json:"errorMsg,omitempty"`
 }
 
-// WatchItemDTO represents one live-evaluated row inside the Watch Window ("Окно контрольного значения").
+// WatchItemDTO represents one live-evaluated row inside the Watch Window.
 type WatchItemDTO struct {
 	ID        string `json:"id"`
 	SheetID   string `json:"sheetId"`
@@ -433,7 +496,7 @@ type SolverConstraintDTO struct {
 	RHS     string `json:"rhs"`     // Constant ("100") or cell/range ref ("D5"); ignored for int/bin
 }
 
-// SolverRequest configures Data → Solver (Поиск решения).
+// SolverRequest configures Data → Solver.
 type SolverRequest struct {
 	ObjectiveCell string                `json:"objectiveCell"`
 	Goal          string                `json:"goal"` // "max", "min", "value"
@@ -451,7 +514,7 @@ type SolverVarResultDTO struct {
 	Ref      string  `json:"ref"`
 	Original float64 `json:"original"`
 	Final    float64 `json:"final"`
-	VarType  string  `json:"varType"` // "Непрерывная", "Целая", "Бинарная"
+	VarType  string  `json:"varType"` // "Continuous", "Integer", "Binary"
 }
 
 // SolverConstraintResultDTO summarizes one expanded constraint at the final point.
@@ -461,7 +524,7 @@ type SolverConstraintResultDTO struct {
 	RHS       string  `json:"rhs"`
 	Value     float64 `json:"value"`
 	RHSValue  float64 `json:"rhsValue"`
-	Status    string  `json:"status"` // "Связанное", "Не связанное", "Нарушено"
+	Status    string  `json:"status"` // "Binding", "Not Binding", "Violated"
 	Slack     float64 `json:"slack"`
 	Satisfied bool    `json:"satisfied"`
 }
@@ -525,7 +588,7 @@ type FuzzyDedupRequest struct {
 	C2           int32   `json:"c2"`
 	HasHeader    bool    `json:"hasHeader"`
 	Threshold    float64 `json:"threshold"`    // 0..1 (e.g. 0.85)
-	NormalizeOrg bool    `json:"normalizeOrg"` // strip ООО/АО/ИП, quotes, ё→е
+	NormalizeOrg bool    `json:"normalizeOrg"` // normalize quotes, whitespace, and typos
 }
 
 // FuzzyDedupResponse returns the workbook mutation and count of removed duplicate rows.
@@ -541,10 +604,10 @@ type FuzzyJoinRequest struct {
 	RightKey     string  `json:"rightKey"`
 	JoinType     string  `json:"joinType"`     // "inner" or "left"
 	Threshold    float64 `json:"threshold"`    // 0..1 (e.g. 0.85)
-	NormalizeOrg bool    `json:"normalizeOrg"` // strip ООО/АО/ИП, quotes, ё→е
+	NormalizeOrg bool    `json:"normalizeOrg"` // normalize quotes, whitespace, and typos
 }
 
-// FillSeriesRequest configures Home → Fill → Series ("Заполнить → Прогрессия").
+// FillSeriesRequest configures Home → Fill → Series.
 type FillSeriesRequest struct {
 	R1         int32   `json:"r1"`
 	C1         int32   `json:"c1"`
@@ -574,7 +637,7 @@ type SheetStatsDTO struct {
 	Merges       int    `json:"merges"`
 }
 
-// WorkbookStatsDTO summarizes Review → Workbook Statistics ("Статистика книги").
+// WorkbookStatsDTO summarizes Review → Workbook Statistics.
 type WorkbookStatsDTO struct {
 	CurrentSheet SheetStatsDTO `json:"currentSheet"`
 	Workbook     SheetStatsDTO `json:"workbook"`
@@ -646,7 +709,7 @@ type ColumnProfileDTO struct {
 	Stats    analysis.ColumnStats `json:"stats"`
 }
 
-// FixTypesResult counts what "Исправить типы" changed.
+// FixTypesResult counts what "Fix Types" changed.
 type FixTypesResult struct {
 	Mutation MutationResponse `json:"mutation"`
 	Numbers  int              `json:"numbers"`
@@ -700,18 +763,7 @@ type Report1CResult struct {
 	Converted     int              `json:"converted"`
 }
 
-// EDOImportResponse returns the mutation and summary of an imported EDO XML document (УПД / Счёт-фактура / Акт).
-type EDOImportResponse struct {
-	Mutation  MutationResponse `json:"mutation"`
-	SheetID   string           `json:"sheetId"`
-	SheetName string           `json:"sheetName"`
-	DocKind   string           `json:"docKind"`
-	DocNumber string           `json:"docNumber"`
-	ItemCount int              `json:"itemCount"`
-	Total     float64          `json:"total"`
-}
-
-// ReconcileRequest configures a two-sheet accounting reconciliation ("Акт сверки").
+// ReconcileRequest configures a two-sheet accounting reconciliation.
 type ReconcileRequest struct {
 	LeftSheetID    string  `json:"leftSheetId"`
 	RightSheetID   string  `json:"rightSheetId"`
@@ -737,4 +789,103 @@ type ReconcileResponse struct {
 	LeftOnlyCount  int              `json:"leftOnlyCount"`
 	RightOnlyCount int              `json:"rightOnlyCount"`
 	NetDiff        float64          `json:"netDiff"`
+}
+
+// DiagnosticReport holds a transparent, user-reviewable crash or file-compatibility report
+// and its pre-filled GitHub issue URL. Nothing is ever transmitted without explicit user action.
+type DiagnosticReport struct {
+	Kind        string `json:"kind"` // "crash" or "file-issue"
+	Title       string `json:"title"`
+	Body        string `json:"body"`
+	IssueURL    string `json:"issueUrl"`
+	Timestamp   string `json:"timestamp,omitempty"`
+	HasRedacted bool   `json:"hasRedacted,omitempty"`
+}
+
+// KPICardDTO delivers a dashboard KPI card's specification along with its live evaluated value, delta, and sparkline.
+type KPICardDTO struct {
+	ID             string    `json:"id"`
+	Title          string    `json:"title"`
+	ValueRef       string    `json:"valueRef"`
+	PrevRef        string    `json:"prevRef,omitempty"`
+	SparklineRange string    `json:"sparklineRange,omitempty"`
+	NumFmt         string    `json:"numFmt,omitempty"`
+	X              float64   `json:"x"`
+	Y              float64   `json:"y"`
+	Width          float64   `json:"width"`
+	Height         float64   `json:"height"`
+	Accent         string    `json:"accent,omitempty"`
+	DisplayValue   string    `json:"displayValue"`
+	DeltaText      string    `json:"deltaText,omitempty"`
+	DeltaPositive  bool      `json:"deltaPositive,omitempty"`
+	Sparkline      []float64 `json:"sparkline,omitempty"`
+}
+
+// BigDataSheetInfo describes a columnar 10M+ row BigData sheet's dimensions and active filter state.
+type BigDataSheetInfo struct {
+	SheetID     string   `json:"sheetId"`
+	IsBigData   bool     `json:"isBigData"`
+	SourcePath  string   `json:"sourcePath,omitempty"`
+	Format      string   `json:"format,omitempty"`
+	RowCount    int64    `json:"rowCount"`
+	VisibleRows int64    `json:"visibleRows"`
+	ColCount    int      `json:"colCount"`
+	Headers     []string `json:"headers,omitempty"`
+}
+
+// WorkbookTabInfo describes an open workbook tab in the single-window multi-workbook bar.
+type WorkbookTabInfo struct {
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	FilePath string `json:"filePath"`
+	Dirty    bool   `json:"dirty"`
+	Active   bool   `json:"active"`
+}
+
+// EquationDTO describes an office equation floating over a worksheet.
+type EquationDTO struct {
+	ID       string  `json:"id"`
+	Latex    string  `json:"latex"`
+	OMML     string  `json:"omml,omitempty"`
+	X        float64 `json:"x"`
+	Y        float64 `json:"y"`
+	Width    float64 `json:"width"`
+	Height   float64 `json:"height"`
+	FontSize float64 `json:"fontSize,omitempty"`
+	Color    string  `json:"color,omitempty"`
+}
+
+// SmartArtNodeDTO describes one hierarchical text item inside a SmartArt diagram.
+type SmartArtNodeDTO struct {
+	ID    string `json:"id"`
+	Text  string `json:"text"`
+	Level int    `json:"level"`
+}
+
+// SmartArtDTO describes an editable SmartArt diagram or read-only imported diagram cache.
+type SmartArtDTO struct {
+	ID           string               `json:"id"`
+	Layout       string               `json:"layout"`
+	Category     string               `json:"category"`
+	Palette      string               `json:"palette,omitempty"`
+	Nodes        []SmartArtNodeDTO    `json:"nodes"`
+	X            float64              `json:"x"`
+	Y            float64              `json:"y"`
+	Width        float64              `json:"width"`
+	Height       float64              `json:"height"`
+	CachedShapes []workbook.ShapeSpec `json:"cachedShapes,omitempty"`
+	ReadOnly     bool                 `json:"readOnly,omitempty"`
+}
+
+// EmbeddedObjectDTO describes a file embedded inside a worksheet without transferring raw binary bytes.
+type EmbeddedObjectDTO struct {
+	ID        string  `json:"id"`
+	FileName  string  `json:"fileName"`
+	MimeType  string  `json:"mimeType"`
+	Label     string  `json:"label"`
+	SizeBytes int64   `json:"sizeBytes"`
+	X         float64 `json:"x"`
+	Y         float64 `json:"y"`
+	Width     float64 `json:"width"`
+	Height    float64 `json:"height"`
 }

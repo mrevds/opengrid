@@ -74,7 +74,7 @@ func (a *App) readVersion(id string) (*workbook.Workbook, string, error) {
 	path := a.wb.FilePath
 	a.mu.RUnlock()
 	if path == "" {
-		return nil, "", fmt.Errorf("книга ещё не сохранена: версий нет")
+		return nil, "", fmt.Errorf("workbook has not been saved yet: no versions")
 	}
 	st, err := a.versionStore()
 	if err != nil {
@@ -91,7 +91,7 @@ func (a *App) readVersion(id string) (*workbook.Workbook, string, error) {
 		wb, err = xlsxio.ReadFile(file)
 	}
 	if err != nil {
-		return nil, "", fmt.Errorf("не удалось прочитать версию: %w", err)
+		return nil, "", fmt.Errorf("failed to read version: %w", err)
 	}
 	eng := dag.NewEngine(nil)
 	wb.Recalc = eng
@@ -108,7 +108,7 @@ func (a *App) RestoreVersion(id string) (dto.MutationResponse, error) {
 	}
 	eng, ok := wb.Recalc.(*dag.Engine)
 	if !ok {
-		return dto.MutationResponse{}, fmt.Errorf("версия: нет движка пересчёта")
+		return dto.MutationResponse{}, fmt.Errorf("version restore: missing calculation engine")
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -137,7 +137,7 @@ func (a *App) CompareWithVersion(id string) ([]dto.VersionDiffDTO, error) {
 	for _, cur := range a.wb.Sheets {
 		prev, ok := oldByName[strings.ToLower(cur.Name)]
 		if !ok {
-			out = append(out, dto.VersionDiffDTO{Sheet: cur.Name, Addr: "—", New: "новый лист"})
+			out = append(out, dto.VersionDiffDTO{Sheet: cur.Name, Addr: "—", New: "new sheet"})
 			continue
 		}
 		delete(oldByName, strings.ToLower(cur.Name))
@@ -157,7 +157,7 @@ func (a *App) CompareWithVersion(id string) ([]dto.VersionDiffDTO, error) {
 	}
 	for _, sh := range old.Sheets {
 		if _, gone := oldByName[strings.ToLower(sh.Name)]; gone {
-			out = append(out, dto.VersionDiffDTO{Sheet: sh.Name, Addr: "—", Old: "лист удалён"})
+			out = append(out, dto.VersionDiffDTO{Sheet: sh.Name, Addr: "—", Old: "sheet deleted"})
 		}
 	}
 	return out, nil

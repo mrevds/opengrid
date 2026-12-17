@@ -1,6 +1,9 @@
 package workbook
 
-import "opengrid/internal/core/coord"
+import (
+	"opengrid/internal/core/coord"
+	"opengrid/internal/core/style"
+)
 
 // CFRuleKind identifies a conditional formatting rule type.
 type CFRuleKind string
@@ -17,22 +20,32 @@ const (
 	CFDataBar    CFRuleKind = "data_bar"
 	CFFormula    CFRuleKind = "formula"
 	CFIconSet    CFRuleKind = "icon_set"
+	CFTopN       CFRuleKind = "top_n"
+	CFAboveAvg   CFRuleKind = "above_avg"
+	CFTimePeriod CFRuleKind = "time_period"
 )
 
 // CFRule defines one conditional formatting rule persisted on a Sheet.
 type CFRule struct {
-	ID        string         `json:"id"`
-	Range     coord.RangeRef `json:"range"`
-	Kind      CFRuleKind     `json:"kind"`
-	Val1      float64        `json:"val1,omitempty"`
-	Val2      float64        `json:"val2,omitempty"`
-	Text      string         `json:"text,omitempty"`
-	BgColor   string         `json:"bgColor,omitempty"`
-	TextColor string         `json:"textColor,omitempty"`
-	MinColor  string         `json:"minColor,omitempty"`
-	MidColor  string         `json:"midColor,omitempty"`
-	MaxColor  string         `json:"maxColor,omitempty"`
-	BarColor  string         `json:"barColor,omitempty"`
+	ID         string         `json:"id"`
+	Range      coord.RangeRef `json:"range"`
+	Kind       CFRuleKind     `json:"kind"`
+	Val1       float64        `json:"val1,omitempty"`
+	Val2       float64        `json:"val2,omitempty"`
+	Text       string         `json:"text,omitempty"`
+	BgColor    string         `json:"bgColor,omitempty"`
+	TextColor  string         `json:"textColor,omitempty"`
+	MinColor   string         `json:"minColor,omitempty"`
+	MidColor   string         `json:"midColor,omitempty"`
+	MaxColor   string         `json:"maxColor,omitempty"`
+	BarColor   string         `json:"barColor,omitempty"`
+	Priority   int            `json:"priority,omitempty"`
+	StopIfTrue bool           `json:"stopIfTrue,omitempty"`
+	Percent    bool           `json:"percent,omitempty"`
+	Bottom     bool           `json:"bottom,omitempty"`
+	Below      bool           `json:"below,omitempty"`
+	EqualAvg   bool           `json:"equalAvg,omitempty"`
+	TimePeriod string         `json:"timePeriod,omitempty"`
 }
 
 // ValidationKind defines the constraint type for Data Validation.
@@ -44,6 +57,15 @@ const (
 	ValRange         ValidationKind = "range"
 	ValNumberBetween ValidationKind = "number_between"
 	ValTextLenMax    ValidationKind = "text_len_max"
+
+	// Excel's full Allow list. Operator/Formula1/Formula2 drive the comparison.
+	ValAny        ValidationKind = "any"
+	ValWhole      ValidationKind = "whole"
+	ValDecimal    ValidationKind = "decimal"
+	ValDate       ValidationKind = "date"
+	ValTime       ValidationKind = "time"
+	ValTextLength ValidationKind = "text_length"
+	ValCustom     ValidationKind = "custom"
 )
 
 // ValidationRule enforces allowed cell inputs and optionally renders an in-cell dropdown.
@@ -59,6 +81,23 @@ type ValidationRule struct {
 	AllowBlank    bool            `json:"allowBlank"`
 	Strict        bool            `json:"strict"`
 	ErrorMessage  string          `json:"errorMessage,omitempty"`
+	ErrorTitle    string          `json:"errorTitle,omitempty"`
+
+	// Operator is between, notBetween, equal, notEqual, greaterThan, lessThan,
+	// greaterThanOrEqual or lessThanOrEqual (empty means between).
+	Operator string `json:"operator,omitempty"`
+	// Formula1/Formula2 are the operands: a constant, a cell reference or a formula (without "=").
+	Formula1 string `json:"formula1,omitempty"`
+	Formula2 string `json:"formula2,omitempty"`
+	// InputTitle/InputMessage are shown when the cell is selected (Input Message tab).
+	InputTitle   string `json:"inputTitle,omitempty"`
+	InputMessage string `json:"inputMessage,omitempty"`
+	// AlertStyle is stop (default), warning or information.
+	AlertStyle string `json:"alertStyle,omitempty"`
+	// NoErrorAlert turns off "Show error alert after invalid data is entered".
+	NoErrorAlert bool `json:"noErrorAlert,omitempty"`
+	// HideDropdown turns off the in-cell dropdown of a list rule.
+	HideDropdown bool `json:"hideDropdown,omitempty"`
 }
 
 // ChartType identifies the visualization style of an embedded chart.
@@ -89,6 +128,18 @@ const (
 	ChartHistogram ChartType = "histogram"
 	// ChartBoxWhisker plots quartiles, whiskers, mean and outliers per series.
 	ChartBoxWhisker ChartType = "boxWhisker"
+	// ChartColumnStacked100 stacks vertical columns normalised to 100 % per category.
+	ChartColumnStacked100 ChartType = "columnStacked100"
+	// ChartBarStacked100 stacks horizontal bars normalised to 100 % per category.
+	ChartBarStacked100 ChartType = "barStacked100"
+	// ChartAreaStacked stacks filled areas on top of each other.
+	ChartAreaStacked ChartType = "areaStacked"
+	// ChartRadar plots every category on its own spoke.
+	ChartRadar ChartType = "radar"
+	// ChartFunnel plots descending centred bars.
+	ChartFunnel ChartType = "funnel"
+	// ChartBubble plots X, Y and a size series.
+	ChartBubble ChartType = "bubble"
 )
 
 // ValidChartType reports whether t is one of the supported chart types.
@@ -96,7 +147,8 @@ func ValidChartType(t ChartType) bool {
 	switch t {
 	case ChartLine, ChartBar, ChartColumn, ChartPie, ChartScatter,
 		ChartColumnStacked, ChartBarStacked, ChartArea, ChartDoughnut,
-		ChartCombo, ChartWaterfall, ChartPareto, ChartHistogram, ChartBoxWhisker:
+		ChartCombo, ChartWaterfall, ChartPareto, ChartHistogram, ChartBoxWhisker,
+		ChartColumnStacked100, ChartBarStacked100, ChartAreaStacked, ChartRadar, ChartFunnel, ChartBubble:
 		return true
 	}
 	return false
@@ -119,22 +171,66 @@ type ChartSpec struct {
 	ShowDataLabels bool           `json:"showDataLabels,omitempty"`
 	ShowTrendline  bool           `json:"showTrendline,omitempty"`
 	SecondaryAxis  bool           `json:"secondaryAxis,omitempty"`
+	// FirstRowData means DataRange has no header row: its first row is data (series are "Series n").
+	FirstRowData bool `json:"firstRowData,omitempty"`
+	// FirstColData means DataRange has no category column: its first column is a data series and
+	// categories are 1..n.
+	FirstColData bool `json:"firstColData,omitempty"`
+}
+
+// PivotValueField describes one aggregated value column in Pivot Tables v3.
+type PivotValueField struct {
+	Col    int32  `json:"col"`
+	Agg    string `json:"agg,omitempty"`
+	Label  string `json:"label,omitempty"`
+	ShowAs string `json:"showAs,omitempty"`
+}
+
+// PivotCalcField defines a calculated measure evaluated over bucket totals (e.g. "Profit = Revenue - Cost").
+type PivotCalcField struct {
+	Name    string `json:"name"`
+	Formula string `json:"formula"`
 }
 
 // PivotMeta remembers how a Pivot Table sheet was generated so it can be refreshed in 1 click.
 type PivotMeta struct {
 	SourceSheetID  string             `json:"sourceSheetId"`
 	SourceRange    coord.RangeRef     `json:"sourceRange"`
+	SourceTable    string             `json:"sourceTable,omitempty"`
 	RowFieldCol    int32              `json:"rowFieldCol"`
 	SubRowFieldCol int32              `json:"subRowFieldCol"` // -1 when single row level
 	ColFieldCol    int32              `json:"colFieldCol"`
 	ValueFieldCol  int32              `json:"valueFieldCol"`
+	RowFieldCols   []int32            `json:"rowFieldCols,omitempty"`
+	ColFieldCols   []int32            `json:"colFieldCols,omitempty"`
+	ValueFields    []PivotValueField  `json:"valueFields,omitempty"`
+	CalcFields     []PivotCalcField   `json:"calcFields,omitempty"`
+	SortByCol      int                `json:"sortByCol,omitempty"` // -1 or 0 = default key order, >0 = 1-based value/row output column
+	SortDesc       bool               `json:"sortDesc,omitempty"`
 	FilterFieldCol int32              `json:"filterFieldCol"` // -1 when no report filter
 	FilterValue    string             `json:"filterValue,omitempty"`
 	Agg            string             `json:"agg"`
 	ShowAs         string             `json:"showAs,omitempty"`        // "", "pct_grand", "pct_row", "pct_col"
 	DateGroup      string             `json:"dateGroup,omitempty"`     // "", "year", "quarter", "month"
 	SlicerFilters  map[int32][]string `json:"slicerFilters,omitempty"` // relative source col -> allowed display values
+}
+
+// EmbeddedPivot is a PivotTable whose output lives in a rectangle of a regular worksheet.
+type EmbeddedPivot struct {
+	ID     string         `json:"id"`
+	Anchor coord.CellRef  `json:"anchor"`
+	Extent coord.RangeRef `json:"extent"` // cells written by the last refresh
+	Meta   PivotMeta      `json:"meta"`
+}
+
+// ClonePivots deep-copies a slice of embedded pivots.
+func ClonePivots(in []EmbeddedPivot) []EmbeddedPivot {
+	if in == nil {
+		return nil
+	}
+	out := make([]EmbeddedPivot, len(in))
+	copy(out, in)
+	return out
 }
 
 // TableSpec defines a Structured Table (e.g. Table1) on a Sheet for structured references like Table1[@Price].
@@ -368,4 +464,57 @@ func (p PageSetup) Clone() PageSetup {
 	out.RowBreaks = append([]int32(nil), p.RowBreaks...)
 	out.ColBreaks = append([]int32(nil), p.ColBreaks...)
 	return out
+}
+
+// ThreadReply is a single follow-up message in an Excel 365 threaded comment.
+type ThreadReply struct {
+	ID        string `json:"id"`
+	Author    string `json:"author"`
+	Text      string `json:"text"`
+	CreatedAt string `json:"createdAt"`
+}
+
+// ThreadComment represents a modern threaded discussion attached to a cell.
+// Legacy single-string Notes remain on Sheet.Comments.
+type ThreadComment struct {
+	ID        string        `json:"id"`
+	Author    string        `json:"author"`
+	Text      string        `json:"text"`
+	CreatedAt string        `json:"createdAt"`
+	Resolved  bool          `json:"resolved,omitempty"`
+	Replies   []ThreadReply `json:"replies,omitempty"`
+}
+
+// Clone returns a deep copy of a ThreadComment.
+func (tc *ThreadComment) Clone() *ThreadComment {
+	if tc == nil {
+		return nil
+	}
+	cp := *tc
+	if len(tc.Replies) > 0 {
+		cp.Replies = make([]ThreadReply, len(tc.Replies))
+		copy(cp.Replies, tc.Replies)
+	}
+	return &cp
+}
+
+// CloneThreads returns a deep copy of a sheet's threaded comment map.
+func CloneThreads(src map[coord.CellRef]*ThreadComment) map[coord.CellRef]*ThreadComment {
+	out := make(map[coord.CellRef]*ThreadComment, len(src))
+	for k, v := range src {
+		if v != nil {
+			out[k] = v.Clone()
+		}
+	}
+	return out
+}
+
+// NamedCellStyle represents a named reusable style in the Cell Styles gallery (saved in .xlsx <cellStyles>).
+type NamedCellStyle struct {
+	ID        string      `json:"id"`
+	Name      string      `json:"name"`
+	Category  string      `json:"category"`
+	BuiltIn   bool        `json:"builtIn"`
+	BuiltInID int         `json:"builtInId,omitempty"`
+	Style     style.Style `json:"style"`
 }

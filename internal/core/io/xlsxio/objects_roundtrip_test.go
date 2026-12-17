@@ -55,6 +55,7 @@ func TestInsertObjectsRoundTrip(t *testing.T) {
 	types := []workbook.ChartType{
 		workbook.ChartColumn, workbook.ChartColumnStacked, workbook.ChartBar, workbook.ChartBarStacked,
 		workbook.ChartLine, workbook.ChartArea, workbook.ChartPie, workbook.ChartDoughnut,
+		workbook.ChartColumnStacked100, workbook.ChartBarStacked100, workbook.ChartAreaStacked, workbook.ChartRadar,
 	}
 	for i, ct := range types {
 		sh.Charts = append(sh.Charts, workbook.ChartSpec{

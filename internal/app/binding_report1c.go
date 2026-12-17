@@ -34,7 +34,7 @@ func (a *App) Normalize1CReport(req dto.Report1CRequest) (dto.Report1CResult, er
 		return dto.Report1CResult{}, err
 	}
 
-	sh := workbook.NewSheet(a.nextSheetIDLocked(), a.uniqueSheetNameLocked(truncRunes(src.Name, 20)+" (таблица)"))
+	sh := workbook.NewSheet(a.nextSheetIDLocked(), a.uniqueSheetNameLocked(truncRunes(src.Name, 20)+" (Table)"))
 	thin := style.BorderSide{Line: style.BorderThin, Color: "#CBD5E1"}
 	all := style.Borders{Top: thin, Bottom: thin, Left: thin, Right: thin}
 	hdr := a.wb.Styles.Intern(style.Style{Font: style.Font{Bold: true}, FillColor: "#E2E8F0", Align: style.Alignment{WrapText: true, Vertical: style.VAlignMiddle}, Borders: all})
@@ -72,7 +72,7 @@ func (a *App) Normalize1CReport(req dto.Report1CRequest) (dto.Report1CResult, er
 	af := coord.RangeRef{Start: coord.CellRef{}, End: last}
 	sh.AutoFilterRange = &af
 
-	if _, err := a.history.Execute(a.wb, &command.AddPopulatedSheetCommand{LabelText: "Отчёт 1С → таблица", Sheet: sh}); err != nil {
+	if _, err := a.history.Execute(a.wb, &command.AddPopulatedSheetCommand{LabelText: "1C Report → Table", Sheet: sh}); err != nil {
 		return dto.Report1CResult{}, err
 	}
 	return dto.Report1CResult{
@@ -97,7 +97,7 @@ func truncRunes(s string, n int) string {
 
 // mxlError explains that the 1C internal format must be saved as Excel first.
 func mxlError() error {
-	return fmt.Errorf("формат .mxl — внутренний формат 1С, его не читает никто, кроме 1С. " +
-		"В 1С откройте отчёт и выберите «Сохранить как» → «Лист Excel 2007 (.xlsx)», затем откройте файл здесь " +
-		"и нажмите «Данные → Отчёт 1С»")
+	return fmt.Errorf(".mxl is an internal 1C format that only 1C can read. " +
+		"Open the report in 1C and choose File → Save As → Excel 2007 Sheet (.xlsx), then open that file here " +
+		"and click Data → 1C Report")
 }

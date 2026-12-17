@@ -26,8 +26,8 @@ func TestSaveMultiSheetCSVPreservesDirtyAndFilePath(t *testing.T) {
 	dir := t.TempDir()
 	a := New(testEnv{dir: dir}, nil, "")
 	sid1 := a.GetWorkbookMeta().ActiveSheetID
-	_, _ = a.SetCellInput(sid1, 0, 0, "Лист1Данные")
-	if _, err := a.AddSheet("Лист2"); err != nil {
+	_, _ = a.SetCellInput(sid1, 0, 0, "Sheet1Data")
+	if _, err := a.AddSheet("Sheet2"); err != nil {
 		t.Fatalf("AddSheet: %v", err)
 	}
 	if !a.GetWorkbookMeta().Dirty {

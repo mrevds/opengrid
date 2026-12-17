@@ -11,13 +11,10 @@ import (
 	"unicode/utf8"
 )
 
-// SpellChecker validates Russian and English words offline using a built-in business/everyday
+// SpellChecker validates English words offline using a built-in business/everyday
 // dictionary, optional system Hunspell/wordlists, and a user-extensible personal dictionary.
 type SpellChecker struct {
 	mu       sync.RWMutex
-	ruExact  map[string]struct{}
-	ruStems  map[string]struct{}
-	ruByLen  map[int][]string
 	enExact  map[string]struct{}
 	enByLen  map[int][]string
 	userDict map[string]struct{}
@@ -28,7 +25,7 @@ var (
 	defaultSpellInst *SpellChecker
 )
 
-// DefaultSpellChecker returns a shared, lazily initialized RU+EN spellchecker.
+// DefaultSpellChecker returns a shared, lazily initialized English spellchecker.
 func DefaultSpellChecker() *SpellChecker {
 	defaultSpellOnce.Do(func() {
 		defaultSpellInst = NewSpellChecker()
@@ -36,12 +33,10 @@ func DefaultSpellChecker() *SpellChecker {
 	return defaultSpellInst
 }
 
-// NewSpellChecker creates a SpellChecker loaded with built-in RU/EN vocabularies and
+// NewSpellChecker creates a SpellChecker loaded with built-in English vocabulary and
 // any available OS Hunspell/system wordlists.
 func NewSpellChecker() *SpellChecker {
 	sc := &SpellChecker{
-		ruExact:  make(map[string]struct{}, 1200),
-		ruStems:  make(map[string]struct{}, 900),
 		enExact:  make(map[string]struct{}, 2000),
 		userDict: make(map[string]struct{}),
 	}
@@ -51,7 +46,7 @@ func NewSpellChecker() *SpellChecker {
 	return sc
 }
 
-// AddUserWords registers custom user words (case-insensitive, ё normalized to е).
+// AddUserWords registers custom user words (case-insensitive).
 func (sc *SpellChecker) AddUserWords(words []string) {
 	sc.mu.Lock()
 	defer sc.mu.Unlock()
@@ -106,42 +101,14 @@ func (sc *SpellChecker) isKnownLocked(raw string, extra map[string]struct{}) boo
 	if _, ok := extra[w]; ok {
 		return true
 	}
-	if isCyrillicWord(w) {
-		if _, ok := sc.ruExact[w]; ok {
-			return true
-		}
-		return sc.matchesRussianStemLocked(w)
-	}
 	if isLatinWord(w) {
 		if _, ok := sc.enExact[w]; ok {
 			return true
 		}
 		return sc.matchesEnglishInflectionLocked(w)
 	}
-	// Mixed script or non-RU/EN tokens (e.g. identifiers) are ignored.
+	// Non-Latin or mixed-script tokens (e.g. identifiers) are ignored.
 	return true
-}
-
-func (sc *SpellChecker) matchesRussianStemLocked(w string) bool {
-	runes := []rune(w)
-	if len(runes) < 3 {
-		return false
-	}
-	// Check exact stem + common Russian inflectional endings (1..4 runes).
-	for _, suf := range ruInflectionSuffixes {
-		sr := []rune(suf)
-		if len(runes) > len(sr)+1 && strings.HasSuffix(w, suf) {
-			stem := string(runes[:len(runes)-len(sr)])
-			if _, ok := sc.ruStems[stem]; ok {
-				return true
-			}
-			if _, ok := sc.ruExact[stem]; ok {
-				return true
-			}
-		}
-	}
-	_, ok := sc.ruStems[w]
-	return ok
 }
 
 func (sc *SpellChecker) matchesEnglishInflectionLocked(w string) bool {
@@ -185,15 +152,10 @@ func (sc *SpellChecker) suggestLocked(raw string, limit int) []string {
 		maxDist = 1
 	}
 
-	var byLen map[int][]string
-	switch {
-	case isCyrillicWord(w):
-		byLen = sc.ruByLen
-	case isLatinWord(w):
-		byLen = sc.enByLen
-	default:
+	if !isLatinWord(w) {
 		return nil
 	}
+	byLen := sc.enByLen
 
 	type cand struct {
 		word string
@@ -282,7 +244,7 @@ func shouldIgnoreToken(tok string) bool {
 	if len(runes) <= 1 {
 		return true
 	}
-	// Ignore ALL-CAPS acronyms (НДС, ИНН, КПП, ООО, ПАО, USD, KPI, SQL, etc.).
+	// Ignore ALL-CAPS acronyms (USD, KPI, SQL, VAT, etc.).
 	allUpper := true
 	for _, r := range runes {
 		if unicode.IsLetter(r) && !unicode.IsUpper(r) {
@@ -294,17 +256,7 @@ func shouldIgnoreToken(tok string) bool {
 }
 
 func normalizeSpellWord(w string) string {
-	s := strings.ToLower(strings.TrimSpace(w))
-	return strings.ReplaceAll(s, "ё", "е")
-}
-
-func isCyrillicWord(w string) bool {
-	for _, r := range w {
-		if !unicode.In(r, unicode.Cyrillic) {
-			return false
-		}
-	}
-	return w != ""
+	return strings.ToLower(strings.TrimSpace(w))
 }
 
 func isLatinWord(w string) bool {
@@ -337,22 +289,13 @@ func (sc *SpellChecker) loadSystemDictionaries() {
 		"/usr/share/dict/words",
 	}
 	for _, p := range enPaths {
-		if sc.loadDictFile(p, false, 60_000) {
-			break
-		}
-	}
-	ruPaths := []string{
-		"/usr/share/hunspell/ru_RU.dic",
-		"/usr/share/myspell/dicts/ru_RU.dic",
-	}
-	for _, p := range ruPaths {
-		if sc.loadDictFile(p, true, 120_000) {
+		if sc.loadDictFile(p, 60_000) {
 			break
 		}
 	}
 }
 
-func (sc *SpellChecker) loadDictFile(path string, isRu bool, maxWords int) bool {
+func (sc *SpellChecker) loadDictFile(path string, maxWords int) bool {
 	f, err := os.Open(path)
 	if err != nil {
 		return false
@@ -373,10 +316,7 @@ func (sc *SpellChecker) loadDictFile(path string, isRu bool, maxWords int) bool 
 		if utf8.RuneCountInString(w) < 2 {
 			continue
 		}
-		if isRu && isCyrillicWord(w) {
-			sc.ruExact[w] = struct{}{}
-			count++
-		} else if !isRu && isLatinWord(w) {
+		if isLatinWord(w) {
 			sc.enExact[w] = struct{}{}
 			count++
 		}
@@ -385,15 +325,6 @@ func (sc *SpellChecker) loadDictFile(path string, isRu bool, maxWords int) bool 
 }
 
 func (sc *SpellChecker) rebuildSuggestionLists() {
-	sc.ruByLen = make(map[int][]string)
-	for w := range sc.ruExact {
-		l := utf8.RuneCountInString(w)
-		sc.ruByLen[l] = append(sc.ruByLen[l], w)
-	}
-	for l := range sc.ruByLen {
-		slices.Sort(sc.ruByLen[l])
-	}
-
 	sc.enByLen = make(map[int][]string)
 	for w := range sc.enExact {
 		l := utf8.RuneCountInString(w)
@@ -404,39 +335,7 @@ func (sc *SpellChecker) rebuildSuggestionLists() {
 	}
 }
 
-var ruInflectionSuffixes = []string{
-	"ами", "ями", "ами", "ого", "его", "ому", "ему", "ыми", "ими", "ение", "ание", "ость",
-	"ости", "остей", "ация", "ации", "ацию", "аций", "ов", "ев", "ей", "ам", "ям", "ах", "ях",
-	"ом", "ем", "ой", "ей", "ую", "юю", "ые", "ие", "ых", "их", "ым", "им", "ый", "ий", "ое", "ее",
-	"ая", "яя", "ать", "ять", "ить", "еть", "ет", "ут", "ют", "ит", "ат", "ят", "ал", "ил", "ел",
-	"а", "я", "у", "ю", "ы", "и", "е", "о", "ь",
-}
-
 func (sc *SpellChecker) loadBuiltin() {
-	// Core Russian accounting, finance, office, spreadsheet, and everyday vocabulary.
-	for _, w := range strings.Fields(builtinRussianWords) {
-		nw := normalizeSpellWord(w)
-		if nw == "" {
-			continue
-		}
-		sc.ruExact[nw] = struct{}{}
-		runes := []rune(nw)
-		if len(runes) >= 4 {
-			sc.ruStems[nw] = struct{}{}
-			// Add stem trimmed by 1 or 2 trailing vowel/ending runes for Russian declensions.
-			last := runes[len(runes)-1]
-			if strings.ContainsRune("аяуеыиоьй", last) {
-				sc.ruStems[string(runes[:len(runes)-1])] = struct{}{}
-			}
-			if len(runes) >= 6 {
-				tail2 := string(runes[len(runes)-2:])
-				switch tail2 {
-				case "ие", "ия", "ый", "ий", "ой", "ая", "ое", "ть", "ов", "ев":
-					sc.ruStems[string(runes[:len(runes)-2])] = struct{}{}
-				}
-			}
-		}
-	}
 	// Core English business, accounting, spreadsheet, and everyday vocabulary.
 	for _, w := range strings.Fields(builtinEnglishWords) {
 		nw := normalizeSpellWord(w)
@@ -445,29 +344,6 @@ func (sc *SpellChecker) loadBuiltin() {
 		}
 	}
 }
-
-const builtinRussianWords = `
-привет добрый день утро вечер спасибо пожалуйста здравствуйте
-книга лист таблица ячейка строка столбец диапазон формула функция значение сумма итог итого всего
-бухгалтерия бухгалтер учёт налог налоги выручка доход расход прибыль убыток баланс актив пассив сальдо оборот
-договор контракт сделка акт накладная счёт фактура платёж оплата выписка банк банковский касса кредит дебет
-аванс зарплата оклад премия отпуск отпускные больничный табель амортизация инвентаризация сверка
-контрагент клиент поставщик покупатель партнёр компания организация предприятие фирма отдел филиал
-товар услуга продукт заказ поставка отгрузка склад остаток количество цена стоимость скидка ставка процент
-валюта рубль рублей копейка доллар евро тенге бюджет план факт прогноз сценарий анализ отчёт статистика
-дата период месяц квартал год неделя рабочий выходной январь февраль март апрель май июнь июль август сентябрь октябрь ноябрь декабрь
-понедельник вторник среда четверг пятница суббота воскресенье
-город адрес телефон почта имя фамилия отчество сотрудник руководитель директор менеджер аналитик
-москва казань пермь самара новосибирск екатеринбург петербург россия север юг запад восток регион
-альфа бета гамма дельта вектор ромашка сигма омега
-данные фильтр сортировка поиск замена проверка ошибка предупреждение примечание комментарий ссылка график диаграмма сводная
-печать страница поля заголовок колонтитул масштаб вид сетка защита пароль структура файл сохранить открыть создать удалить добавить изменить
-среднее минимум максимум отклонение дисперсия корреляция регрессия медиана мода доля рост снижение динамика
-новый старый первый второй третий последний общий частный прямой обратный верхний нижний левый правый главный основной дополнительный
-большой малый высокий низкий полный пустой активный текущий прошлый будущий следующий предыдущий
-включая кроме через после перед между внутри около свыше итоговый предварительный финальный утверждено согласовано проверено черновик
-работа проект задача срок статус выполнено готово ожидание отмена подтверждение описание название номер код индекс серия
-`
 
 const builtinEnglishWords = `
 hello world good morning evening thanks please welcome

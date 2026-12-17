@@ -112,6 +112,12 @@ func fnText(_ Context, args []Arg) value.Value {
 	if e != value.ErrNone {
 		return value.Error(e)
 	}
+	if v.Kind == value.KindString && !strings.Contains(fmtStr, "@") {
+		// Text that looks like a number or date is converted first: TEXT("2024-03-15","dd/mm/yyyy").
+		if parsed := value.ParseUserInput(strings.TrimSpace(v.Str)); !parsed.IsFormula && parsed.Value.Kind == value.KindNumber {
+			v = parsed.Value
+		}
+	}
 	return value.String(numfmt.Format(v, fmtStr))
 }
 
@@ -189,29 +195,81 @@ func fnAddress(_ Context, args []Arg) value.Value {
 		return value.Error(value.ErrValue)
 	}
 	rf, e1 := ToNumber(args[0].AsScalar())
+	if e1 != value.ErrNone {
+		return value.Error(e1)
+	}
 	cf, e2 := ToNumber(args[1].AsScalar())
-	if e1 != value.ErrNone || e2 != value.ErrNone {
+	if e2 != value.ErrNone {
+		return value.Error(e2)
+	}
+	rowTrunc := math.Trunc(rf)
+	colTrunc := math.Trunc(cf)
+	if math.IsNaN(rowTrunc) || math.IsInf(rowTrunc, 0) || rowTrunc < 1 || rowTrunc > float64(coord.MaxRows) ||
+		math.IsNaN(colTrunc) || math.IsInf(colTrunc, 0) || colTrunc < 1 || colTrunc > float64(coord.MaxCols) {
 		return value.Error(value.ErrValue)
 	}
-	ref := coord.CellRef{Row: int32(math.Trunc(rf)) - 1, Col: int32(math.Trunc(cf)) - 1}
-	if !ref.Valid() {
-		return value.Error(value.ErrValue)
-	}
+	row := int32(rowTrunc)
+	col := int32(colTrunc)
+	ref := coord.CellRef{Row: row - 1, Col: col - 1}
+
 	absNum := 1
 	if len(args) >= 3 && !args[2].Omitted {
-		af, _ := ToNumber(args[2].AsScalar())
+		af, e3 := ToNumber(args[2].AsScalar())
+		if e3 != value.ErrNone {
+			return value.Error(e3)
+		}
 		absNum = int(math.Trunc(af))
+		if absNum < 1 || absNum > 4 {
+			return value.Error(value.ErrValue)
+		}
 	}
-	absRef := coord.AbsCellRef{
-		Ref:    ref,
-		AbsRow: absNum == 1 || absNum == 2,
-		AbsCol: absNum == 1 || absNum == 3,
+
+	a1 := true
+	if len(args) >= 4 && !args[3].Omitted {
+		b, e4 := ToBool(args[3].AsScalar())
+		if e4 != value.ErrNone {
+			return value.Error(e4)
+		}
+		a1 = b
 	}
+
+	sheetName := ""
 	if len(args) == 5 && !args[4].Omitted {
-		sheetName, _ := ToString(args[4].AsScalar())
-		absRef.Sheet = sheetName
+		var e5 value.ErrorCode
+		sheetName, e5 = ToString(args[4].AsScalar())
+		if e5 != value.ErrNone {
+			return value.Error(e5)
+		}
 	}
-	return value.String(absRef.String())
+
+	absRow := absNum == 1 || absNum == 2
+	absCol := absNum == 1 || absNum == 3
+	if a1 {
+		absRef := coord.AbsCellRef{
+			Sheet:  sheetName,
+			Ref:    ref,
+			AbsRow: absRow,
+			AbsCol: absCol,
+		}
+		return value.String(absRef.String())
+	}
+
+	var b strings.Builder
+	if sheetName != "" {
+		b.WriteString(coord.QuoteSheetName(sheetName))
+		b.WriteByte('!')
+	}
+	if absRow {
+		fmt.Fprintf(&b, "R%d", row)
+	} else {
+		fmt.Fprintf(&b, "R[%d]", row)
+	}
+	if absCol {
+		fmt.Fprintf(&b, "C%d", col)
+	} else {
+		fmt.Fprintf(&b, "C[%d]", col)
+	}
+	return value.String(b.String())
 }
 
 func fnHyperlink(_ Context, args []Arg) value.Value {
@@ -267,23 +325,36 @@ func fnQuartile(ctx Context, args []Arg) value.Value {
 
 func fnMode(_ Context, args []Arg) value.Value {
 	nums, e := collectNumbers(args)
-	if e != value.ErrNone || len(nums) == 0 {
+	if e != value.ErrNone {
+		return value.Error(e)
+	}
+	if len(nums) == 0 {
 		return value.Error(value.ErrNA)
 	}
 	counts := make(map[float64]int, len(nums))
-	bestVal := 0.0
-	bestCnt := 1
+	order := make([]float64, 0, len(nums))
+	bestCnt := 0
 	for _, n := range nums {
+		if n == 0 {
+			n = 0
+		}
+		if counts[n] == 0 {
+			order = append(order, n)
+		}
 		counts[n]++
 		if counts[n] > bestCnt {
 			bestCnt = counts[n]
-			bestVal = n
 		}
 	}
 	if bestCnt < 2 {
 		return value.Error(value.ErrNA)
 	}
-	return value.Number(bestVal)
+	for _, n := range order {
+		if counts[n] == bestCnt {
+			return value.Number(n)
+		}
+	}
+	return value.Error(value.ErrNA)
 }
 
 func fnDays(_ Context, args []Arg) value.Value {

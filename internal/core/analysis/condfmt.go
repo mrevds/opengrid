@@ -33,6 +33,9 @@ const (
 	CFDataBar    = workbook.CFDataBar
 	CFFormula    = workbook.CFFormula
 	CFIconSet    = workbook.CFIconSet
+	CFTopN       = workbook.CFTopN
+	CFAboveAvg   = workbook.CFAboveAvg
+	CFTimePeriod = workbook.CFTimePeriod
 )
 
 // CFOverlay holds computed visual overrides for one cell in a viewport.
@@ -56,8 +59,10 @@ func EvaluateCFForViewportWithWorkbook(wb *workbook.Workbook, sh *workbook.Sheet
 	}
 	vp := viewport.Normalize()
 	out := make(map[coord.CellRef]CFOverlay)
+	stopped := make(map[coord.CellRef]bool)
+	ordered := sortCFRulesByPriority(rules)
 
-	for _, rule := range rules {
+	for _, rule := range ordered {
 		rg := rule.Range.Normalize()
 		if !rg.Intersects(vp) {
 			continue
@@ -72,6 +77,9 @@ func EvaluateCFForViewportWithWorkbook(wb *workbook.Workbook, sh *workbook.Sheet
 			span := maxV - minV
 			inter := intersectRange(rg, vp)
 			sh.Grid.RangeRect(inter, func(ref coord.CellRef, rec storage.CellRecord) bool {
+				if stopped[ref] {
+					return true
+				}
 				v := sh.Grid.RecordToValue(rec)
 				if v.Kind != value.KindNumber {
 					return true
@@ -80,29 +88,32 @@ func EvaluateCFForViewportWithWorkbook(wb *workbook.Workbook, sh *workbook.Sheet
 				if span > 0 {
 					t = clamp01((v.Num - minV) / span)
 				}
-				ov := out[ref]
+				var patch CFOverlay
 				switch rule.Kind {
 				case CFColorScale:
 					minC := fallbackColor(rule.MinColor, "#FCA5A5")
 					midC := fallbackColor(rule.MidColor, "#FEF08A")
 					maxC := fallbackColor(rule.MaxColor, "#86EFAC")
-					ov.BgColor = interpolate3Hex(minC, midC, maxC, t)
+					patch.BgColor = interpolate3Hex(minC, midC, maxC, t)
 				case CFDataBar:
-					ov.DataBarPct = math.Max(0.03, t)
-					ov.DataBarColor = fallbackColor(rule.BarColor, "#60A5FA")
+					patch.DataBarPct = math.Max(0.03, t)
+					patch.DataBarColor = fallbackColor(rule.BarColor, "#60A5FA")
 				case CFIconSet:
 					switch {
 					case t >= 0.67:
-						ov.Icon = "up"
+						patch.Icon = "up"
 					case t >= 0.33:
-						ov.Icon = "mid"
+						patch.Icon = "mid"
 					default:
-						ov.Icon = "down"
+						patch.Icon = "down"
 					}
 				}
-				out[ref] = ov
+				mergeCFOverlay(out, stopped, ref, patch, rule.StopIfTrue)
 				return true
 			})
+
+		case CFTopN, CFAboveAvg, CFTimePeriod:
+			evalWave12CFRule(sh, rule, rg, vp, out, stopped)
 
 		case CFFormula:
 			if wb == nil || strings.TrimSpace(rule.Text) == "" {
@@ -117,14 +128,17 @@ func EvaluateCFForViewportWithWorkbook(wb *workbook.Workbook, sh *workbook.Sheet
 			for r := inter.Start.Row; r <= inter.End.Row; r++ {
 				for c := inter.Start.Col; c <= inter.End.Col; c++ {
 					ref := coord.CellRef{Row: r, Col: c}
+					if stopped[ref] {
+						continue
+					}
 					shifted := ast.ShiftRefs(parsed, r-rg.Start.Row, c-rg.Start.Col)
 					res := evaluator.Eval(wb, sh.ID, ref, shifted)
 					truthy := (res.Kind == value.KindBool && res.Bool) || (res.Kind == value.KindNumber && res.Num != 0)
 					if truthy {
-						ov := out[ref]
-						ov.BgColor = fallbackColor(rule.BgColor, "#DCFCE7")
-						ov.TextColor = fallbackColor(rule.TextColor, "#166534")
-						out[ref] = ov
+						mergeCFOverlay(out, stopped, ref, CFOverlay{
+							BgColor:   fallbackColor(rule.BgColor, "#DCFCE7"),
+							TextColor: fallbackColor(rule.TextColor, "#166534"),
+						}, rule.StopIfTrue)
 					}
 				}
 			}
@@ -140,15 +154,18 @@ func EvaluateCFForViewportWithWorkbook(wb *workbook.Workbook, sh *workbook.Sheet
 			})
 			inter := intersectRange(rg, vp)
 			sh.Grid.RangeRect(inter, func(ref coord.CellRef, rec storage.CellRecord) bool {
+				if stopped[ref] {
+					return true
+				}
 				v := sh.Grid.RecordToValue(rec)
 				if v.IsEmpty() {
 					return true
 				}
 				if counts[strings.ToLower(v.DisplayString())] > 1 {
-					ov := out[ref]
-					ov.BgColor = fallbackColor(rule.BgColor, "#FEE2E2")
-					ov.TextColor = fallbackColor(rule.TextColor, "#991B1B")
-					out[ref] = ov
+					mergeCFOverlay(out, stopped, ref, CFOverlay{
+						BgColor:   fallbackColor(rule.BgColor, "#FEE2E2"),
+						TextColor: fallbackColor(rule.TextColor, "#991B1B"),
+					}, rule.StopIfTrue)
 				}
 				return true
 			})
@@ -156,16 +173,15 @@ func EvaluateCFForViewportWithWorkbook(wb *workbook.Workbook, sh *workbook.Sheet
 		default:
 			inter := intersectRange(rg, vp)
 			sh.Grid.RangeRect(inter, func(ref coord.CellRef, rec storage.CellRecord) bool {
+				if stopped[ref] {
+					return true
+				}
 				v := sh.Grid.RecordToValue(rec)
 				if matchesSimpleCFRule(v, rule) {
-					ov := out[ref]
-					if rule.BgColor != "" {
-						ov.BgColor = rule.BgColor
-					}
-					if rule.TextColor != "" {
-						ov.TextColor = rule.TextColor
-					}
-					out[ref] = ov
+					mergeCFOverlay(out, stopped, ref, CFOverlay{
+						BgColor:   rule.BgColor,
+						TextColor: rule.TextColor,
+					}, rule.StopIfTrue)
 				}
 				return true
 			})

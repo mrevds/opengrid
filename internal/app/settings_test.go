@@ -2,6 +2,7 @@ package app
 
 import (
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/xuri/excelize/v2"
@@ -17,24 +18,24 @@ func TestSettingsApplyToNewWorkbookAndSavedFile(t *testing.T) {
 		t.Fatalf("default new workbook has %d sheets, want 1", n)
 	}
 	s := a.GetSettings()
-	s.UserName = " Альфа Бета "
+	s.UserName = " Alpha Beta "
 	s.NewSheetCount = 3
 	saved, err := a.SaveSettings(s)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if saved.UserName != "Альфа Бета" {
+	if saved.UserName != "Alpha Beta" {
 		t.Fatalf("saved name %q", saved.UserName)
 	}
 	if _, err := a.SaveSettings(settings.Settings{NewSheetCount: 0}); err == nil {
 		t.Fatal("invalid settings must be rejected")
 	}
-	if a.GetSettings() != saved {
+	if !reflect.DeepEqual(a.GetSettings(), saved) {
 		t.Fatal("rejected settings must not replace the current ones")
 	}
 
 	// Settings survive a restart.
-	if got := New(testEnv{dir: dir}, nil, "").GetSettings(); got != saved {
+	if got := New(testEnv{dir: dir}, nil, "").GetSettings(); !reflect.DeepEqual(got, saved) {
 		t.Fatalf("reloaded settings %+v, want %+v", got, saved)
 	}
 
@@ -43,7 +44,7 @@ func TestSettingsApplyToNewWorkbookAndSavedFile(t *testing.T) {
 	if len(meta.Sheets) != 3 {
 		t.Fatalf("new workbook has %d sheets, want 3", len(meta.Sheets))
 	}
-	if _, err := a.SetComment(meta.ActiveSheetID, 0, 0, "Проверить"); err != nil {
+	if _, err := a.SetComment(meta.ActiveSheetID, 0, 0, "Check value"); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "zz_author.xlsx")
@@ -59,11 +60,11 @@ func TestSettingsApplyToNewWorkbookAndSavedFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if props.Creator != "Альфа Бета" || props.LastModifiedBy != "Альфа Бета" {
+	if props.Creator != "Alpha Beta" || props.LastModifiedBy != "Alpha Beta" {
 		t.Fatalf("doc props creator=%q lastModifiedBy=%q", props.Creator, props.LastModifiedBy)
 	}
 	comments, err := f.GetComments(f.GetSheetName(0))
-	if err != nil || len(comments) != 1 || comments[0].Author != "Альфа Бета" {
+	if err != nil || len(comments) != 1 || comments[0].Author != "Alpha Beta" {
 		t.Fatalf("comments = %+v, %v", comments, err)
 	}
 
@@ -73,7 +74,7 @@ func TestSettingsApplyToNewWorkbookAndSavedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	s2 := b.GetSettings()
-	s2.UserName = "Гамма"
+	s2.UserName = "Gamma"
 	if _, err := b.SaveSettings(s2); err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +87,7 @@ func TestSettingsApplyToNewWorkbookAndSavedFile(t *testing.T) {
 	}
 	defer func() { _ = f2.Close() }()
 	p2, _ := f2.GetDocProps()
-	if p2.Creator != "Альфа Бета" || p2.LastModifiedBy != "Гамма" {
+	if p2.Creator != "Alpha Beta" || p2.LastModifiedBy != "Gamma" {
 		t.Fatalf("after re-save creator=%q lastModifiedBy=%q", p2.Creator, p2.LastModifiedBy)
 	}
 }
@@ -139,19 +140,19 @@ func TestSettingsCalcRecentAndInfo(t *testing.T) {
 	}
 
 	// Saving and opening record recent files, newest first, at most RecentLimit.
-	for _, name := range []string{"zz_Альфа.xlsx", "zz_Бета.xlsx", "zz_Гамма.xlsx"} {
+	for _, name := range []string{"zz_Alpha.xlsx", "zz_Beta.xlsx", "zz_Gamma.xlsx"} {
 		if _, err := a.SaveFile(filepath.Join(dir, name)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	rec := a.ListRecentFiles()
-	if len(rec) != 2 || rec[0].Name != "zz_Гамма.xlsx" || rec[1].Name != "zz_Бета.xlsx" || rec[0].Missing {
+	if len(rec) != 2 || rec[0].Name != "zz_Gamma.xlsx" || rec[1].Name != "zz_Beta.xlsx" || rec[0].Missing {
 		t.Fatalf("recent = %+v", rec)
 	}
-	if _, err := a.OpenFile(filepath.Join(dir, "zz_Альфа.xlsx")); err != nil {
+	if _, err := a.OpenFile(filepath.Join(dir, "zz_Alpha.xlsx")); err != nil {
 		t.Fatal(err)
 	}
-	if rec := a.ListRecentFiles(); rec[0].Name != "zz_Альфа.xlsx" {
+	if rec := a.ListRecentFiles(); rec[0].Name != "zz_Alpha.xlsx" {
 		t.Fatalf("opened file must go first: %+v", rec)
 	}
 	if m := a.GetWorkbookMeta(); m.DefaultFontFamily != "Arial" || m.DefaultFontSize != 10 {
@@ -159,7 +160,7 @@ func TestSettingsCalcRecentAndInfo(t *testing.T) {
 	}
 
 	info := a.GetWorkbookInfo()
-	if info.Name != "zz_Альфа.xlsx" || info.Sheets != 1 || info.SizeBytes <= 0 || info.ModifiedAt == "" || info.Dirty {
+	if info.Name != "zz_Alpha.xlsx" || info.Sheets != 1 || info.SizeBytes <= 0 || info.ModifiedAt == "" || info.Dirty {
 		t.Fatalf("info = %+v", info)
 	}
 	if err := a.ClearRecentFiles(); err != nil || len(a.ListRecentFiles()) != 0 {

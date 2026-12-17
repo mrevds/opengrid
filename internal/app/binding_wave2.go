@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"opengrid/internal/app/dto"
@@ -9,6 +10,7 @@ import (
 	"opengrid/internal/core/command"
 	"opengrid/internal/core/coord"
 	"opengrid/internal/core/io/printio"
+	"opengrid/internal/core/numfmt"
 	"opengrid/internal/core/style"
 	"opengrid/internal/core/value"
 	"opengrid/internal/core/workbook"
@@ -193,35 +195,7 @@ func (a *App) refreshPivotLocked(sh *workbook.Sheet) error {
 	if sh.Pivot == nil {
 		return fmt.Errorf("app: sheet %q is not a pivot table", sh.Name)
 	}
-	var sf map[int32]map[string]struct{}
-	if len(sh.Pivot.SlicerFilters) > 0 {
-		sf = make(map[int32]map[string]struct{}, len(sh.Pivot.SlicerFilters))
-		for colOff, vals := range sh.Pivot.SlicerFilters {
-			if len(vals) == 0 {
-				continue
-			}
-			m := make(map[string]struct{}, len(vals))
-			for _, v := range vals {
-				m[v] = struct{}{}
-			}
-			sf[colOff] = m
-		}
-	}
-	res, err := analysis.BuildPivot(a.wb, analysis.PivotSpec{
-		SourceSheetID:  sh.Pivot.SourceSheetID,
-		SourceRange:    sh.Pivot.SourceRange,
-		RowFieldCol:    sh.Pivot.RowFieldCol,
-		HasSubRow:      sh.Pivot.SubRowFieldCol >= 0,
-		SubRowFieldCol: sh.Pivot.SubRowFieldCol,
-		ColFieldCol:    sh.Pivot.ColFieldCol,
-		ValueFieldCol:  sh.Pivot.ValueFieldCol,
-		FilterFieldCol: sh.Pivot.FilterFieldCol,
-		FilterValue:    sh.Pivot.FilterValue,
-		Agg:            analysis.AggFunc(sh.Pivot.Agg),
-		ShowAs:         sh.Pivot.ShowAs,
-		DateGroup:      sh.Pivot.DateGroup,
-		SlicerFilters:  sf,
-	})
+	res, err := analysis.BuildPivot(a.wb, pivotSpecFromMeta(sh.Pivot))
 	if err != nil {
 		return err
 	}
@@ -374,4 +348,27 @@ func shiftSectionDecimals(sec string, delta int) (string, bool) {
 		frac = "." + strings.Repeat("0", next)
 	}
 	return sec[:tokStart] + intPart + frac + sec[tokEnd:], true
+}
+
+// PreviewNumberFormat renders raw (a number, TRUE/FALSE or text) with the number format code, for the
+// Sample box of the Format Cells dialog. It never touches the workbook.
+func (a *App) PreviewNumberFormat(code, raw string) string {
+	raw = strings.TrimSpace(raw)
+	var v value.Value
+	switch {
+	case raw == "":
+		v = value.Number(1234.5678)
+	case strings.EqualFold(raw, "true"), strings.EqualFold(raw, "false"):
+		v = value.Bool(strings.EqualFold(raw, "true"))
+	default:
+		if f, err := strconv.ParseFloat(raw, 64); err == nil {
+			v = value.Number(f)
+		} else {
+			v = value.String(raw)
+		}
+	}
+	if strings.TrimSpace(code) == "" {
+		code = "General"
+	}
+	return numfmt.Format(v, code)
 }

@@ -1,7 +1,8 @@
 import type { BackendAPI } from "../bridge/api";
 import type { CellStyle, EnterMove, ImageSpec, MutationResponse, PageSetup, SelectionStats, TraceResult, WorkbookMeta } from "../bridge/types";
 import { ContextMenu } from "../ui/ContextMenu";
-import { openInputModal } from "../ui/Modal";
+import { openConfirmModal, openFormulaAutocorrectModal, openInputModal, openInsertDeleteDialog } from "../ui/Modal";
+import { openPasteSpecialModal } from "../ui/ExcelDialogs";
 import {
   CanvasRenderer,
   computeVisibleLayout,
@@ -53,6 +54,7 @@ export interface GridCallbacks {
   onViewportTransform?(vp: OverlayViewport): void;
   onPageSetupChange?(ps: PageSetup): void;
   onSplitChange?(active: boolean): void;
+  onCellDoubleClick?(row: number, col: number): boolean;
   /** Keyboard shortcuts handled by the shell (formatting, sheets, palette). */
   onShortcut?(action: ShortcutAction): void;
   /** Status bar mode text ("" = ready). */
@@ -63,15 +65,16 @@ export interface GridCallbacks {
 export type ShortcutAction =
   | "bold" | "italic" | "underline" | "strike"
   | "nextSheet" | "prevSheet" | "newSheet" | "newWorkbook"
-  | "comment" | "commandPalette" | "findReplace"
+  | "comment" | "commandPalette" | "findReplace" | "repeat"
+  | "sortAsc" | "sortDesc" | "toggleFilter" | "clearFilter"
   | { numFmt: string };
 
 /** Excel number-format shortcuts Ctrl+Shift+<digit> (by physical key, so they work on any layout). */
 export const NUMFMT_SHORTCUTS: Record<string, string> = {
   Digit1: "#,##0.00",
-  Digit2: "h:mm",
-  Digit3: "dd.mm.yyyy",
-  Digit4: "#,##0.00 [$₽-419]",
+  Digit2: "h:mm AM/PM",
+  Digit3: "d-mmm-yy",
+  Digit4: "$#,##0.00",
   Digit5: "0%",
   Digit6: "0.00E+00",
   Backquote: ""
@@ -93,6 +96,12 @@ export class GridController {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly editor: HTMLTextAreaElement;
+
+  /** The in-cell editor element, so other components (formula autocomplete) can attach to it. */
+  getEditorElement(): HTMLTextAreaElement {
+    return this.editor;
+  }
+
   private readonly tooltip: HTMLDivElement;
   private readonly dropdownMenu: HTMLDivElement;
   private readonly scrollbars: VirtualScrollbars;
@@ -130,6 +139,8 @@ export class GridController {
   private rafScheduled = false;
   private fetchInFlight = false;
   private pendingFetch = false;
+  private wheelAccX = 0;
+  private wheelAccY = 0;
   private primaryMod: "Ctrl" | "Meta" = "Ctrl";
   private lastCopyOrigin: CellPos | null = null;
   private lastCopiedTSV = "";
@@ -138,6 +149,8 @@ export class GridController {
   private pendingCutRange: { sheetId: string; r1: number; c1: number; r2: number; c2: number } | null = null;
   private formatPainterSource: CellPos | null = null;
   private backgroundDataURL = "";
+  private keymapPreset = "default";
+  private customShortcuts: Record<string, string> = {};
 
   constructor(
     container: HTMLElement,
@@ -268,6 +281,11 @@ export class GridController {
     this.scheduleRender();
   }
 
+  setKeymapConfig(preset: string, customShortcuts?: Record<string, string>): void {
+    this.keymapPreset = preset === "excel" ? "excel" : "default";
+    this.customShortcuts = customShortcuts ? { ...customShortcuts } : {};
+  }
+
   isPageBreakMode(): boolean {
     return Boolean(this.state.pageBreakMode);
   }
@@ -382,6 +400,29 @@ export class GridController {
     void this.notifySelection();
   }
 
+  /** Captures the active cell and top/left scroll offsets for restoring tab view state. */
+  getViewState(): { row: number; col: number; scrollTop: number; scrollLeft: number } {
+    return {
+      row: this.state.active.r,
+      col: this.state.active.c,
+      scrollTop: this.state.topRow,
+      scrollLeft: this.state.leftCol
+    };
+  }
+
+  /** Restores active cell and scroll offsets captured by getViewState(). */
+  restoreViewState(st: { row: number; col: number; scrollTop: number; scrollLeft: number }): void {
+    const p = clampCell(st.row, st.col);
+    this.state.active = p;
+    this.state.selection = { r1: p.r, c1: p.c, r2: p.r, c2: p.c };
+    this.state.extraSelections = [];
+    this.state.topRow = Math.max(0, Math.min(MAX_ROWS - 1, Math.round(st.scrollTop)));
+    this.state.leftCol = Math.max(0, Math.min(MAX_COLS - 1, Math.round(st.scrollLeft)));
+    void this.refreshViewport(true);
+    this.scheduleRender();
+    void this.notifySelection();
+  }
+
   /** Top-left pixel of a cell inside the grid host, or null when it is scrolled out of view. */
   cellScreenPos(r: number, c: number): { x: number; y: number } | null {
     const layout = computeVisibleLayout(this.cache, this.state);
@@ -464,19 +505,20 @@ export class GridController {
   async commitExternalFormulaBar(raw: string, dRow = 0, dCol = 0, fillSelection = false): Promise<void> {
     this.state.formulaHighlights = [];
     try {
+      const finalRaw = await this.maybeAutocorrectFormula(raw);
       const resp = fillSelection
         ? await this.api.SetMultiSelectionInput(
             this.cache.sheetId,
             this.state.active.r,
             this.state.active.c,
             this.allSelectionRanges(),
-            raw
+            finalRaw
           )
         : await this.api.SetCellInput(
             this.cache.sheetId,
             this.state.active.r,
             this.state.active.c,
-            raw
+            finalRaw
           );
       this.handleMutation(resp);
       if (!fillSelection && (dRow !== 0 || dCol !== 0)) this.moveSelection(dRow, dCol, false);
@@ -569,6 +611,7 @@ export class GridController {
 
       this.cb.onImagesChange(this.cache.images);
       this.scheduleRender();
+      if (force) void this.notifySelection(); // keep the formula bar in step with refreshed cells
     } finally {
       this.fetchInFlight = false;
       if (this.pendingFetch) {
@@ -621,8 +664,18 @@ export class GridController {
       }
       if (this.editing) void this.finishEdit(true);
       this.dropdownMenu.style.display = "none";
-      const stepRows = Math.round(e.deltaY / 28);
-      const stepCols = Math.round((e.shiftKey ? e.deltaY : e.deltaX) / 60);
+      // Trackpads send many tiny deltas; rounding each one swallows the gesture. Accumulate the
+      // remainder, and follow only the dominant axis so a sideways swipe does not drift vertically.
+      const rawY = e.shiftKey ? 0 : e.deltaY;
+      const rawX = e.shiftKey ? (e.deltaX || e.deltaY) : e.deltaX;
+      const horizontal = Math.abs(rawX) > Math.abs(rawY);
+      this.wheelAccY = horizontal ? 0 : this.wheelAccY + rawY / 24;
+      this.wheelAccX = horizontal || e.shiftKey ? this.wheelAccX + rawX / 50 : 0;
+      const stepRows = Math.trunc(this.wheelAccY);
+      const stepCols = Math.trunc(this.wheelAccX);
+      this.wheelAccY -= stepRows;
+      this.wheelAccX -= stepCols;
+      if (stepRows === 0 && stepCols === 0) return;
       const { x, y } = this.localXY(e);
       const sp = this.state.split;
       const headerW = this.state.showHeaders ? ROW_HEADER_WIDTH : 0;
@@ -672,45 +725,45 @@ export class GridController {
           }
           const sel = this.getActiveSelection();
           this.contextMenu.show(e.clientX, e.clientY, [
-            { label: "Вырезать", shortcut: `${modLbl}X`, onClick: () => { void this.cutSelection(); } },
-            { label: "Копировать", shortcut: `${modLbl}C`, onClick: () => { void this.copySelection(); } },
-            { label: "Вставить", shortcut: `${modLbl}V`, onClick: () => { void this.pasteClipboard(); } },
+            { label: "Cut", shortcut: `${modLbl}X`, onClick: () => { void this.cutSelection(); } },
+            { label: "Copy", shortcut: `${modLbl}C`, onClick: () => { void this.copySelection(); } },
+            { label: "Paste", shortcut: `${modLbl}V`, onClick: () => { void this.pasteClipboard(); } },
             { separator: true },
             {
-              label: "Вставить столбец слева",
+              label: "Insert Column Left",
               onClick: () => { void this.api.InsertCols(sid, sel.c1, sel.c2 - sel.c1 + 1).then((r) => { this.handleMutation(r); }); }
             },
             {
-              label: "Удалить столбец(ы)",
+              label: "Delete Column(s)",
               danger: true,
               onClick: () => { void this.api.DeleteCols(sid, sel.c1, sel.c2 - sel.c1 + 1).then((r) => { this.handleMutation(r); }); }
             },
             {
-              label: "Очистить содержимое",
+              label: "Clear Contents",
               shortcut: "Del",
               onClick: () => { void this.api.ClearRange(sid, sel.r1, sel.c1, sel.r2, sel.c2, false).then((r) => { this.handleMutation(r); }); }
             },
             { separator: true },
             {
-              label: "Скрыть столбец(ы)",
+              label: "Hide Column(s)",
               onClick: () => { void this.api.SetColsHidden(sid, sel.c1, sel.c2, true).then((r) => { this.handleMutation(r); }); }
             },
             {
-              label: "Показать скрытые столбцы",
+              label: "Unhide Columns",
               onClick: () => {
                 void this.api.SetColsHidden(sid, Math.max(0, sel.c1 - 1), sel.c2 + 1, false).then((r) => { this.handleMutation(r); });
               }
             },
             {
-              label: "Автоподбор ширины столбца",
+              label: "AutoFit Column Width",
               onClick: () => { void this.api.AutoFitCol(sid, sel.c1).then((r) => { this.handleMutation(r); }); }
             },
             {
-              label: "Ширина столбца...",
+              label: "Column Width...",
               onClick: () => {
                 openInputModal({
-                  title: "Ширина столбца",
-                  label: "Ширина в пикселях (по умолчанию 104):",
+                  title: "Column Width",
+                  label: "Width in pixels (default 104):",
                   initialValue: String(Math.round(this.cache.getColWidth(sel.c1))),
                   onConfirm: (raw) => {
                     const v = Number(raw.replace(",", "."));
@@ -739,45 +792,45 @@ export class GridController {
           }
           const sel = this.getActiveSelection();
           this.contextMenu.show(e.clientX, e.clientY, [
-            { label: "Вырезать", shortcut: `${modLbl}X`, onClick: () => { void this.cutSelection(); } },
-            { label: "Копировать", shortcut: `${modLbl}C`, onClick: () => { void this.copySelection(); } },
-            { label: "Вставить", shortcut: `${modLbl}V`, onClick: () => { void this.pasteClipboard(); } },
+            { label: "Cut", shortcut: `${modLbl}X`, onClick: () => { void this.cutSelection(); } },
+            { label: "Copy", shortcut: `${modLbl}C`, onClick: () => { void this.copySelection(); } },
+            { label: "Paste", shortcut: `${modLbl}V`, onClick: () => { void this.pasteClipboard(); } },
             { separator: true },
             {
-              label: "Вставить строку выше",
+              label: "Insert Row Above",
               onClick: () => { void this.api.InsertRows(sid, sel.r1, sel.r2 - sel.r1 + 1).then((r) => { this.handleMutation(r); }); }
             },
             {
-              label: "Удалить строку(и)",
+              label: "Delete Row(s)",
               danger: true,
               onClick: () => { void this.api.DeleteRows(sid, sel.r1, sel.r2 - sel.r1 + 1).then((r) => { this.handleMutation(r); }); }
             },
             {
-              label: "Очистить содержимое",
+              label: "Clear Contents",
               shortcut: "Del",
               onClick: () => { void this.api.ClearRange(sid, sel.r1, sel.c1, sel.r2, sel.c2, false).then((r) => { this.handleMutation(r); }); }
             },
             { separator: true },
             {
-              label: "Скрыть строку(и)",
+              label: "Hide Row(s)",
               onClick: () => { void this.api.SetRowsHidden(sid, sel.r1, sel.r2, true).then((r) => { this.handleMutation(r); }); }
             },
             {
-              label: "Показать скрытые строки",
+              label: "Unhide Rows",
               onClick: () => {
                 void this.api.SetRowsHidden(sid, Math.max(0, sel.r1 - 1), sel.r2 + 1, false).then((r) => { this.handleMutation(r); });
               }
             },
             {
-              label: "Автоподбор высоты строки",
+              label: "AutoFit Row Height",
               onClick: () => { void this.api.AutoFitRow(sid, sel.r1).then((r) => { this.handleMutation(r); }); }
             },
             {
-              label: "Высота строки...",
+              label: "Row Height...",
               onClick: () => {
                 openInputModal({
-                  title: "Высота строки",
-                  label: "Высота в пикселях (по умолчанию 22):",
+                  title: "Row Height",
+                  label: "Height in pixels (default 22):",
                   initialValue: String(Math.round(this.cache.getRowHeight(sel.r1))),
                   onConfirm: (raw) => {
                     const v = Number(raw.replace(",", "."));
@@ -804,22 +857,89 @@ export class GridController {
         }
       }
       const sel = this.getActiveSelection();
-      this.contextMenu.show(e.clientX, e.clientY, [
-        { label: "Вырезать", shortcut: `${modLbl}X`, onClick: () => { void this.cutSelection(); } },
-        { label: "Копировать", shortcut: `${modLbl}C`, onClick: () => { void this.copySelection(); } },
-        { label: "Вставить", shortcut: `${modLbl}V`, onClick: () => { void this.pasteClipboard(); } },
-        { label: "Вставить только значения", onClick: () => { void this.pasteSpecial("values"); } },
-        { label: "Транспонировать при вставке", onClick: () => { void this.pasteSpecial("transpose"); } },
-        { separator: true },
-        { label: "Формат по образцу", onClick: () => { this.armFormatPainter(); } },
+      const menuX = e.clientX;
+      const menuY = e.clientY;
+      const menuCell = this.state.active;
+      void this.api.EmbeddedPivotAt(sid, menuCell.r, menuCell.c).catch(() => false).then((inPivot) => {
+      this.contextMenu.show(menuX, menuY, [
+        ...(inPivot
+          ? [
+              { label: "Refresh PivotTable", onClick: () => { void this.api.RefreshEmbeddedPivots(sid).then((r) => { this.handleMutation(r); }); } },
+              { separator: true }
+            ]
+          : []),
+        { label: "Cut", shortcut: `${modLbl}X`, onClick: () => { void this.cutSelection(); } },
+        { label: "Copy", shortcut: `${modLbl}C`, onClick: () => { void this.copySelection(); } },
+        { label: "Paste", shortcut: `${modLbl}V`, onClick: () => { void this.pasteClipboard(); } },
         {
-          label: "Добавить / изменить примечание...",
+          label: "Paste Special",
+          children: [
+            { label: "Paste Special...", onClick: () => { this.openPasteSpecialDialog(); } },
+            { separator: true },
+            { label: "Values", onClick: () => { void this.pasteSpecial("values"); } },
+            { label: "Formulas", onClick: () => { void this.pasteFormulas(); } },
+            { label: "Formatting", onClick: () => { void this.pasteFromCopiedRange("formats"); } },
+            { label: "Transpose", onClick: () => { void this.pasteSpecial("transpose"); } }
+          ]
+        },
+        { separator: true },
+        {
+          label: "Insert...",
+          onClick: () => {
+            openInsertDeleteDialog("Insert", (what) => {
+              const call =
+                what === "right" ? this.api.ShiftCells(sid, sel.r1, sel.c1, sel.r2, sel.c2, "right")
+                : what === "down" ? this.api.ShiftCells(sid, sel.r1, sel.c1, sel.r2, sel.c2, "down")
+                : what === "row" ? this.api.InsertRows(sid, sel.r1, sel.r2 - sel.r1 + 1)
+                : this.api.InsertCols(sid, sel.c1, sel.c2 - sel.c1 + 1);
+              void call.then((r) => { this.handleMutation(r); });
+            });
+          }
+        },
+        {
+          label: "Delete...",
+          onClick: () => {
+            openInsertDeleteDialog("Delete", (what) => {
+              const call =
+                what === "left" ? this.api.ShiftCells(sid, sel.r1, sel.c1, sel.r2, sel.c2, "left")
+                : what === "up" ? this.api.ShiftCells(sid, sel.r1, sel.c1, sel.r2, sel.c2, "up")
+                : what === "row" ? this.api.DeleteRows(sid, sel.r1, sel.r2 - sel.r1 + 1)
+                : this.api.DeleteCols(sid, sel.c1, sel.c2 - sel.c1 + 1);
+              void call.then((r) => { this.handleMutation(r); });
+            });
+          }
+        },
+        {
+          label: "Clear Contents",
+          shortcut: "Del",
+          onClick: () => {
+            void this.api.ClearRange(sid, sel.r1, sel.c1, sel.r2, sel.c2, false).then((r) => { this.handleMutation(r); });
+          }
+        },
+        { separator: true },
+        {
+          label: "Filter",
+          children: [
+            { label: "Toggle Filter", onClick: () => { this.cb.onShortcut?.("toggleFilter"); } },
+            { label: "Clear Filter", onClick: () => { this.cb.onShortcut?.("clearFilter"); } }
+          ]
+        },
+        {
+          label: "Sort",
+          children: [
+            { label: "Sort A to Z", onClick: () => { this.cb.onShortcut?.("sortAsc"); } },
+            { label: "Sort Z to A", onClick: () => { this.cb.onShortcut?.("sortDesc"); } }
+          ]
+        },
+        { separator: true },
+        {
+          label: "Insert Comment...",
           onClick: () => {
             const act = this.state.active;
             const cur = this.cache.getCell(act.r, act.c)?.cm ?? "";
             openInputModal({
-              title: "Примечание к ячейке",
-              label: "Текст примечания (оставьте пустым для удаления):",
+              title: "Cell Comment",
+              label: "Comment text (leave empty to delete):",
               initialValue: cur,
               onConfirm: (next) => {
                 void this.api.SetComment(sid, act.r, act.c, next).then((r) => {
@@ -829,65 +949,15 @@ export class GridController {
             });
           }
         },
+        { label: "Format Cells...", shortcut: `${modLbl}1`, onClick: () => { this.cb.onFormatCellsRequested(); } },
+        { label: "Format Painter", onClick: () => { this.armFormatPainter(); } },
         {
-          label: "Гиперссылка...",
+          label: "Link...",
           shortcut: `${modLbl}K`,
           onClick: () => { this.promptHyperlink(); }
-        },
-        { separator: true },
-        {
-          label: "Вставить строку выше",
-          onClick: () => {
-            void this.api.InsertRows(sid, sel.r1, sel.r2 - sel.r1 + 1).then((r) => { this.handleMutation(r); });
-          }
-        },
-        {
-          label: "Удалить строку(и)",
-          danger: true,
-          onClick: () => {
-            void this.api.DeleteRows(sid, sel.r1, sel.r2 - sel.r1 + 1).then((r) => { this.handleMutation(r); });
-          }
-        },
-        {
-          label: "Вставить столбец слева",
-          onClick: () => {
-            void this.api.InsertCols(sid, sel.c1, sel.c2 - sel.c1 + 1).then((r) => { this.handleMutation(r); });
-          }
-        },
-        {
-          label: "Удалить столбец(ы)",
-          danger: true,
-          onClick: () => {
-            void this.api.DeleteCols(sid, sel.c1, sel.c2 - sel.c1 + 1).then((r) => { this.handleMutation(r); });
-          }
-        },
-        {
-          label: "Скрыть строку",
-          onClick: () => {
-            void this.api.SetRowHidden(sid, sel.r1, true).then((r) => { this.handleMutation(r); });
-          }
-        },
-        {
-          label: "Автоподбор ширины столбца",
-          onClick: () => {
-            void this.api.AutoFitCol(sid, sel.c1).then((r) => { this.handleMutation(r); });
-          }
-        },
-        { separator: true },
-        {
-          label: "Очистить содержимое",
-          shortcut: "Del",
-          onClick: () => {
-            void this.api.ClearRange(sid, sel.r1, sel.c1, sel.r2, sel.c2, false).then((r) => { this.handleMutation(r); });
-          }
-        },
-        {
-          label: "Очистить всё (текст и формат)",
-          onClick: () => {
-            void this.api.ClearRange(sid, sel.r1, sel.c1, sel.r2, sel.c2, true).then((r) => { this.handleMutation(r); });
-          }
         }
       ]);
+      });
     });
 
     this.canvas.addEventListener("mousedown", (e) => {
@@ -1312,6 +1382,7 @@ export class GridController {
           )
           .then((r) => {
             this.handleMutation(r);
+            this.showAutoFillOptions(d.src, dst);
           });
       } else if (d.kind === "move" && this.state.fillPreview) {
         const dst = normalizeRange(this.state.fillPreview);
@@ -1385,6 +1456,9 @@ export class GridController {
       }
       const cell = this.hitCell(x, y);
       if (cell) {
+        if (this.cb.onCellDoubleClick?.(cell.r, cell.c)) {
+          return;
+        }
         this.state.active = cell;
         void this.beginEdit(cell, null);
       }
@@ -1392,6 +1466,7 @@ export class GridController {
 
     // Shortcuts bound by physical event.code (works on Russian & English Ubuntu layouts).
     this.canvas.addEventListener("keydown", (e) => {
+      this.hideAutoFillOptions();
       if (e.isComposing || e.key === "Process") return;
       if (this.editing) return;
       const mod = this.primaryMod === "Meta" ? e.metaKey : e.ctrlKey;
@@ -1418,6 +1493,8 @@ export class GridController {
         return;
       }
       if (this.endMode && e.key !== "Shift") this.setEndMode(false);
+
+      if (this.dispatchCustomShortcut(e)) return;
 
       if (this.handleExtraShortcut(e, mod)) return;
 
@@ -1518,7 +1595,9 @@ export class GridController {
             return;
           case "KeyV":
             e.preventDefault();
-            if (e.shiftKey) {
+            if (e.altKey || (e.metaKey && e.ctrlKey)) {
+              this.openPasteSpecialDialog(); // Ctrl+Alt+V (Windows) / Ctrl+Cmd+V (Mac)
+            } else if (e.shiftKey) {
               void this.pasteSpecial("values");
             } else {
               void this.pasteClipboard();
@@ -1608,12 +1687,15 @@ export class GridController {
           return;
         case "Tab":
           e.preventDefault();
+          this.noteTabStart();
           this.moveSelection(0, e.shiftKey ? -1 : 1, false);
           return;
         case "Enter": {
           e.preventDefault();
           const [dr, dc] = this.enterStep(e.shiftKey);
+          const row = this.state.active.r;
           this.moveSelection(dr, dc, false);
+          this.returnToTabStart(row, dr);
           return;
         }
         case "PageDown":
@@ -1628,6 +1710,13 @@ export class GridController {
           e.preventDefault();
           void this.beginEdit(this.state.active, null);
           return;
+        case "F4":
+          if (this.keymapPreset === "excel") {
+            e.preventDefault();
+            this.toggleActiveCellAbsRefOrRepeat();
+            return;
+          }
+          break;
         case "F5":
           e.preventDefault();
           this.cb.onGoToRequested();
@@ -1660,7 +1749,13 @@ export class GridController {
           return;
       }
 
-      if (!mod && !e.altKey && e.key.length === 1) {
+      // Excel for Mac: Ctrl+G is Go To (Cmd+G also works here). A held Ctrl never types a character.
+      if (e.ctrlKey && !e.metaKey && e.code === "KeyG") {
+        e.preventDefault();
+        this.cb.onGoToRequested();
+        return;
+      }
+      if (!mod && !e.ctrlKey && !e.altKey && e.key.length === 1) {
         e.preventDefault();
         void this.beginEdit(this.state.active, e.key);
       }
@@ -1686,7 +1781,9 @@ export class GridController {
         return;
       }
       // F4 inside a formula cycles the cell reference under cursor: A1 -> $A$1 -> A$1 -> $A1 -> A1
-      if (e.key === "F4" && this.editor.value.startsWith("=")) {
+      const toggleRefCombo = this.customShortcuts["toggleRef"];
+      const isToggleRef = e.key === "F4" || (toggleRefCombo ? matchesShortcutCombo(e, toggleRefCombo, this.primaryMod) : false);
+      if (isToggleRef && this.editor.value.startsWith("=")) {
         e.preventDefault();
         const cycled = cycleF4AnchorAtCursor(this.editor.value, this.editor.selectionStart);
         if (cycled) {
@@ -1707,13 +1804,18 @@ export class GridController {
       if (e.key === "Enter") {
         e.preventDefault();
         const [dr, dc] = this.enterStep(e.shiftKey);
-        void this.finishEdit(true).then(() => {
+        const row = this.state.active.r;
+        void this.finishEdit(true).then((ok) => {
+          if (!ok) return;
           this.moveSelection(dr, dc, false);
+          this.returnToTabStart(row, dr);
           this.canvas.focus();
         });
       } else if (e.key === "Tab") {
         e.preventDefault();
-        void this.finishEdit(true).then(() => {
+        this.noteTabStart();
+        void this.finishEdit(true).then((ok) => {
+          if (!ok) return;
           this.moveSelection(0, e.shiftKey ? -1 : 1, false);
           this.canvas.focus();
         });
@@ -1736,7 +1838,7 @@ export class GridController {
 
   private setEndMode(on: boolean): void {
     this.endMode = on;
-    this.cb.onModeText?.(on ? "Режим End" : "");
+    this.cb.onModeText?.(on ? "End Mode" : "");
   }
 
   /** Selects the whole sheet (corner button, Ctrl+Shift+Space). */
@@ -1760,6 +1862,114 @@ export class GridController {
     this.ensureCellVisible(t);
     this.scheduleRender();
     void this.notifySelection();
+  }
+
+  private toggleActiveCellAbsRefOrRepeat(): void {
+    const act = this.state.active;
+    const cell = this.cache.getCell(act.r, act.c);
+    const raw = cell?.raw ?? "";
+    if (raw.startsWith("=")) {
+      const m = /(\$?)([A-Z]{1,3})(\$?)([1-9]\d*)/i.exec(raw);
+      if (m) {
+        const cycled = cycleF4AnchorAtCursor(raw, m.index + m[0].length);
+        if (cycled && cycled.text !== raw) {
+          void this.api
+            .SetCellInput(this.cache.sheetId, act.r, act.c, cycled.text)
+            .then((r) => { this.handleMutation(r); })
+            .catch((err: unknown) => { this.cb.onError(String(err)); });
+          return;
+        }
+      }
+    }
+    this.cb.onShortcut?.("repeat");
+  }
+
+  private dispatchCustomShortcut(e: KeyboardEvent): boolean {
+    const entries = Object.entries(this.customShortcuts);
+    if (entries.length === 0) return false;
+    const sid = this.cache.sheetId;
+    const act = this.state.active;
+    const sel = this.getActiveSelection();
+    const run = (p: Promise<MutationResponse>): true => {
+      e.preventDefault();
+      void p.then((r) => { this.handleMutation(r); }).catch((err: unknown) => { this.cb.onError(String(err)); });
+      return true;
+    };
+    const emit = (action: ShortcutAction): true => {
+      e.preventDefault();
+      this.cb.onShortcut?.(action);
+      return true;
+    };
+    for (const [action, combo] of entries) {
+      if (!matchesShortcutCombo(e, combo, this.primaryMod)) continue;
+      switch (action) {
+        case "autosum":
+          return run(this.api.AutoSum(sid, act.r, act.c));
+        case "newSheet":
+          return emit("newSheet");
+        case "autoFilter":
+          return run(this.api.ToggleAutoFilter(sid, sel.r1, sel.c1, sel.r2, sel.c2));
+        case "formatCells":
+          e.preventDefault();
+          this.cb.onFormatCellsRequested();
+          return true;
+        case "calcNow":
+          return run(this.api.RecalcNow());
+        case "toggleRef":
+          e.preventDefault();
+          this.toggleActiveCellAbsRefOrRepeat();
+          return true;
+        case "bold":
+        case "italic":
+        case "underline":
+        case "strike":
+        case "nextSheet":
+        case "prevSheet":
+        case "newWorkbook":
+        case "comment":
+        case "commandPalette":
+        case "findReplace":
+        case "repeat":
+          return emit(action);
+        case "save":
+          e.preventDefault();
+          this.cb.onSaveRequested();
+          return true;
+        case "open":
+          e.preventDefault();
+          this.cb.onOpenRequested();
+          return true;
+        case "print":
+          e.preventDefault();
+          this.cb.onPrintRequested();
+          return true;
+        case "goTo":
+          e.preventDefault();
+          this.cb.onGoToRequested();
+          return true;
+        case "spellcheck":
+          e.preventDefault();
+          this.cb.onSpellcheckRequested();
+          return true;
+        case "flashFill":
+          e.preventDefault();
+          this.cb.onFlashFillRequested();
+          return true;
+        case "fillDown":
+          return run(this.api.FillDown(sid, sel.r1, sel.c1, sel.r2, sel.c2));
+        case "fillRight":
+          return run(this.api.FillRight(sid, sel.r1, sel.c1, sel.r2, sel.c2));
+        case "undo":
+          return run(this.api.Undo());
+        case "redo":
+          return run(this.api.Redo());
+        case "showFormulas":
+          e.preventDefault();
+          this.toggleShowFormulas();
+          return true;
+      }
+    }
+    return false;
   }
 
   /** Excel shortcuts not covered by the main switch. Returns true when handled. */
@@ -1941,12 +2151,23 @@ export class GridController {
       return;
     }
     const dtoCell = this.cache.getCell(cell.r, cell.c);
-    if (!dtoCell?.cm) {
+    const parts: string[] = [];
+    if (dtoCell?.errHint) parts.push(dtoCell.errHint);
+    if (dtoCell?.th || dtoCell?.thp) {
+      const meta: string[] = [];
+      const thc = dtoCell.thc ?? 0;
+      if (thc > 1) meta.push(`${String(thc)} messages`);
+      if (dtoCell.thr) meta.push("Resolved");
+      const suffix = meta.length > 0 ? ` (${meta.join(", ")})` : "";
+      parts.push(dtoCell.thp ? `${dtoCell.thp}${suffix}` : `Threaded comment${suffix}`);
+    }
+    if (dtoCell?.cm) parts.push(dtoCell.cm);
+    if (parts.length === 0) {
       this.tooltip.style.display = "none";
       return;
     }
-    this.tooltip.textContent = dtoCell.cm;
-    this.tooltip.style.left = `${String(Math.min(x + 14, this.host.clientWidth - 220))}px`;
+    this.tooltip.textContent = parts.join("\n");
+    this.tooltip.style.left = `${String(Math.min(x + 14, this.host.clientWidth - 260))}px`;
     this.tooltip.style.top = `${String(Math.max(4, y - 8))}px`;
     this.tooltip.style.display = "block";
   }
@@ -1980,25 +2201,91 @@ export class GridController {
     this.updateFormulaHighlights(initialVal);
   }
 
-  private async finishEdit(commit: boolean, fillSelection = false): Promise<void> {
-    if (!this.editing) return;
+  private async maybeAutocorrectFormula(raw: string): Promise<string> {
+    if (!raw.trimStart().startsWith("=") || !this.api.CheckFormulaSuggestion) {
+      return raw;
+    }
+    try {
+      const sug = await this.api.CheckFormulaSuggestion(raw);
+      if (sug.hasSuggestion && sug.suggested) {
+        const accept = await openFormulaAutocorrectModal(raw, sug.suggested, sug.reason);
+        if (accept) return sug.suggested;
+      }
+    } catch {
+      // ignore suggestion check errors and commit original input
+    }
+    return raw;
+  }
+
+  /** Resolves false when the entry was rejected by Data Validation (the selection must stay put). */
+  private async finishEdit(commit: boolean, fillSelection = false): Promise<boolean> {
+    if (!this.editing) return true;
     this.editing = false;
-    const val = this.editor.value;
+    let val = this.editor.value;
     const target = this.editingCell;
     this.editor.style.display = "none";
     this.state.formulaHighlights = [];
     this.scheduleRender();
     if (!commit) {
       void this.notifySelection();
-      return;
+      return true;
     }
     try {
+      val = await this.maybeAutocorrectFormula(val);
       const resp = fillSelection
         ? await this.api.SetMultiSelectionInput(this.cache.sheetId, target.r, target.c, this.allSelectionRanges(), val)
         : await this.api.SetCellInput(this.cache.sheetId, target.r, target.c, val);
       this.handleMutation(resp);
+      return true;
     } catch (err) {
-      this.cb.onError(String(err));
+      const msg = String(err);
+      const soft = /validation-(warning|information): ([\s\S]*)$/.exec(msg);
+      if (soft) {
+        // Excel's Warning ("Continue?" Yes/No) and Information (OK/Cancel) alerts: the entry may be kept.
+        const warning = soft[1] === "warning";
+        const keep = await openConfirmModal({
+          title: "OpenGrid",
+          message: warning ? `${soft[2] ?? msg}\n\nContinue?` : (soft[2] ?? msg),
+          confirmLabel: warning ? "Yes" : "OK",
+          cancelLabel: warning ? "No" : "Cancel"
+        });
+        if (keep) {
+          try {
+            const resp = await this.api.SetCellInputConfirmed(this.cache.sheetId, target.r, target.c, val);
+            this.handleMutation(resp);
+            return true;
+          } catch (err2) {
+            this.cb.onError(String(err2));
+            return true;
+          }
+        }
+        this.state.active = target;
+        this.state.selection = { r1: target.r, c1: target.c, r2: target.r, c2: target.c };
+        this.scheduleRender();
+        void this.notifySelection();
+        if (warning) await this.beginEdit(target, val);
+        else this.canvas.focus();
+        return false;
+      }
+      const m = /validation: ([\s\S]*)$/.exec(msg);
+      if (m) {
+        // Excel's "Stop" alert: Retry puts the cell back into edit mode with what was typed.
+        const retry = await openConfirmModal({
+          title: "OpenGrid",
+          message: m[1] ?? msg,
+          confirmLabel: "Retry",
+          cancelLabel: "Cancel"
+        });
+        this.state.active = target;
+        this.state.selection = { r1: target.r, c1: target.c, r2: target.r, c2: target.c };
+        this.scheduleRender();
+        void this.notifySelection();
+        if (retry) await this.beginEdit(target, val);
+        else this.canvas.focus();
+        return false;
+      }
+      this.cb.onError(msg);
+      return true;
     }
   }
 
@@ -2051,6 +2338,21 @@ export class GridController {
 
   private enterMove: EnterMove = "down";
 
+  // Excel: after typing across a row with Tab, Enter returns to the column where the Tab run began.
+  private tabStart: { row: number; col: number } | null = null;
+
+  private noteTabStart(): void {
+    const a = this.state.active;
+    if (this.tabStart?.row !== a.r) this.tabStart = { row: a.r, col: a.c };
+  }
+
+  private returnToTabStart(fromRow: number, dr: number): void {
+    const ts = this.tabStart;
+    this.tabStart = null;
+    if (ts?.row !== fromRow || dr === 0) return;
+    this.goToCell({ r: this.state.active.r, c: ts.col }, false);
+  }
+
   /** Workbook default font from the meta (falls back to Excel's Calibri 11). */
   setDefaultFont(family: string | undefined, size: number | undefined): void {
     this.renderer.defaultFontFamily = family ?? "";
@@ -2060,6 +2362,12 @@ export class GridController {
 
   setGridlines(show: boolean): void {
     this.state.showGridlines = show;
+    this.scheduleRender();
+  }
+
+  /** Enables or disables R1C1 column header numbering (1, 2, 3...). */
+  setR1C1(enabled: boolean): void {
+    this.state.r1c1 = enabled;
     this.scheduleRender();
   }
 
@@ -2194,6 +2502,77 @@ export class GridController {
     this.handleMutation(resp);
   }
 
+  private autoFillBtn: HTMLButtonElement | null = null;
+
+  private hideAutoFillOptions(): void {
+    this.autoFillBtn?.remove();
+    this.autoFillBtn = null;
+  }
+
+  /** Excel's "AutoFill Options" button next to the filled range: Copy Cells / Fill Series / Formatting only / Without formatting. */
+  private showAutoFillOptions(src: CellRange, dst: CellRange): void {
+    this.hideAutoFillOptions();
+    const pos = this.cellScreenPos(dst.r2, dst.c2);
+    if (!pos) return;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "og-autofill-btn";
+    btn.textContent = "▦▾";
+    btn.title = "AutoFill Options";
+    btn.style.position = "absolute";
+    btn.style.left = `${String(pos.x + 70)}px`;
+    btn.style.top = `${String(pos.y + 22)}px`;
+    btn.style.zIndex = "20";
+    btn.addEventListener("mousedown", (e) => { e.stopPropagation(); });
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const r = btn.getBoundingClientRect();
+      const redo = (mode: string): void => {
+        void (async () => {
+          try {
+            this.handleMutation(await this.api.Undo());
+            this.handleMutation(
+              await this.api.AutoFillWithMode(this.cache.sheetId, src.r1, src.c1, src.r2, src.c2, dst.r1, dst.c1, dst.r2, dst.c2, mode)
+            );
+          } catch (err) {
+            this.cb.onError(String(err));
+          }
+        })();
+        this.hideAutoFillOptions();
+      };
+      this.contextMenu.show(r.left, r.bottom + 2, [
+        { label: "Copy Cells", onClick: () => { redo("copy"); } },
+        { label: "Fill Series", onClick: () => { redo("series"); } },
+        { label: "Fill Formatting Only", onClick: () => { redo("formats"); } },
+        { label: "Fill Without Formatting", onClick: () => { redo("noformats"); } }
+      ]);
+    });
+    this.host.appendChild(btn);
+    this.autoFillBtn = btn;
+    window.setTimeout(() => { if (this.autoFillBtn === btn) this.hideAutoFillOptions(); }, 20000);
+  }
+
+  /** Excel's Paste Special dialog (Ctrl+Alt+V). */
+  openPasteSpecialDialog(): void {
+    openPasteSpecialModal((c) => {
+      const extras = [c.operation === "none" ? "" : c.operation, c.skipBlanks ? "skipblanks" : "", c.transpose ? "transpose" : ""].filter(Boolean);
+      const run = async (): Promise<void> => {
+        if (c.what === "formats" || c.what === "colwidths") {
+          await this.pasteFromCopiedRange(c.what);
+        } else if (c.what === "values") {
+          await this.pasteSpecial(["values", ...extras].join("+"));
+        } else if (extras.length > 0) {
+          await this.pasteSpecial(extras.join("+"));
+        } else if (c.what === "formulas") {
+          await this.pasteFormulas();
+        } else {
+          await this.pasteClipboard();
+        }
+      };
+      void run().catch((err: unknown) => { this.cb.onError(String(err)); });
+    });
+  }
+
   async pasteSpecial(mode: string): Promise<void> {
     const text = await this.readClipboardText();
     if (!text) return;
@@ -2211,7 +2590,7 @@ export class GridController {
   async pasteFromCopiedRange(mode: "formats" | "colwidths"): Promise<void> {
     const src = this.state.copyRange;
     if (!src || !this.lastCopySheetId) {
-      this.cb.onError("Сначала скопируйте ячейки в OpenGrid (Ctrl+C)");
+      this.cb.onError("Copy cells in OpenGrid first (Ctrl+C)");
       return;
     }
     const n = normalizeRange(src);
@@ -2331,8 +2710,8 @@ export class GridController {
     const act = this.state.active;
     const cur = this.cache.getCell(act.r, act.c)?.hl ?? "";
     openInputModal({
-      title: "Гиперссылка",
-      label: "Адрес URL (оставьте пустым для удаления):",
+      title: "Hyperlink",
+      label: "URL (leave empty to delete):",
       initialValue: cur || "https://",
       onConfirm: (next) => {
         void this.api
@@ -2530,6 +2909,65 @@ function extractFormulaHighlights(raw: string): FormulaHighlight[] {
     });
   }
   return out;
+}
+
+function matchesShortcutCombo(e: KeyboardEvent, combo: string, primaryMod: "Ctrl" | "Meta"): boolean {
+  const trimmed = combo.trim();
+  if (!trimmed) return false;
+  const parts = trimmed.split("+").map((p) => p.trim()).filter((p) => p.length > 0);
+  if (trimmed.endsWith("+")) parts.push("+");
+  if (parts.length === 0) return false;
+
+  let needCtrl = false;
+  let needMeta = false;
+  let needAlt = false;
+  let needShift = false;
+  let keyToken = "";
+
+  for (const part of parts) {
+    const low = part.toLowerCase();
+    if (low === "mod") {
+      if (primaryMod === "Meta") needMeta = true;
+      else needCtrl = true;
+    } else if (low === "ctrl" || low === "control") {
+      needCtrl = true;
+    } else if (low === "cmd" || low === "meta" || low === "command") {
+      needMeta = true;
+    } else if (low === "alt" || low === "option") {
+      needAlt = true;
+    } else if (low === "shift") {
+      needShift = true;
+    } else {
+      keyToken = part;
+    }
+  }
+  if (!keyToken) return false;
+  if (e.ctrlKey !== needCtrl || e.metaKey !== needMeta || e.altKey !== needAlt || e.shiftKey !== needShift) {
+    return false;
+  }
+
+  const upper = keyToken.toUpperCase();
+  if (/^[A-Z]$/.test(upper)) {
+    return e.code === `Key${upper}` || e.key.toUpperCase() === upper;
+  }
+  if (/^[0-9]$/.test(keyToken)) {
+    return e.code === `Digit${keyToken}` || e.key === keyToken;
+  }
+  if (/^F([1-9]|1[0-2])$/i.test(keyToken)) {
+    return e.key.toUpperCase() === upper || e.code.toUpperCase() === upper;
+  }
+  const codeMap: Record<string, string> = {
+    "=": "Equal",
+    "+": "Equal",
+    "-": "Minus",
+    "`": "Backquote",
+    ";": "Semicolon",
+    "'": "Quote",
+    "SPACE": "Space"
+  };
+  const expectedCode = codeMap[upper];
+  if (expectedCode && e.code === expectedCode) return true;
+  return e.key.toLowerCase() === keyToken.toLowerCase();
 }
 
 function cycleF4AnchorAtCursor(text: string, cursor: number): { text: string; cursor: number } | null {

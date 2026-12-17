@@ -29,7 +29,7 @@ func TestCheckForUpdates(t *testing.T) {
 		if ua := r.Header.Get("User-Agent"); ua != "OpenGrid/"+appVersion {
 			t.Errorf("user agent %q", ua)
 		}
-		_, _ = w.Write([]byte(`{"tag_name":"v99.0.0","html_url":"https://github.com/mrevds/opengrid/releases/tag/v99.0.0","body":"Новое"}`))
+		_, _ = w.Write([]byte(`{"tag_name":"v99.0.0","html_url":"https://github.com/mrevds/opengrid/releases/tag/v99.0.0","body":"New release"}`))
 	}))
 	defer srv.Close()
 	old := releasesAPI
@@ -41,7 +41,7 @@ func TestCheckForUpdates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !info.Newer || info.Latest != "99.0.0" || info.Current != appVersion || info.Command == "" || info.Notes != "Новое" {
+	if !info.Newer || info.Latest != "99.0.0" || info.Current != appVersion || info.Command == "" || info.Notes != "New release" {
 		t.Fatalf("info %+v", info)
 	}
 }

@@ -38,10 +38,10 @@ describe("Wave 6 — Charts: combo, waterfall, pareto, histogram, boxWhisker, tr
       height: 260,
       ...extras
     },
-    categories: ["A", "B", "C", "D", "Итого"],
+    categories: ["A", "B", "C", "D", "Total"],
     series: [
-      { name: "Выручка", values: [100, 40, -25, 35, 150] },
-      { name: "Маржа %", values: [15, 22, 18, 26, 24] }
+      { name: "Revenue", values: [100, 40, -25, 35, 150] },
+      { name: "Margin %", values: [15, 22, 18, 26, 24] }
     ]
   });
 
@@ -66,7 +66,7 @@ describe("Wave 6 — Charts: combo, waterfall, pareto, histogram, boxWhisker, tr
     const ch: ChartData = {
       spec: {
         sheetId: "s",
-        title: "Тренд",
+        title: "Trend",
         type: "scatter",
         dataRange: { start: { r: 0, c: 0 }, end: { r: 4, c: 1 } },
         x: 0,
@@ -104,7 +104,7 @@ describe("Wave 6 — Charts: combo, waterfall, pareto, histogram, boxWhisker, tr
     const svg = renderChartSVG({
       spec: {
         sheetId: "s",
-        title: "Парето",
+        title: "Pareto",
         type: "pareto",
         dataRange: { start: { r: 0, c: 0 }, end: { r: 3, c: 1 } },
         x: 0,
@@ -112,12 +112,12 @@ describe("Wave 6 — Charts: combo, waterfall, pareto, histogram, boxWhisker, tr
         width: 400,
         height: 240
       },
-      categories: ["Малый", "Большой", "Средний"],
-      series: [{ name: "Дефекты", values: [10, 70, 20] }]
+      categories: ["Small", "Large", "Medium"],
+      series: [{ name: "Defects", values: [10, 70, 20] }]
     });
     expect(svg).toContain("100%");
     expect(svg).toContain("<polyline");
-    // "Большой" should appear before "Средний" in the rendered SVG order
-    expect(svg.indexOf("Большой")).toBeLessThan(svg.indexOf("Средний"));
+    // "Large" should appear before "Medium" in the rendered SVG order
+    expect(svg.indexOf("Large")).toBeLessThan(svg.indexOf("Medium"));
   });
 });

@@ -2,10 +2,17 @@ package storage
 
 import (
 	"testing"
+	"unsafe"
 
 	"opengrid/internal/core/coord"
 	"opengrid/internal/core/value"
 )
+
+func TestCellRecordLayout(t *testing.T) {
+	if sz := unsafe.Sizeof(CellRecord{}); sz > 24 {
+		t.Fatalf("unsafe.Sizeof(CellRecord{}) = %d, want <= 24", sz)
+	}
+}
 
 func TestSparseGridSetGetClearAndChunkCleanup(t *testing.T) {
 	g := NewSparseGrid()
@@ -38,16 +45,16 @@ func TestSparseGridSetGetClearAndChunkCleanup(t *testing.T) {
 
 func TestSparseGridRangeRectCrossChunk(t *testing.T) {
 	g := NewSparseGrid()
-	// Populate across a 64-boundary (rows 62..66, cols 62..66).
+	// Populate across a row 64-boundary and col 16-boundary (rows 60..70, cols 14..34).
 	for r := int32(60); r <= 70; r++ {
-		for c := int32(60); c <= 70; c++ {
+		for c := int32(14); c <= 34; c++ {
 			g.SetValue(coord.CellRef{Row: r, Col: c}, value.Number(float64(r*100+c)))
 		}
 	}
 
 	rect := coord.RangeRef{
-		Start: coord.CellRef{Row: 63, Col: 63},
-		End:   coord.CellRef{Row: 65, Col: 65},
+		Start: coord.CellRef{Row: 63, Col: 15},
+		End:   coord.CellRef{Row: 65, Col: 32},
 	}
 	seen := 0
 	g.RangeRect(rect, func(ref coord.CellRef, rec CellRecord) bool {
@@ -61,8 +68,8 @@ func TestSparseGridRangeRectCrossChunk(t *testing.T) {
 		}
 		return true
 	})
-	if seen != 9 {
-		t.Errorf("seen = %d, want 9", seen)
+	if seen != 3*18 {
+		t.Errorf("seen = %d, want %d", seen, 3*18)
 	}
 }
 

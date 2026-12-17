@@ -11,20 +11,26 @@ import {
 const DEFAULT_SERIES_COLORS = ["#2563eb", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#06b6d4"];
 
 const CHART_TYPE_LABELS: Array<[ChartType, string]> = [
-  ["column", "Гистограмма с группировкой"],
-  ["columnStacked", "Гистограмма с накоплением"],
-  ["bar", "Линейчатая"],
-  ["barStacked", "Линейчатая с накоплением"],
-  ["line", "График"],
-  ["area", "С областями"],
-  ["scatter", "Точечная"],
-  ["pie", "Круговая"],
-  ["doughnut", "Кольцевая"],
-  ["combo", "Комбинированная (2 оси)"],
-  ["waterfall", "Каскадная (водопад)"],
-  ["pareto", "Парето"],
-  ["histogram", "Гистограмма распределения"],
-  ["boxWhisker", "Ящик с усами"]
+  ["column", "Clustered Column"],
+  ["columnStacked", "Stacked Column"],
+  ["bar", "Clustered Bar"],
+  ["barStacked", "Stacked Bar"],
+  ["line", "Line"],
+  ["area", "Area"],
+  ["scatter", "Scatter (X, Y)"],
+  ["pie", "Pie"],
+  ["doughnut", "Doughnut"],
+  ["combo", "Combo (2 axes)"],
+  ["waterfall", "Waterfall"],
+  ["pareto", "Pareto"],
+  ["histogram", "Histogram"],
+  ["boxWhisker", "Box & Whisker"],
+  ["columnStacked100", "100% Stacked Column"],
+  ["barStacked100", "100% Stacked Bar"],
+  ["areaStacked", "Stacked Area"],
+  ["radar", "Radar"],
+  ["funnel", "Funnel"],
+  ["bubble", "Bubble"]
 ];
 
 export interface ChartOverlayCallbacks {
@@ -111,7 +117,7 @@ export class ChartOverlay {
     const header = document.createElement("div");
     header.className = "og-chart-header";
     const title = document.createElement("span");
-    title.textContent = ch.spec.title || "Диаграмма";
+    title.textContent = ch.spec.title || "Chart";
 
     const actions = document.createElement("div");
     actions.className = "og-chart-actions";
@@ -121,7 +127,7 @@ export class ChartOverlay {
     const cfgBtn = document.createElement("button");
     cfgBtn.type = "button";
     cfgBtn.className = "og-btn";
-    cfgBtn.title = "Настройки диаграммы (тип, подписи, тренд, вторая ось)";
+    cfgBtn.title = "Chart options (type, data labels, trendline, secondary axis)";
     cfgBtn.textContent = "⚙";
     cfgBtn.addEventListener("click", () => {
       this.openSettingsModal(ch);
@@ -130,7 +136,7 @@ export class ChartOverlay {
     const exportBtn = document.createElement("button");
     exportBtn.type = "button";
     exportBtn.className = "og-btn";
-    exportBtn.title = "Экспорт диаграммы в SVG";
+    exportBtn.title = "Export chart as SVG";
     exportBtn.textContent = "SVG";
     exportBtn.addEventListener("click", () => {
       const blob = new Blob([svgMarkup], { type: "image/svg+xml;charset=utf-8" });
@@ -230,7 +236,7 @@ export class ChartOverlay {
 
     const head = document.createElement("div");
     head.className = "og-modal-header";
-    head.textContent = "Параметры диаграммы";
+    head.textContent = "Chart Options";
 
     const body = document.createElement("div");
     body.className = "og-modal-body";
@@ -238,14 +244,14 @@ export class ChartOverlay {
 
     const titleLbl = document.createElement("label");
     titleLbl.className = "og-field-label";
-    titleLbl.textContent = "Заголовок";
+    titleLbl.textContent = "Title";
     const titleInp = document.createElement("input");
     titleInp.className = "og-input";
     titleInp.value = ch.spec.title || "";
 
     const typeLbl = document.createElement("label");
     typeLbl.className = "og-field-label";
-    typeLbl.textContent = "Тип диаграммы";
+    typeLbl.textContent = "Chart type";
     const typeSel = document.createElement("select");
     typeSel.className = "og-select";
     for (const [val, text] of CHART_TYPE_LABELS) {
@@ -267,9 +273,9 @@ export class ChartOverlay {
       wrap.append(box, span);
       return { wrap, box };
     };
-    const labelsChk = mkCheck("Подписи данных", Boolean(ch.spec.showDataLabels));
-    const trendChk = mkCheck("Линия тренда с уравнением и R²", Boolean(ch.spec.showTrendline));
-    const secChk = mkCheck("Вторая вертикальная ось (последняя серия)", Boolean(ch.spec.secondaryAxis) || ch.spec.type === "combo");
+    const labelsChk = mkCheck("Data labels", Boolean(ch.spec.showDataLabels));
+    const trendChk = mkCheck("Trendline with equation and R²", Boolean(ch.spec.showTrendline));
+    const secChk = mkCheck("Secondary vertical axis (last series)", Boolean(ch.spec.secondaryAxis) || ch.spec.type === "combo");
 
     body.append(titleLbl, titleInp, typeLbl, typeSel, labelsChk.wrap, trendChk.wrap, secChk.wrap);
 
@@ -279,17 +285,17 @@ export class ChartOverlay {
     const cancelBtn = document.createElement("button");
     cancelBtn.type = "button";
     cancelBtn.className = "og-btn";
-    cancelBtn.textContent = "Отмена";
+    cancelBtn.textContent = "Cancel";
     cancelBtn.addEventListener("click", close);
 
     const okBtn = document.createElement("button");
     okBtn.type = "button";
     okBtn.className = "og-btn og-btn-primary";
-    okBtn.textContent = "Применить";
+    okBtn.textContent = "Apply";
     okBtn.addEventListener("click", () => {
       this.cb.onUpdateOptions?.(
         id,
-        titleInp.value.trim() || "Диаграмма",
+        titleInp.value.trim() || "Chart",
         typeSel.value as ChartType,
         labelsChk.box.checked,
         trendChk.box.checked,
@@ -458,7 +464,7 @@ export function renderChartSVG(ch: ChartData, palette: string[] = DEFAULT_SERIES
   const h = 210;
   const firstSeries = ch.series[0];
   if (!firstSeries || ch.categories.length === 0) {
-    return `<svg viewBox="0 0 ${String(w)} ${String(h)}"><text x="20" y="40" fill="currentColor">Нет данных</text></svg>`;
+    return `<svg viewBox="0 0 ${String(w)} ${String(h)}"><text x="20" y="40" fill="currentColor">No data</text></svg>`;
   }
   const t = ch.spec.type;
   if (t === "pie" || t === "doughnut") return renderPieSVG(ch, w, h, t === "doughnut", colors);
@@ -466,6 +472,32 @@ export function renderChartSVG(ch: ChartData, palette: string[] = DEFAULT_SERIES
   if (t === "pareto") return renderParetoSVG(ch, w, h, colors);
   if (t === "histogram") return renderHistogramSVG(ch, w, h, colors);
   if (t === "boxWhisker") return renderBoxWhiskerSVG(ch, w, h, colors);
+  if (t === "radar") return renderRadarSVG(ch, w, h, colors);
+  if (t === "funnel") return renderFunnelSVG(ch, w, h, colors);
+  if (t === "bubble") return renderBubbleSVG(ch, w, h, colors);
+  if (t === "columnStacked100" || t === "barStacked100") {
+    // Normalise every category to 100 % and draw it as an ordinary stacked chart.
+    const totals = ch.categories.map((_, i) => ch.series.reduce((a, s) => a + (s.missing?.[i] ? 0 : Math.abs(s.values[i] ?? 0)), 0));
+    const norm: ChartData = {
+      ...ch,
+      spec: { ...ch.spec, type: t === "columnStacked100" ? "columnStacked" : "barStacked" },
+      series: ch.series.map((s) => ({ ...s, values: s.values.map((v, i) => ((totals[i] ?? 0) > 0 ? (v / (totals[i] ?? 1)) * 100 : 0)) }))
+    };
+    return renderChartSVG(norm, palette);
+  }
+  if (t === "areaStacked") {
+    const run = new Array<number>(ch.categories.length).fill(0);
+    const cum: ChartData["series"] = ch.series.map((s) => ({
+      ...s,
+      values: s.values.map((v, i) => {
+        run[i] = (run[i] ?? 0) + (s.missing?.[i] ? 0 : v);
+        return run[i] ?? 0;
+      })
+    }));
+    // Draw the topmost series first so lower ones stay visible on top of it.
+    const rev = renderChartSVG({ ...ch, spec: { ...ch.spec, type: "area" }, series: [...cum].reverse() }, [...colors.slice(0, cum.length)].reverse());
+    return rev;
+  }
 
   const horizontal = t === "bar" || t === "barStacked";
   const stacked = t === "columnStacked" || t === "barStacked";
@@ -710,6 +742,111 @@ export function renderChartSVG(ch: ChartData, palette: string[] = DEFAULT_SERIES
   return themeChartSvg(parts.join(""));
 }
 
+const svgOpen = (w: number, h: number): string =>
+  `<svg viewBox="0 0 ${String(w)} ${String(h)}" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">`;
+
+function renderRadarSVG(ch: ChartData, w: number, h: number, colors: string[]): string {
+  const n = ch.categories.length;
+  const cx = w / 2;
+  const cy = h / 2 + 6;
+  const R = Math.min(w, h) / 2 - 30;
+  let hi = 0;
+  for (const s of ch.series) for (const v of s.values) hi = Math.max(hi, v);
+  const step = niceStep(hi / 4 || 1);
+  hi = Math.ceil(hi / step) * step || 1;
+  const pt = (i: number, v: number): [number, number] => {
+    const a = -Math.PI / 2 + (2 * Math.PI * i) / Math.max(1, n);
+    const r = (Math.max(0, v) / hi) * R;
+    return [cx + Math.cos(a) * r, cy + Math.sin(a) * r];
+  };
+  const parts = [svgOpen(w, h)];
+  for (let v = step; v <= hi + step / 2; v += step) {
+    const ring = Array.from({ length: n }, (_, i) => pt(i, v).map((q) => q.toFixed(1)).join(",")).join(" ");
+    parts.push(`<polygon points="${ring}" fill="none" stroke="#e2e6ec"/>`);
+    parts.push(`<text x="${String(cx + 3)}" y="${(cy - (v / hi) * R).toFixed(1)}" font-size="8" fill="#64748b">${escapeXML(formatTick(v))}</text>`);
+  }
+  ch.categories.forEach((cat, i) => {
+    const [x, y] = pt(i, hi);
+    const [lx, ly] = pt(i, hi * 1.12);
+    parts.push(`<line x1="${String(cx)}" y1="${String(cy)}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="#e2e6ec"/>`);
+    parts.push(`<text x="${lx.toFixed(1)}" y="${(ly + 3).toFixed(1)}" font-size="9" text-anchor="middle" fill="#64748b">${escapeXML(cat.length > 10 ? `${cat.slice(0, 9)}…` : cat)}</text>`);
+  });
+  ch.series.forEach((s, si) => {
+    const color = colors[si % colors.length] ?? "#2563eb";
+    const poly = s.values.map((v, i) => pt(i, s.missing?.[i] ? 0 : v).map((q) => q.toFixed(1)).join(",")).join(" ");
+    parts.push(`<polygon points="${poly}" fill="${color}" fill-opacity="0.18" stroke="${color}" stroke-width="2"/>`);
+    s.values.forEach((v, i) => {
+      const [x, y] = pt(i, s.missing?.[i] ? 0 : v);
+      parts.push(`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3" fill="${color}"><title>${escapeXML(`${s.name} / ${ch.categories[i] ?? ""}: ${String(v)}`)}</title></circle>`);
+    });
+  });
+  parts.push("</svg>");
+  return themeChartSvg(parts.join(""));
+}
+
+function renderFunnelSVG(ch: ChartData, w: number, h: number, colors: string[]): string {
+  const s = ch.series[0];
+  if (!s) return "";
+  const n = ch.categories.length;
+  const max = Math.max(1e-9, ...s.values.map((v) => Math.abs(v)));
+  const padT = 10;
+  const rowH = (h - padT * 2) / Math.max(1, n);
+  const labelW = 70;
+  const plotW = w - labelW - 14;
+  const parts = [svgOpen(w, h)];
+  s.values.forEach((v, i) => {
+    const bw = Math.max(2, (Math.abs(v) / max) * plotW);
+    const x = labelW + (plotW - bw) / 2;
+    const y = padT + i * rowH;
+    const color = colors[i % colors.length] ?? "#2563eb";
+    parts.push(`<rect x="${x.toFixed(1)}" y="${(y + 2).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(4, rowH - 4).toFixed(1)}" fill="${color}"><title>${escapeXML(`${ch.categories[i] ?? ""}: ${String(v)}`)}</title></rect>`);
+    const cat = ch.categories[i] ?? "";
+    parts.push(`<text x="${String(labelW - 5)}" y="${(y + rowH / 2 + 3).toFixed(1)}" font-size="9" text-anchor="end" fill="#64748b">${escapeXML(cat.length > 11 ? `${cat.slice(0, 10)}…` : cat)}</text>`);
+    parts.push(`<text x="${(labelW + plotW / 2).toFixed(1)}" y="${(y + rowH / 2 + 3).toFixed(1)}" font-size="9" text-anchor="middle" fill="#ffffff">${escapeXML(formatTick(v))}</text>`);
+  });
+  parts.push("</svg>");
+  return themeChartSvg(parts.join(""));
+}
+
+/** Bubble chart: series 1 = X, series 2 = Y, series 3 (optional) = bubble size; categories label the bubbles. */
+function renderBubbleSVG(ch: ChartData, w: number, h: number, colors: string[]): string {
+  const xs = ch.series[0]?.values ?? [];
+  const ys = ch.series[1]?.values ?? xs;
+  const zs = ch.series[2]?.values ?? ys.map(() => 1);
+  const n = Math.min(xs.length, ys.length);
+  if (n === 0) return "";
+  const xLo = Math.min(0, ...xs.slice(0, n));
+  const xHi0 = Math.max(...xs.slice(0, n));
+  const yLo = Math.min(0, ...ys.slice(0, n));
+  const yHi0 = Math.max(...ys.slice(0, n));
+  const xs2 = niceStep((xHi0 - xLo) / 4 || 1);
+  const ys2 = niceStep((yHi0 - yLo) / 4 || 1);
+  const xHi = Math.ceil(xHi0 / xs2) * xs2 || xs2;
+  const yHi = Math.ceil(yHi0 / ys2) * ys2 || ys2;
+  const padL = 44;
+  const padR = 14;
+  const padT = 14;
+  const padB = 26;
+  const px = (v: number): number => padL + ((v - xLo) / (xHi - xLo || 1)) * (w - padL - padR);
+  const py = (v: number): number => h - padB - ((v - yLo) / (yHi - yLo || 1)) * (h - padT - padB);
+  const zMax = Math.max(1e-9, ...zs.slice(0, n).map((z) => Math.abs(z)));
+  const parts = [svgOpen(w, h)];
+  for (let v = yLo; v <= yHi + ys2 / 2; v += ys2) {
+    parts.push(`<line x1="${String(padL)}" y1="${py(v).toFixed(1)}" x2="${String(w - padR)}" y2="${py(v).toFixed(1)}" stroke="#e2e6ec"/>`);
+    parts.push(`<text x="${String(padL - 5)}" y="${(py(v) + 3).toFixed(1)}" font-size="9" text-anchor="end" fill="#64748b">${escapeXML(formatTick(v))}</text>`);
+  }
+  for (let v = xLo; v <= xHi + xs2 / 2; v += xs2) {
+    parts.push(`<text x="${px(v).toFixed(1)}" y="${String(h - 10)}" font-size="9" text-anchor="middle" fill="#64748b">${escapeXML(formatTick(v))}</text>`);
+  }
+  for (let i = 0; i < n; i++) {
+    const r = 5 + Math.sqrt(Math.abs(zs[i] ?? 1) / zMax) * 16;
+    const color = colors[i % colors.length] ?? "#2563eb";
+    parts.push(`<circle cx="${px(xs[i] ?? 0).toFixed(1)}" cy="${py(ys[i] ?? 0).toFixed(1)}" r="${r.toFixed(1)}" fill="${color}" fill-opacity="0.55" stroke="${color}"><title>${escapeXML(`${ch.categories[i] ?? ""}: (${String(xs[i])}, ${String(ys[i])}) size ${String(zs[i])}`)}</title></circle>`);
+  }
+  parts.push("</svg>");
+  return themeChartSvg(parts.join(""));
+}
+
 function renderWaterfallSVG(ch: ChartData, w: number, h: number, colors: string[]): string {
   const s = ch.series[0];
   if (!s) return "";
@@ -722,7 +859,7 @@ function renderWaterfallSVG(ch: ChartData, w: number, h: number, colors: string[
   for (let i = 0; i < n; i++) {
     const cat = ch.categories[i] ?? "";
     const v = s.missing?.[i] ? 0 : (s.values[i] ?? 0);
-    const isTotal = i === n - 1 && /^(итого|всего|total|баланс)/i.test(cat.trim());
+    const isTotal = i === n - 1 && /^(total|grand total|balance|subtotal)/i.test(cat.trim());
     const from = isTotal ? 0 : running;
     const to = isTotal ? v : running + v;
     running = to;
@@ -859,7 +996,7 @@ function renderHistogramSVG(ch: ChartData, w: number, h: number, colors: string[
   }
   const bins = computeHistogramBins(vals);
   if (bins.length === 0) {
-    return `<svg viewBox="0 0 ${String(w)} ${String(h)}"><text x="20" y="40" fill="currentColor">Нет числовых данных</text></svg>`;
+    return `<svg viewBox="0 0 ${String(w)} ${String(h)}"><text x="20" y="40" fill="currentColor">No numeric data</text></svg>`;
   }
   const maxC = Math.max(...bins.map((b) => b.count), 1);
   const step = Math.max(1, Math.ceil(niceStep(maxC / 4 || 1)));
@@ -909,7 +1046,7 @@ function renderBoxWhiskerSVG(ch: ChartData, w: number, h: number, colors: string
     if (st) entries.push({ name: s.name, stats: st });
   }
   if (entries.length === 0) {
-    return `<svg viewBox="0 0 ${String(w)} ${String(h)}"><text x="20" y="40" fill="currentColor">Нет данных</text></svg>`;
+    return `<svg viewBox="0 0 ${String(w)} ${String(h)}"><text x="20" y="40" fill="currentColor">No data</text></svg>`;
   }
   let lo = Infinity;
   let hi = -Infinity;
@@ -959,13 +1096,13 @@ function renderBoxWhiskerSVG(ch: ChartData, w: number, h: number, colors: string
     parts.push(`<line x1="${(cx - cap).toFixed(1)}" y1="${yHigh.toFixed(1)}" x2="${(cx + cap).toFixed(1)}" y2="${yHigh.toFixed(1)}" stroke="${color}" stroke-width="1.5"/>`);
     parts.push(`<line x1="${(cx - cap).toFixed(1)}" y1="${yLow.toFixed(1)}" x2="${(cx + cap).toFixed(1)}" y2="${yLow.toFixed(1)}" stroke="${color}" stroke-width="1.5"/>`);
     parts.push(
-      `<rect x="${(cx - boxW / 2).toFixed(1)}" y="${yQ3.toFixed(1)}" width="${boxW.toFixed(1)}" height="${Math.max(2, yQ1 - yQ3).toFixed(1)}" fill="${color}" fill-opacity="0.28" stroke="${color}" stroke-width="1.5"><title>${escapeXML(`${e.name}: min=${formatShortNum(st.min)}, Q1=${formatShortNum(st.q1)}, медиана=${formatShortNum(st.median)}, Q3=${formatShortNum(st.q3)}, max=${formatShortNum(st.max)}`)}</title></rect>`
+      `<rect x="${(cx - boxW / 2).toFixed(1)}" y="${yQ3.toFixed(1)}" width="${boxW.toFixed(1)}" height="${Math.max(2, yQ1 - yQ3).toFixed(1)}" fill="${color}" fill-opacity="0.28" stroke="${color}" stroke-width="1.5"><title>${escapeXML(`${e.name}: min=${formatShortNum(st.min)}, Q1=${formatShortNum(st.q1)}, median=${formatShortNum(st.median)}, Q3=${formatShortNum(st.q3)}, max=${formatShortNum(st.max)}`)}</title></rect>`
     );
     parts.push(`<line x1="${(cx - boxW / 2).toFixed(1)}" y1="${yMed.toFixed(1)}" x2="${(cx + boxW / 2).toFixed(1)}" y2="${yMed.toFixed(1)}" stroke="${color}" stroke-width="2.2"/>`);
     // Mean "×" marker
     parts.push(`<path d="M${(cx - 3).toFixed(1)},${(yMean - 3).toFixed(1)} l6,6 M${(cx + 3).toFixed(1)},${(yMean - 3).toFixed(1)} l-6,6" stroke="${color}" stroke-width="1.4"/>`);
     for (const out of st.outliers) {
-      parts.push(`<circle cx="${cx.toFixed(1)}" cy="${yPx(out).toFixed(1)}" r="2.6" fill="#fff" stroke="${color}" stroke-width="1.4"><title>Выброс: ${String(out)}</title></circle>`);
+      parts.push(`<circle cx="${cx.toFixed(1)}" cy="${yPx(out).toFixed(1)}" r="2.6" fill="#fff" stroke="${color}" stroke-width="1.4"><title>Outlier: ${String(out)}</title></circle>`);
     }
     if (ch.spec.showDataLabels) {
       parts.push(`<text x="${(cx + boxW / 2 + 4).toFixed(1)}" y="${(yMed + 3).toFixed(1)}" font-size="8" fill="#334155">${escapeXML(formatTick(st.median))}</text>`);
@@ -986,9 +1123,9 @@ function niceStep(raw: number): number {
 
 function formatTick(v: number): string {
   const a = Math.abs(v);
-  if (a >= 1e9) return `${(v / 1e9).toFixed(a >= 1e10 ? 0 : 1)} млрд`;
-  if (a >= 1e6) return `${(v / 1e6).toFixed(a >= 1e7 ? 0 : 1)} млн`;
-  if (a >= 1e4) return `${(v / 1e3).toFixed(0)} тыс`;
+  if (a >= 1e9) return `${(v / 1e9).toFixed(a >= 1e10 ? 0 : 1)}B`;
+  if (a >= 1e6) return `${(v / 1e6).toFixed(a >= 1e7 ? 0 : 1)}M`;
+  if (a >= 1e4) return `${(v / 1e3).toFixed(0)}K`;
   return Number.isInteger(v) ? String(v) : v.toFixed(2);
 }
 

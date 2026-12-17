@@ -44,6 +44,8 @@ const (
 type BorderSide struct {
 	Line  BorderLine `json:"line,omitempty"`
 	Color string     `json:"color,omitempty"`
+	// Theme preserves the original theme palette reference of the border colour.
+	Theme ThemeColor `json:"theme,omitempty"`
 }
 
 // Borders groups all four cell border edges.
@@ -63,6 +65,17 @@ const (
 	UnderlineDoubleAccounting = "doubleAccounting"
 )
 
+// ThemeColor references a workbook theme palette slot with an OOXML tint.
+// Slot is 0 when the colour is a literal RGB value, otherwise OOXML theme index + 1
+// (so 1 = lt1, 2 = dk1, ..., 5 = accent1). Tint is in the OOXML -1..1 range.
+type ThemeColor struct {
+	Slot int8    `json:"slot,omitempty"`
+	Tint float64 `json:"tint,omitempty"`
+}
+
+// Set reports whether the colour came from a theme palette entry.
+func (t ThemeColor) Set() bool { return t.Slot != 0 }
+
 // Font describes typography attributes of a cell.
 type Font struct {
 	Family         string  `json:"family,omitempty"`
@@ -73,6 +86,9 @@ type Font struct {
 	UnderlineStyle string  `json:"underlineStyle,omitempty"` // "", "single", "double", "singleAccounting", "doubleAccounting"
 	Strikethrough  bool    `json:"strikethrough,omitempty"`
 	Color          string  `json:"color,omitempty"`
+	// Theme preserves the original theme palette reference (with tint) so re-saved files
+	// follow the workbook theme in Excel instead of being frozen to a literal RGB colour.
+	Theme ThemeColor `json:"theme,omitempty"`
 }
 
 // EffectiveUnderline returns the canonical OOXML underline mode ("", "single", "double",
@@ -99,11 +115,12 @@ type Alignment struct {
 
 // Style is a comparable, immutable cell style descriptor.
 type Style struct {
-	Font      Font      `json:"font,omitempty"`
-	FillColor string    `json:"fill,omitempty"`
-	Borders   Borders   `json:"borders,omitempty"`
-	Align     Alignment `json:"align,omitempty"`
-	NumFmt    string    `json:"numFmt,omitempty"`
+	Font      Font       `json:"font,omitempty"`
+	FillColor string     `json:"fill,omitempty"`
+	FillTheme ThemeColor `json:"fillTheme,omitempty"`
+	Borders   Borders    `json:"borders,omitempty"`
+	Align     Alignment  `json:"align,omitempty"`
+	NumFmt    string     `json:"numFmt,omitempty"`
 }
 
 // Table stores deduplicated styles indexed by uint32 StyleID.

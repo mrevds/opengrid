@@ -21,7 +21,7 @@ const (
 )
 
 // ErrShiftSplitsBlock is returned when shifting part of a sheet would cut through a merge or a table.
-var ErrShiftSplitsBlock = errors.New("нельзя сдвинуть часть объединённых ячеек или таблицы")
+var ErrShiftSplitsBlock = errors.New("cannot shift part of merged cells or a table")
 
 // bandShifter is implemented by recalculation engines that can rewrite formulas for a partial shift.
 type bandShifter interface {
@@ -161,9 +161,9 @@ type MergeMode string
 
 // Merge modes for MergeCellsCommand.
 const (
-	MergeAll    MergeMode = "merge"   // "Объединить ячейки": one block
-	MergeAcross MergeMode = "across"  // "Объединить по строкам": one block per row
-	MergeNone   MergeMode = "unmerge" // "Отменить объединение"
+	MergeAll    MergeMode = "merge"   // "Merge Cells": one block
+	MergeAcross MergeMode = "across"  // "Merge Across": one block per row
+	MergeNone   MergeMode = "unmerge" // "Unmerge Cells"
 )
 
 // MergeCellsCommand replaces every merge intersecting Range according to Mode (undoable).
@@ -231,7 +231,7 @@ func (c *MergeCellsCommand) Undo(wb *workbook.Workbook) (ChangeSet, error) {
 	return ChangeSet{SheetID: c.SheetID, FullViewport: true}, nil
 }
 
-// ClearNotesCommand removes comments and/or hyperlinks inside Range ("Очистить → Примечания / Гиперссылки").
+// ClearNotesCommand removes comments and/or hyperlinks inside Range ("Clear -> Comments / Hyperlinks").
 type ClearNotesCommand struct {
 	SheetID    string
 	Range      coord.RangeRef
@@ -299,7 +299,7 @@ func (c *ClearNotesCommand) Undo(wb *workbook.Workbook) (ChangeSet, error) {
 const MaxStyleCopyCells = 2_000_000
 
 // CopyStylesCommand copies the cell formats of Src (on SrcSheetID) to the same-shaped block starting
-// at Dst on SheetID, leaving values and formulas untouched ("Специальная вставка → Форматы").
+// at Dst on SheetID, leaving values and formulas untouched ("Paste Special -> Formats").
 type CopyStylesCommand struct {
 	SheetID    string
 	SrcSheetID string
@@ -324,7 +324,7 @@ func (c *CopyStylesCommand) Do(wb *workbook.Workbook) (ChangeSet, error) {
 	}
 	n := c.Src.Normalize()
 	if n.Area() > MaxStyleCopyCells {
-		return ChangeSet{}, fmt.Errorf("слишком большой диапазон для вставки форматов (больше %d ячеек)", MaxStyleCopyCells)
+		return ChangeSet{}, fmt.Errorf("range too large for Paste Formats (more than %d cells)", MaxStyleCopyCells)
 	}
 	type styled struct {
 		ref     coord.CellRef

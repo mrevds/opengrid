@@ -13,7 +13,7 @@ func TestVersionHistorySaveRestoreCompare(t *testing.T) {
 	a := New(testEnv{dir: dir}, nil, "")
 	sid := a.GetWorkbookMeta().ActiveSheetID
 	path := filepath.Join(dir, "zz_versions.xlsx")
-	if _, err := a.SetCellInput(sid, 0, 0, "Альфа"); err != nil {
+	if _, err := a.SetCellInput(sid, 0, 0, "Alpha"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := a.SaveFile(path); err != nil {
@@ -26,7 +26,7 @@ func TestVersionHistorySaveRestoreCompare(t *testing.T) {
 	if v, _ := a.ListVersions(); len(v) != 1 {
 		t.Fatalf("versions after identical saves: %d", len(v))
 	}
-	if _, err := a.SetCellInput(sid, 0, 0, "Бета"); err != nil {
+	if _, err := a.SetCellInput(sid, 0, 0, "Beta"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := a.SetCellInput(sid, 1, 0, "42"); err != nil {
@@ -45,7 +45,7 @@ func TestVersionHistorySaveRestoreCompare(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(diffs) != 2 || diffs[0].Addr != "A1" || diffs[0].Old != "Альфа" || diffs[0].New != "Бета" || diffs[1].Addr != "A2" || diffs[1].New != "42" {
+	if len(diffs) != 2 || diffs[0].Addr != "A1" || diffs[0].Old != "Alpha" || diffs[0].New != "Beta" || diffs[1].Addr != "A2" || diffs[1].New != "42" {
 		t.Fatalf("diffs %+v", diffs)
 	}
 
@@ -55,7 +55,7 @@ func TestVersionHistorySaveRestoreCompare(t *testing.T) {
 	if !a.history.Dirty() || a.wb.FilePath != path {
 		t.Fatalf("restored: dirty=%v path=%q", a.history.Dirty(), a.wb.FilePath)
 	}
-	if got := a.wb.ActiveSheet().RawInputAt(coord.CellRef{}); got != "Альфа" {
+	if got := a.wb.ActiveSheet().RawInputAt(coord.CellRef{}); got != "Alpha" {
 		t.Fatalf("restored A1 %q", got)
 	}
 	// The file on disk is untouched until the user saves.
@@ -63,7 +63,7 @@ func TestVersionHistorySaveRestoreCompare(t *testing.T) {
 	if _, err := b.OpenFile(path); err != nil {
 		t.Fatal(err)
 	}
-	if got := b.wb.ActiveSheet().RawInputAt(coord.CellRef{}); got != "Бета" {
+	if got := b.wb.ActiveSheet().RawInputAt(coord.CellRef{}); got != "Beta" {
 		t.Fatalf("file on disk A1 %q", got)
 	}
 

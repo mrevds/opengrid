@@ -32,11 +32,11 @@ Run it again to update; settings and files are kept.
 TXT
 }
 
-need() { command -v "$1" >/dev/null 2>&1 || die "нужна программа «$1»"; }
+need() { command -v "$1" >/dev/null 2>&1 || die "missing required tool: $1"; }
 
 fetch() { # fetch URL FILE
   curl -fL --retry 3 --proto '=https' --tlsv1.2 -o "$2" "$1" 2>/dev/null \
-    || die "не удалось скачать $1"
+    || die "failed to download $1"
 }
 
 sha256() {
@@ -47,7 +47,7 @@ sha256() {
 latest_version() {
   local json
   json="$(curl -fsSL --proto '=https' -H 'Accept: application/vnd.github+json' "${API}/latest" 2>/dev/null)" \
-    || die "не удалось узнать последнюю версию (нет связи с GitHub или релизов ещё нет)"
+    || die "could not determine latest version (no GitHub connection or no releases yet)"
   printf '%s' "${json}" | grep -m1 '"tag_name"' | sed -E 's/.*"tag_name"[[:space:]]*:[[:space:]]*"v?([^"]+)".*/\1/'
 }
 
@@ -58,7 +58,7 @@ install_helpers() { # install_helpers BIN_DIR TAG SUDO
   tmp="$(mktemp -d)"
   for f in update uninstall; do
     if ! curl -fsSL --proto '=https' -o "${tmp}/${f}.sh" "${RAW}/${tag}/scripts/${f}.sh" 2>/dev/null; then
-      curl -fsSL --proto '=https' -o "${tmp}/${f}.sh" "${RAW}/main/scripts/${f}.sh" 2>/dev/null || { warn "не скачан ${f}.sh"; continue; }
+      curl -fsSL --proto '=https' -o "${tmp}/${f}.sh" "${RAW}/main/scripts/${f}.sh" 2>/dev/null || { warn "failed to download ${f}.sh"; continue; }
     fi
     ${sudo} install -m 0755 "${tmp}/${f}.sh" "${bin}/opengrid-${f}"
   done
@@ -79,17 +79,17 @@ check_linux_deps() {
   elif command -v zypper >/dev/null 2>&1; then cmd="sudo zypper install -y gtk3 libwebkit2gtk-4_1-0"
   fi
   if [ "${WITH_DEPS}" = 1 ] && [ -n "${cmd}" ]; then
-    say "Ставлю системные библиотеки: ${cmd}"
+    say "Installing system libraries: ${cmd}"
     eval "${cmd}"
   else
-    warn "Не найдены библиотеки GTK 3 / WebKitGTK 4.1 — без них OpenGrid не запустится."
-    [ -n "${cmd}" ] && warn "Установите: ${cmd}   (или запустите установщик с --deps)"
+    warn "GTK 3 / WebKitGTK 4.1 libraries not found — OpenGrid will not start without them."
+    [ -n "${cmd}" ] && warn "Install them with: ${cmd}   (or rerun the installer with --deps)"
   fi
 }
 
 path_hint() {
   case ":${PATH}:" in *":$1:"*) ;; *)
-    warn "Папки $1 нет в PATH. Добавьте в ~/.bashrc или ~/.zshrc:"
+    warn "$1 is not in PATH. Add to ~/.bashrc or ~/.zshrc:"
     printf '      export PATH="%s:$PATH"\n' "$1" >&2 ;;
   esac
 }
@@ -97,7 +97,7 @@ path_hint() {
 install_macos() {
   local ver="$1" tmp="${WORK}" app_dir bin manifest
   local name="opengrid_${ver}_macos_universal.zip"
-  say "Скачиваю OpenGrid ${ver} для macOS"
+  say "Downloading OpenGrid ${ver} for macOS"
   fetch "https://github.com/${REPO}/releases/download/v${ver}/${name}" "${tmp}/${name}"
   verify "${ver}" "${tmp}" "${name}"
   ditto -x -k "${tmp}/${name}" "${tmp}/x"
@@ -106,7 +106,7 @@ install_macos() {
   elif [ -w /Applications ]; then app_dir=/Applications
   else app_dir="$HOME/Applications"; fi
   mkdir -p "${app_dir}"
-  if pgrep -xq opengrid 2>/dev/null; then warn "OpenGrid запущен — новая версия заработает после перезапуска."; fi
+  if pgrep -xq opengrid 2>/dev/null; then warn "OpenGrid is running — the new version will take effect after restart."; fi
   rm -rf "${app_dir}/OpenGrid.app"
   ditto "${tmp}/x/OpenGrid.app" "${app_dir}/OpenGrid.app"
   # The build is ad-hoc signed, not notarized: without this macOS refuses to open
@@ -137,7 +137,7 @@ SHIM
     echo "path=${bin}/opengrid-update"
     echo "path=${bin}/opengrid-uninstall"
   } > "${manifest}/manifest"
-  say "Готово: ${app_dir}/OpenGrid.app"
+  say "Done: ${app_dir}/OpenGrid.app"
   path_hint "${bin}"
 }
 
@@ -146,10 +146,10 @@ install_linux() {
   case "$(uname -m)" in
     x86_64|amd64) arch=amd64 ;;
     aarch64|arm64) arch=arm64 ;;
-    *) die "архитектура $(uname -m) не поддерживается" ;;
+    *) die "unsupported architecture: $(uname -m)" ;;
   esac
   name="opengrid_${ver}_linux_${arch}.tar.gz"
-  say "Скачиваю OpenGrid ${ver} для Linux ${arch}"
+  say "Downloading OpenGrid ${ver} for Linux ${arch}"
   fetch "https://github.com/${REPO}/releases/download/v${ver}/${name}" "${tmp}/${name}"
   verify "${ver}" "${tmp}" "${name}"
   tar -C "${tmp}" -xzf "${tmp}/${name}"
@@ -193,7 +193,7 @@ install_linux() {
     echo "path=${mime}/packages/opengrid.xml"
   } > "${manifest}/manifest"
   check_linux_deps
-  say "Готово: ${prefix}/opengrid (в меню приложений — OpenGrid)"
+  say "Done: ${prefix}/opengrid (in app menu: OpenGrid)"
   [ "${mode}" = user ] && path_hint "${bin}"
   return 0
 }
@@ -201,14 +201,14 @@ install_linux() {
 verify() { # verify VERSION DIR FILE
   local sums="$2/SHA256SUMS" want got
   if ! curl -fsSL --proto '=https' -o "${sums}" "https://github.com/${REPO}/releases/download/v$1/SHA256SUMS" 2>/dev/null; then
-    warn "SHA256SUMS не найден — контрольная сумма не проверена"
+    warn "SHA256SUMS not found — checksum verification skipped"
     return 0
   fi
   want="$(grep " $3\$" "${sums}" | awk '{print $1}' | head -n1)"
-  [ -n "${want}" ] || die "в SHA256SUMS нет $3"
+  [ -n "${want}" ] || die "$3 missing from SHA256SUMS"
   got="$(sha256 "$2/$3")"
-  [ "${want}" = "${got}" ] || die "контрольная сумма $3 не совпала — файл повреждён или подменён"
-  say "Контрольная сумма совпала"
+  [ "${want}" = "${got}" ] || die "checksum mismatch for $3 — file corrupted or tampered with"
+  say "Checksum verified"
 }
 
 main() {
@@ -220,7 +220,7 @@ main() {
       --system) SYSTEM=1; shift ;;
       --deps) WITH_DEPS=1; shift ;;
       -h|--help) usage; exit 0 ;;
-      *) die "неизвестный параметр: $1" ;;
+      *) die "unknown option: $1" ;;
     esac
   done
   need curl; need tar; need uname
@@ -228,14 +228,14 @@ main() {
   trap 'rm -rf "${WORK}"' EXIT
   VERSION="${VERSION#v}"
   [ -n "${VERSION}" ] || VERSION="$(latest_version)"
-  [ -n "${VERSION}" ] || die "не удалось определить версию"
+  [ -n "${VERSION}" ] || die "could not determine version"
 
   case "$(uname -s)" in
     Darwin) install_macos "${VERSION}" ;;
     Linux) install_linux "${VERSION}" ;;
-    *) die "для Windows используйте: irm ${RAW}/main/scripts/install.ps1 | iex" ;;
+    *) die "for Windows use: irm ${RAW}/main/scripts/install.ps1 | iex" ;;
   esac
-  say "Обновить: opengrid-update   Удалить: opengrid-uninstall"
+  say "Update: opengrid-update   Uninstall: opengrid-uninstall"
 }
 
 main "$@"

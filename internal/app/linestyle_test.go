@@ -12,7 +12,7 @@ func TestWholeColumnStyleIsSparseUndoableAndRoundTrips(t *testing.T) {
 	dir := t.TempDir()
 	a := New(testEnv{dir: dir}, nil, "")
 	sid := a.GetWorkbookMeta().ActiveSheetID
-	if _, err := a.SetCellInput(sid, 4, 1, "Альфа"); err != nil {
+	if _, err := a.SetCellInput(sid, 4, 1, "Alpha"); err != nil {
 		t.Fatal(err)
 	}
 	fill := "#FFEE00"

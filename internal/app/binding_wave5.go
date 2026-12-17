@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -155,6 +156,9 @@ func (a *App) MoveRange(sheetID string, srcR1, srcC1, srcR2, srcC2, dstR, dstC i
 func (a *App) AutoFitRow(sheetID string, row int32) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if err := a.checkSheetActionLocked(sheetID, "formatRows"); err != nil {
+		return dto.MutationResponse{}, err
+	}
 	sh, err := a.wb.SheetByID(sheetID)
 	if err != nil {
 		return dto.MutationResponse{}, err
@@ -211,7 +215,7 @@ func (a *App) AutoFitRow(sheetID string, row int32) (dto.MutationResponse, error
 func (a *App) SortRangeMulti(sheetID string, r1, c1, r2, c2 int32, keys []dto.SortKeyDTO, hasHeader bool) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if err := a.checkSheetEditableLocked(sheetID); err != nil {
+	if err := a.checkSheetActionLocked(sheetID, "sort"); err != nil {
 		return dto.MutationResponse{}, err
 	}
 	if len(keys) == 0 {
@@ -253,7 +257,7 @@ func (a *App) SetSheetHidden(sheetID string, hidden bool) (dto.MutationResponse,
 			}
 		}
 		if visibleCount == 0 {
-			return dto.MutationResponse{}, fmt.Errorf("нельзя скрыть последний видимый лист")
+			return dto.MutationResponse{}, fmt.Errorf("cannot hide the last visible sheet")
 		}
 		sh.Hidden = true
 		if a.wb.ActiveSheetID == sheetID {
@@ -267,6 +271,33 @@ func (a *App) SetSheetHidden(sheetID string, hidden bool) (dto.MutationResponse,
 	return a.mutationRespLocked(a.wb.ActiveSheetID, true), nil
 }
 
+func sortCFRulesByPriority(rules []workbook.CFRule) []workbook.CFRule {
+	type indexed struct {
+		rule workbook.CFRule
+		prio int
+		idx  int
+	}
+	items := make([]indexed, len(rules))
+	for i, r := range rules {
+		p := r.Priority
+		if p <= 0 {
+			p = 1_000_000 + i
+		}
+		items[i] = indexed{rule: r, prio: p, idx: i}
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].prio != items[j].prio {
+			return items[i].prio < items[j].prio
+		}
+		return items[i].idx < items[j].idx
+	})
+	out := make([]workbook.CFRule, len(items))
+	for i := range items {
+		out[i] = items[i].rule
+	}
+	return out
+}
+
 // ListCFRules returns all active conditional formatting rules on sheetID for the CF Rules Manager.
 func (a *App) ListCFRules(sheetID string) []workbook.CFRule {
 	a.mu.RLock()
@@ -275,28 +306,127 @@ func (a *App) ListCFRules(sheetID string) []workbook.CFRule {
 	if err != nil || len(sh.CFRules) == 0 {
 		return []workbook.CFRule{}
 	}
-	out := make([]workbook.CFRule, len(sh.CFRules))
-	copy(out, sh.CFRules)
-	return out
+	return sortCFRulesByPriority(sh.CFRules)
 }
 
 // RemoveCFRule deletes one conditional formatting rule by ID from sheetID.
 func (a *App) RemoveCFRule(sheetID, ruleID string) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if err := a.checkSheetEditableLocked(sheetID); err != nil {
+		return dto.MutationResponse{}, err
+	}
 	sh, err := a.wb.SheetByID(sheetID)
 	if err != nil {
 		return dto.MutationResponse{}, err
 	}
-	kept := sh.CFRules[:0]
-	for _, r := range sh.CFRules {
-		if r.ID != ruleID {
-			kept = append(kept, r)
+	sorted := sortCFRulesByPriority(sh.CFRules)
+	kept := make([]workbook.CFRule, 0, len(sorted))
+	removed := false
+	for _, r := range sorted {
+		if r.ID == ruleID {
+			removed = true
+			continue
+		}
+		kept = append(kept, r)
+	}
+	if !removed {
+		return a.mutationRespLocked(sheetID, false), nil
+	}
+	for i := range kept {
+		kept[i].Priority = i + 1
+	}
+	cs, err := a.history.Execute(a.wb, &command.ReplaceCFRulesCommand{
+		SheetID: sheetID,
+		Desc:    "Remove Conditional Formatting Rule",
+		Next:    kept,
+	})
+	if err != nil {
+		return dto.MutationResponse{}, err
+	}
+	return a.mutationRespLocked(cs.SheetID, true), nil
+}
+
+// MoveCFRule changes a conditional formatting rule's priority order by delta (-1 up, +1 down).
+func (a *App) MoveCFRule(sheetID, ruleID string, delta int) (dto.MutationResponse, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.checkSheetEditableLocked(sheetID); err != nil {
+		return dto.MutationResponse{}, err
+	}
+	sh, err := a.wb.SheetByID(sheetID)
+	if err != nil {
+		return dto.MutationResponse{}, err
+	}
+	rules := sortCFRulesByPriority(sh.CFRules)
+	idx := -1
+	for i := range rules {
+		if rules[i].ID == ruleID {
+			idx = i
+			break
 		}
 	}
-	sh.CFRules = kept
-	sh.Touch()
-	return a.mutationRespLocked(sheetID, true), nil
+	if idx < 0 {
+		return a.mutationRespLocked(sheetID, false), nil
+	}
+	target := idx + delta
+	if target < 0 {
+		target = 0
+	}
+	if target >= len(rules) {
+		target = len(rules) - 1
+	}
+	if target == idx {
+		return a.mutationRespLocked(sheetID, false), nil
+	}
+	rules[idx], rules[target] = rules[target], rules[idx]
+	for i := range rules {
+		rules[i].Priority = i + 1
+	}
+	cs, err := a.history.Execute(a.wb, &command.ReplaceCFRulesCommand{
+		SheetID: sheetID,
+		Desc:    "Reorder Conditional Formatting",
+		Next:    rules,
+	})
+	if err != nil {
+		return dto.MutationResponse{}, err
+	}
+	return a.mutationRespLocked(cs.SheetID, true), nil
+}
+
+// UpdateCFRuleOptions updates stop-if-true on an existing conditional formatting rule.
+func (a *App) UpdateCFRuleOptions(sheetID, ruleID string, stopIfTrue bool) (dto.MutationResponse, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.checkSheetEditableLocked(sheetID); err != nil {
+		return dto.MutationResponse{}, err
+	}
+	sh, err := a.wb.SheetByID(sheetID)
+	if err != nil {
+		return dto.MutationResponse{}, err
+	}
+	next := make([]workbook.CFRule, len(sh.CFRules))
+	copy(next, sh.CFRules)
+	found := false
+	for i := range next {
+		if next[i].ID == ruleID {
+			next[i].StopIfTrue = stopIfTrue
+			found = true
+			break
+		}
+	}
+	if !found {
+		return a.mutationRespLocked(sheetID, false), nil
+	}
+	cs, err := a.history.Execute(a.wb, &command.ReplaceCFRulesCommand{
+		SheetID: sheetID,
+		Desc:    "Update Conditional Formatting",
+		Next:    next,
+	})
+	if err != nil {
+		return dto.MutationResponse{}, err
+	}
+	return a.mutationRespLocked(cs.SheetID, true), nil
 }
 
 // GetRangeHeaders returns the display strings of row r1 across c1..c2 for the visual Pivot Table Builder.
@@ -317,7 +447,7 @@ func (a *App) GetRangeHeaders(sheetID string, r1, c1, r2, c2 int32) []string {
 		c := rg.Start.Col + int32(i)
 		h := strings.TrimSpace(sh.ValueAt(coord.CellRef{Row: rg.Start.Row, Col: c}).DisplayString())
 		if h == "" {
-			h = fmt.Sprintf("Столбец %s", coord.ColToName(c))
+			h = fmt.Sprintf("Column %s", coord.ColToName(c))
 		}
 		out[i] = h
 	}

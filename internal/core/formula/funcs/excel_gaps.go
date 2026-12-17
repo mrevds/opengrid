@@ -187,7 +187,7 @@ func fnVDB(_ Context, args []Arg) value.Value {
 
 // --- money ---
 
-// fnDollar formats a number as currency text: Russian Excel's РУБЛЬ, "1 234,57 ₽".
+// fnDollar formats a number as currency text (e.g., "$1,234.57" or "($1,234.57)").
 func fnDollar(_ Context, args []Arg) value.Value {
 	if len(args) < 1 || len(args) > 2 {
 		return value.Error(value.ErrValue)
@@ -206,12 +206,11 @@ func fnDollar(_ Context, args []Arg) value.Value {
 		n = math.Round(n/p) * p
 		d = 0
 	}
-	code := "#,##0"
+	code := "$#,##0"
 	if d > 0 {
 		code += "." + string(slices.Repeat([]byte{'0'}, min(d, 30)))
 	}
-	code += ` "₽"`
-	return value.String(numfmt.Format(value.Number(n), code+";-"+code))
+	return value.String(numfmt.Format(value.Number(n), code+";("+code+")"))
 }
 
 func fnFVSchedule(_ Context, args []Arg) value.Value {

@@ -101,7 +101,11 @@ func NewDefaultRegistry() *Registry {
 	registerExcelGaps2(r)
 	registerExcelGaps2Stats(r)
 	registerExcelGaps2Info(r)
-	registerExcelGaps2RU(r)
+	registerAllocate(r)
+	registerPython(r)
+	registerParityMissing(r)
+	registerEngineeringMore(r)
+	registerEuroXML(r)
 	return r
 }
 
@@ -115,13 +119,13 @@ func (r *Registry) RegisterArray(name string, fn ArrayFn) {
 	r.arrayFuncs[strings.ToUpper(name)] = fn
 }
 
-// Lookup finds a scalar function by name (case-insensitive, supports Russian Excel aliases).
+// Lookup finds a scalar function by name (case-insensitive, resolves _xlfn. prefixes).
 func (r *Registry) Lookup(name string) (Fn, bool) {
 	fn, ok := r.funcs[ResolveAlias(name)]
 	return fn, ok
 }
 
-// LookupArray finds a dynamic array function by name (case-insensitive, supports Russian Excel aliases).
+// LookupArray finds a dynamic array function by name (case-insensitive, resolves _xlfn. prefixes).
 func (r *Registry) LookupArray(name string) (ArrayFn, bool) {
 	fn, ok := r.arrayFuncs[ResolveAlias(name)]
 	return fn, ok
@@ -162,10 +166,13 @@ func ToNumber(v value.Value) (float64, value.ErrorCode) {
 			return 0, value.ErrValue
 		}
 		f, err := strconv.ParseFloat(s, 64)
-		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
-			return 0, value.ErrValue
+		if err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+			return f, value.ErrNone
 		}
-		return f, value.ErrNone
+		if serial, ok := parseExcelDateTimeString(s); ok {
+			return serial, value.ErrNone
+		}
+		return 0, value.ErrValue
 	case value.KindError:
 		return 0, v.Err
 	default:
@@ -295,6 +302,12 @@ func MatchCriteria(v, criteria value.Value) bool {
 			}
 			return wildcardMatch(strings.ToLower(rhs), strings.ToLower(v.Str))
 		}
+		if (op == "=" || op == "<>") && parsed.Kind == value.KindNumber && v.Kind == value.KindString {
+			// COUNTIF(range,1) also counts numbers stored as text.
+			if pv := value.ParseUserInput(strings.TrimSpace(v.Str)).Value; pv.Kind == value.KindNumber {
+				v = pv
+			}
+		}
 		cmp := Compare(v, parsed)
 		switch op {
 		case "=":
@@ -309,6 +322,11 @@ func MatchCriteria(v, criteria value.Value) bool {
 			return cmp > 0
 		case ">=":
 			return cmp >= 0
+		}
+	}
+	if criteria.Kind == value.KindNumber && v.Kind == value.KindString {
+		if pv := value.ParseUserInput(strings.TrimSpace(v.Str)).Value; pv.Kind == value.KindNumber {
+			v = pv
 		}
 	}
 	return Compare(v, criteria) == 0
@@ -338,4 +356,353 @@ func wildcardMatch(pattern, s string) bool {
 		p++
 	}
 	return p == len(pattern)
+}
+
+var excelMonthNames = map[string]int{
+	"jan": 1, "january": 1,
+	"feb": 2, "february": 2,
+	"mar": 3, "march": 3,
+	"apr": 4, "april": 4,
+	"may": 5,
+	"jun": 6, "june": 6,
+	"jul": 7, "july": 7,
+	"aug": 8, "august": 8,
+	"sep": 9, "sept": 9, "september": 9,
+	"oct": 10, "october": 10,
+	"nov": 11, "november": 11,
+	"dec": 12, "december": 12,
+}
+
+// parseExcelDateTimeString parses Excel-compatible date, time, and combined date-time
+// text into an Excel 1900-system serial number.
+func parseExcelDateTimeString(s string) (float64, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, false
+	}
+	if t, ok := parseExcelTime(s); ok {
+		return t, true
+	}
+
+	fields := strings.Fields(s)
+	if len(fields) == 1 {
+		if idx := strings.IndexAny(s, "Tt"); idx > 0 && idx < len(s)-1 {
+			d, okD := parseExcelDate(s[:idx])
+			t, okT := parseExcelTime(s[idx+1:])
+			if okD && okT {
+				return d + t, true
+			}
+			return 0, false
+		}
+	}
+
+	if datePart, timePart, hasTime := splitTrailingTime(fields); hasTime {
+		d, okD := parseExcelDate(datePart)
+		t, okT := parseExcelTime(timePart)
+		if okD && okT {
+			return d + t, true
+		}
+		return 0, false
+	}
+
+	return parseExcelDate(strings.Join(fields, " "))
+}
+
+func splitTrailingTime(fields []string) (string, string, bool) {
+	if len(fields) < 2 {
+		return "", "", false
+	}
+	last := fields[len(fields)-1]
+	upper := strings.ToUpper(last)
+	if upper == "AM" || upper == "PM" {
+		if len(fields) < 3 {
+			return "", "", false
+		}
+		return strings.Join(fields[:len(fields)-2], " "), fields[len(fields)-2] + " " + last, true
+	}
+	if strings.HasSuffix(upper, "AM") || strings.HasSuffix(upper, "PM") || strings.Contains(last, ":") {
+		return strings.Join(fields[:len(fields)-1], " "), last, true
+	}
+	return "", "", false
+}
+
+func parseExcelTime(s string) (float64, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, false
+	}
+	upper := strings.ToUpper(s)
+	ampm := ""
+	if strings.HasSuffix(upper, "AM") {
+		ampm = "AM"
+		s = strings.TrimSpace(s[:len(s)-2])
+	} else if strings.HasSuffix(upper, "PM") {
+		ampm = "PM"
+		s = strings.TrimSpace(s[:len(s)-2])
+	}
+	if s == "" {
+		return 0, false
+	}
+
+	parts := strings.Split(s, ":")
+	if (ampm == "" && len(parts) < 2) || len(parts) > 3 {
+		return 0, false
+	}
+	if len(parts[0]) == 0 || len(parts[0]) > 2 {
+		return 0, false
+	}
+	hour, ok := parseASCIIUint(parts[0])
+	if !ok {
+		return 0, false
+	}
+
+	min := 0
+	if len(parts) >= 2 {
+		if len(parts[1]) != 2 {
+			return 0, false
+		}
+		min, ok = parseASCIIUint(parts[1])
+		if !ok || min >= 60 {
+			return 0, false
+		}
+	}
+
+	sec := 0.0
+	if len(parts) == 3 {
+		secIntStr, fracStr, hasDot := strings.Cut(parts[2], ".")
+		if len(secIntStr) != 2 {
+			return 0, false
+		}
+		secInt, ok := parseASCIIUint(secIntStr)
+		if !ok || secInt >= 60 {
+			return 0, false
+		}
+		sec = float64(secInt)
+		if hasDot {
+			if len(fracStr) == 0 {
+				return 0, false
+			}
+			for i := 0; i < len(fracStr); i++ {
+				if fracStr[i] < '0' || fracStr[i] > '9' {
+					return 0, false
+				}
+			}
+			frac, err := strconv.ParseFloat("0."+fracStr, 64)
+			if err != nil {
+				return 0, false
+			}
+			sec += frac
+		}
+	}
+
+	if ampm != "" {
+		if hour < 1 || hour > 12 {
+			return 0, false
+		}
+		if ampm == "AM" && hour == 12 {
+			hour = 0
+		} else if ampm == "PM" && hour != 12 {
+			hour += 12
+		}
+	} else if hour >= 24 {
+		return 0, false
+	}
+
+	return (float64(hour)*3600.0 + float64(min)*60.0 + sec) / 86400.0, true
+}
+
+func parseExcelDate(s string) (float64, bool) {
+	var year, month, day int
+	var ok bool
+	switch {
+	case strings.Contains(s, "/"):
+		if strings.ContainsAny(s, " \t\n\r,-") {
+			return 0, false
+		}
+		year, month, day, ok = parseNumericDateParts(strings.Split(s, "/"))
+	case strings.Contains(s, "-"):
+		if strings.ContainsAny(s, " \t\n\r,/") {
+			return 0, false
+		}
+		year, month, day, ok = parseDashDate(s)
+	default:
+		year, month, day, ok = parseSpaceMonthDate(s)
+	}
+	if !ok {
+		return 0, false
+	}
+	return excelDateSerial(year, month, day)
+}
+
+func parseNumericDateParts(parts []string) (int, int, int, bool) {
+	switch len(parts) {
+	case 3:
+		if len(parts[0]) == 4 {
+			year, okY := parseExcelYear4(parts[0])
+			month, okM := parseMonthNum(parts[1])
+			day, okD := parseDay(parts[2])
+			return year, month, day, okY && okM && okD
+		}
+		month, okM := parseMonthNum(parts[0])
+		day, okD := parseDay(parts[1])
+		year, okY := parseExcelYear(parts[2])
+		return year, month, day, okM && okD && okY
+	case 2:
+		month, okM := parseMonthNum(parts[0])
+		day, okD := parseDay(parts[1])
+		return time.Now().Year(), month, day, okM && okD
+	default:
+		return 0, 0, 0, false
+	}
+}
+
+func parseDashDate(s string) (int, int, int, bool) {
+	parts := strings.Split(s, "-")
+	switch len(parts) {
+	case 3:
+		m0, isM0 := parseMonthName(parts[0])
+		m1, isM1 := parseMonthName(parts[1])
+		if isM1 {
+			if len(parts[0]) == 4 {
+				year, okY := parseExcelYear4(parts[0])
+				day, okD := parseDay(parts[2])
+				return year, m1, day, okY && okD
+			}
+			day, okD := parseDay(parts[0])
+			year, okY := parseExcelYear(parts[2])
+			return year, m1, day, okD && okY
+		}
+		if isM0 {
+			day, okD := parseDay(parts[1])
+			year, okY := parseExcelYear(parts[2])
+			return year, m0, day, okD && okY
+		}
+		return parseNumericDateParts(parts)
+	case 2:
+		m0, isM0 := parseMonthName(parts[0])
+		m1, isM1 := parseMonthName(parts[1])
+		if isM0 && !isM1 {
+			day, okD := parseDay(parts[1])
+			return time.Now().Year(), m0, day, okD
+		}
+		if isM1 && !isM0 {
+			day, okD := parseDay(parts[0])
+			return time.Now().Year(), m1, day, okD
+		}
+		if isM0 || isM1 {
+			return 0, 0, 0, false
+		}
+		return parseNumericDateParts(parts)
+	default:
+		return 0, 0, 0, false
+	}
+}
+
+func parseSpaceMonthDate(s string) (int, int, int, bool) {
+	fields := strings.Fields(strings.ReplaceAll(s, ",", ", "))
+	switch len(fields) {
+	case 3:
+		if mon, okM := parseMonthName(fields[0]); okM {
+			day, okD := parseDay(strings.TrimSuffix(fields[1], ","))
+			year, okY := parseExcelYear(fields[2])
+			return year, mon, day, okD && okY
+		}
+		if mon, okM := parseMonthName(strings.TrimSuffix(fields[1], ",")); okM {
+			day, okD := parseDay(fields[0])
+			year, okY := parseExcelYear(fields[2])
+			return year, mon, day, okD && okY
+		}
+		return 0, 0, 0, false
+	case 2:
+		if mon, okM := parseMonthName(fields[0]); okM {
+			day, okD := parseDay(fields[1])
+			return time.Now().Year(), mon, day, okD
+		}
+		if mon, okM := parseMonthName(fields[1]); okM {
+			day, okD := parseDay(fields[0])
+			return time.Now().Year(), mon, day, okD
+		}
+		return 0, 0, 0, false
+	default:
+		return 0, 0, 0, false
+	}
+}
+
+func parseASCIIUint(s string) (int, bool) {
+	if s == "" {
+		return 0, false
+	}
+	n := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return 0, false
+		}
+		n = n*10 + int(s[i]-'0')
+	}
+	return n, true
+}
+
+func parseMonthNum(s string) (int, bool) {
+	if len(s) == 0 || len(s) > 2 {
+		return 0, false
+	}
+	m, ok := parseASCIIUint(s)
+	return m, ok && m >= 1 && m <= 12
+}
+
+func parseDay(s string) (int, bool) {
+	if len(s) == 0 || len(s) > 2 {
+		return 0, false
+	}
+	d, ok := parseASCIIUint(s)
+	return d, ok && d >= 1 && d <= 31
+}
+
+func parseExcelYear(s string) (int, bool) {
+	y, ok := parseASCIIUint(s)
+	if !ok {
+		return 0, false
+	}
+	switch len(s) {
+	case 2:
+		if y <= 29 {
+			return 2000 + y, true
+		}
+		return 1900 + y, true
+	case 4:
+		return y, y >= 1900 && y <= 9999
+	default:
+		return 0, false
+	}
+}
+
+func parseExcelYear4(s string) (int, bool) {
+	if len(s) != 4 {
+		return 0, false
+	}
+	y, ok := parseASCIIUint(s)
+	return y, ok && y >= 1900 && y <= 9999
+}
+
+func parseMonthName(s string) (int, bool) {
+	m, ok := excelMonthNames[strings.ToLower(s)]
+	return m, ok
+}
+
+func excelDateSerial(year, month, day int) (float64, bool) {
+	if year < 1900 || year > 9999 || month < 1 || month > 12 || day < 1 || day > 31 {
+		return 0, false
+	}
+	if year == 1900 && month == 2 && day == 29 {
+		return 60, true
+	}
+	t := time.Date(year, time.Month(month), day, 0, 0, 0, 0, time.UTC)
+	if t.Year() != year || int(t.Month()) != month || t.Day() != day {
+		return 0, false
+	}
+	serial := DateToSerial(t)
+	if year == 1900 && month < 3 {
+		serial--
+	}
+	return serial, true
 }

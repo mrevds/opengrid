@@ -92,11 +92,11 @@ export function openHeaderFooterModal(
   footer: string,
   onConfirm: (header: string, footer: string) => void
 ): void {
-  const { body, footer: foot, close } = modalShell("Колонтитулы");
+  const { body, footer: foot, close } = modalShell("Header & Footer");
   const hint = document.createElement("div");
   hint.className = "og-field-hint";
   hint.textContent =
-    "Печатаются сверху и снизу каждой страницы и сохраняются в .xlsx. Номера страниц в печати OpenGrid пока не выводятся.";
+    "Printed at the top and bottom of every page and saved in .xlsx.";
   body.appendChild(hint);
 
   let lastFocused: HTMLInputElement | null = null;
@@ -107,7 +107,7 @@ export function openHeaderFooterModal(
     const row = document.createElement("div");
     row.className = "og-hf-row";
     const parts = splitHeaderFooter(code);
-    const inputs = (["Слева", "В центре", "Справа"] as const).map((ph, i) => {
+    const inputs = (["Left", "Center", "Right"] as const).map((ph, i) => {
       const inp = document.createElement("input");
       inp.className = "og-input";
       inp.placeholder = ph;
@@ -119,19 +119,19 @@ export function openHeaderFooterModal(
     body.append(lbl, row);
     return inputs;
   };
-  const headIn = section("Верхний колонтитул", header);
-  const footIn = section("Нижний колонтитул", footer);
+  const headIn = section("Header", header);
+  const footIn = section("Footer", footer);
   lastFocused = headIn[1] ?? null;
 
   const fields = document.createElement("div");
   fields.className = "og-hf-fields";
   for (const [label, code] of [
-    ["Страница", "&P"],
-    ["Всего страниц", "&N"],
-    ["Дата", "&D"],
-    ["Время", "&T"],
-    ["Лист", "&A"],
-    ["Файл", "&F"]
+    ["Page", "&P"],
+    ["Pages", "&N"],
+    ["Date", "&D"],
+    ["Time", "&T"],
+    ["Sheet", "&A"],
+    ["File", "&F"]
   ] as const) {
     fields.appendChild(
       button(label, "og-btn og-btn-sm", () => {
@@ -147,11 +147,11 @@ export function openHeaderFooterModal(
   const presets = document.createElement("select");
   presets.className = "og-select";
   for (const [label, h, f] of [
-    ["Готовые варианты…", "", ""],
-    ["Страница N из M внизу", "", "&CСтраница &P из &N"],
-    ["Лист слева, дата справа", "&L&A&R&D", ""],
-    ["Файл и дата внизу", "", "&L&F&R&D"],
-    ["Убрать колонтитулы", "-", "-"]
+    ["Presets…", "", ""],
+    ["Page N of M at bottom", "", "&CPage &P of &N"],
+    ["Sheet left, date right", "&L&A&R&D", ""],
+    ["File and date at bottom", "", "&L&F&R&D"],
+    ["Clear header & footer", "-", "-"]
   ] as const) {
     const o = document.createElement("option");
     o.textContent = label;
@@ -174,8 +174,8 @@ export function openHeaderFooterModal(
   const read = (inputs: HTMLInputElement[]): string =>
     joinHeaderFooter([inputs[0]?.value ?? "", inputs[1]?.value ?? "", inputs[2]?.value ?? ""]);
   foot.append(
-    button("Отмена", "og-btn", close),
-    button("Готово", "og-btn og-btn-primary", () => {
+    button("Cancel", "og-btn", close),
+    button("Done", "og-btn og-btn-primary", () => {
       close();
       onConfirm(read(headIn), read(footIn));
     })
@@ -184,18 +184,18 @@ export function openHeaderFooterModal(
 }
 
 const SYMBOL_GROUPS: [string, string][] = [
-  ["Валюты", "₽ $ € £ ¥ ₸ ₴ ₼ ₾ ₺ ¢ ₹ ₩ ₪ ₫ ₱ ₿"],
-  ["Бухгалтерия и текст", "№ § ¶ © ® ™ ° ‰ ‱ † ‡ • · … « » „ “ ” ‘ ’ – — ‐ ¦"],
-  ["Математика", "± × ÷ ≈ ≠ ≡ ≤ ≥ ≪ ≫ √ ∛ ∞ ∑ ∏ ∫ ∂ ∆ ∇ π µ Ω α β γ λ σ ¹ ² ³ ½ ⅓ ⅔ ¼ ¾ ⅛"],
-  ["Стрелки", "← → ↑ ↓ ↔ ↕ ⇐ ⇒ ⇑ ⇓ ⇔ ↗ ↘ ↙ ↖ ⟶ ⟵ ↻ ↺"],
-  ["Отметки", "✓ ✔ ✗ ✘ ☐ ☑ ☒ ★ ☆ ● ○ ◆ ◇ ■ □ ▲ △ ▼ ▽ ► ◄ ⚠ ⛔"]
+  ["Currencies", "₽ $ € £ ¥ ₸ ₴ ₼ ₾ ₺ ¢ ₹ ₩ ₪ ₫ ₱ ₿"],
+  ["Accounting & Text", "№ § ¶ © ® ™ ° ‰ ‱ † ‡ • · … « » „ “ ” ‘ ’ – — ‐ ¦"],
+  ["Math", "± × ÷ ≈ ≠ ≡ ≤ ≥ ≪ ≫ √ ∛ ∞ ∑ ∏ ∫ ∂ ∆ ∇ π µ Ω α β γ λ σ ¹ ² ³ ½ ⅓ ⅔ ¼ ¾ ⅛"],
+  ["Arrows", "← → ↑ ↓ ↔ ↕ ⇐ ⇒ ⇑ ⇓ ⇔ ↗ ↘ ↙ ↖ ⟶ ⟵ ↻ ↺"],
+  ["Marks & Shapes", "✓ ✔ ✗ ✘ ☐ ☑ ☒ ★ ☆ ● ○ ◆ ◇ ■ □ ▲ △ ▼ ▽ ► ◄ ⚠ ⛔"]
 ];
 
 const RECENT_KEY = "opengrid-recent-symbols";
 
 /** Grid of symbols; picking one calls onPick (the dialog stays open so several can be inserted). */
 export function openSymbolModal(onPick: (sym: string) => void): void {
-  const { body } = modalShell("Символ");
+  const { body } = modalShell("Symbol");
   const recent: string[] = (() => {
     try {
       const raw: unknown = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]");
@@ -206,10 +206,10 @@ export function openSymbolModal(onPick: (sym: string) => void): void {
   })();
   const preview = document.createElement("div");
   preview.className = "og-symbol-preview";
-  preview.textContent = "Наведите на символ, щёлкните, чтобы вставить в ячейку";
+  preview.textContent = "Hover over a symbol and click to insert it into the cell";
 
   const groups: [string, string[]][] = [];
-  if (recent.length > 0) groups.push(["Недавние", recent]);
+  if (recent.length > 0) groups.push(["Recent", recent]);
   for (const [name, chars] of SYMBOL_GROUPS) groups.push([name, chars.split(" ")]);
   for (const [name, chars] of groups) {
     const lbl = document.createElement("div");
@@ -240,14 +240,14 @@ export function openPivotSlicerModal(
   onConfirm: (selectedFields: string[]) => void
 ): void {
   const { body, footer, close } = modalShell(
-    kind === "timeline" ? "Вставить временную шкалу для сводной" : "Вставить срезы для сводной таблицы"
+    kind === "timeline" ? "Insert Timeline for PivotTable" : "Insert Slicers for PivotTable"
   );
   const hint = document.createElement("div");
   hint.className = "og-field-label";
   hint.textContent =
     kind === "timeline"
-      ? "Выберите поле с датами из источника сводной таблицы:"
-      : "Отметьте одно или несколько полей источника сводной таблицы:";
+      ? "Select a date field from the PivotTable source:"
+      : "Select one or more fields from the PivotTable source:";
   body.appendChild(hint);
 
   const list = document.createElement("div");
@@ -270,8 +270,8 @@ export function openPivotSlicerModal(
   body.appendChild(list);
 
   footer.append(
-    button("Отмена", "og-btn", close),
-    button("Вставить", "og-btn og-btn-primary", () => {
+    button("Cancel", "og-btn", close),
+    button("Insert", "og-btn og-btn-primary", () => {
       const picked = boxes.filter((b) => b.input.checked).map((b) => b.field);
       close();
       if (picked.length > 0) onConfirm(picked);

@@ -1,7 +1,6 @@
 package analysis
 
 import (
-	"encoding/csv"
 	"fmt"
 	"math"
 	"strconv"
@@ -115,12 +114,28 @@ func RemoveDuplicates(wb *workbook.Workbook, hist *command.History, sheetID stri
 // TextToColumns splits each cell in the first column of rg by delimiter into adjacent right columns (undoable).
 // Respects CSV-style double quotes and refuses to silently overwrite non-empty adjacent cells.
 func TextToColumns(wb *workbook.Workbook, hist *command.History, sheetID string, rg coord.RangeRef, delimiter string) (int, error) {
+	return TextToColumnsEx(wb, hist, sheetID, rg, TextToColumnsOptions{Delimiters: delimiter, Qualifier: '"'})
+}
+
+// TextToColumnsOptions mirrors the Excel "Convert Text to Columns" wizard, step 2.
+type TextToColumnsOptions struct {
+	Delimiters  string // every rune is a delimiter (Tab, ';', ',', ' ' and "Other" combined)
+	Consecutive bool   // treat consecutive delimiters as one
+	Qualifier   rune   // text qualifier, 0 = none
+	Overwrite   bool   // replace non-empty target cells instead of failing
+}
+
+// ErrTextToColumnsNotEmpty is the prefix of the error returned when the split would overwrite data.
+const ErrTextToColumnsNotEmpty = "text to columns: target cell"
+
+// TextToColumnsEx is TextToColumns with the full wizard options.
+func TextToColumnsEx(wb *workbook.Workbook, hist *command.History, sheetID string, rg coord.RangeRef, opt TextToColumnsOptions) (int, error) {
 	sh, err := wb.SheetByID(sheetID)
 	if err != nil {
 		return 0, err
 	}
-	if delimiter == "" {
-		delimiter = ","
+	if opt.Delimiters == "" {
+		opt.Delimiters = ","
 	}
 	n := rg.Normalize()
 	type splitRow struct {
@@ -134,7 +149,7 @@ func TextToColumns(wb *workbook.Workbook, hist *command.History, sheetID string,
 		if raw == "" {
 			continue
 		}
-		parts := splitRespectingQuotes(raw, delimiter)
+		parts := splitFields(raw, []rune(opt.Delimiters), opt.Consecutive, opt.Qualifier)
 		if len(parts) > maxCols {
 			maxCols = len(parts)
 		}
@@ -144,8 +159,8 @@ func TextToColumns(wb *workbook.Workbook, hist *command.History, sheetID string,
 				break
 			}
 			rec := sh.Grid.GetRecord(target)
-			if rec.FormulaID != 0 || rec.Kind != value.KindEmpty {
-				return 0, fmt.Errorf("text to columns: target cell %s is not empty", target)
+			if !opt.Overwrite && (rec.FormulaID != 0 || rec.Kind != value.KindEmpty) {
+				return 0, fmt.Errorf("%s %s is not empty", ErrTextToColumnsNotEmpty, target)
 			}
 		}
 		rows = append(rows, splitRow{row: r, parts: parts})
@@ -173,18 +188,45 @@ func TextToColumns(wb *workbook.Workbook, hist *command.History, sheetID string,
 	return maxCols, nil
 }
 
-func splitRespectingQuotes(raw, delimiter string) []string {
-	runes := []rune(delimiter)
-	if len(runes) == 1 {
-		cr := csv.NewReader(strings.NewReader(raw))
-		cr.Comma = runes[0]
-		cr.LazyQuotes = true
-		cr.FieldsPerRecord = -1
-		if fields, err := cr.Read(); err == nil && len(fields) > 0 {
-			return fields
+// splitFields splits raw at any rune of delims, honoring an optional text qualifier
+// (a doubled qualifier inside a quoted field is a literal qualifier, as in Excel).
+func splitFields(raw string, delims []rune, consecutive bool, qualifier rune) []string {
+	isDelim := func(r rune) bool {
+		for _, d := range delims {
+			if d == r {
+				return true
+			}
+		}
+		return false
+	}
+	var fields []string
+	var cur strings.Builder
+	rs := []rune(raw)
+	inQ := false
+	lastWasDelim := false
+	for i := 0; i < len(rs); i++ {
+		r := rs[i]
+		switch {
+		case qualifier != 0 && r == qualifier && (inQ || cur.Len() == 0):
+			if inQ && i+1 < len(rs) && rs[i+1] == qualifier {
+				cur.WriteRune(qualifier)
+				i++
+			} else {
+				inQ = !inQ
+			}
+			lastWasDelim = false
+		case !inQ && isDelim(r):
+			if !consecutive || !lastWasDelim {
+				fields = append(fields, cur.String())
+				cur.Reset()
+			}
+			lastWasDelim = true
+		default:
+			cur.WriteRune(r)
+			lastWasDelim = false
 		}
 	}
-	return strings.Split(raw, delimiter)
+	return append(fields, cur.String())
 }
 
 // GoalSeekResult reports the numeric solution discovered by GoalSeek.

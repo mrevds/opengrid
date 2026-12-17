@@ -1119,7 +1119,7 @@ func findPivotTargetRow(
 	}
 
 	// 2-level row pivot layout: detail rows inherit primary group from non-empty col 0,
-	// and each group ends with a "<group> Итог" subtotal row whose col 1 is empty.
+	// and each group ends with a "<group> Total" (or legacy "<group> Итог") subtotal row whose col 1 is empty.
 	currentPrimary := ""
 	subOnlyMatch := int32(-1)
 	subOnlyCount := 0
@@ -1129,8 +1129,8 @@ func findPivotTargetRow(
 		if strings.EqualFold(c0, "Общий итог") || strings.EqualFold(c0, "Grand Total") {
 			continue
 		}
-		if c1 == "" && strings.HasSuffix(c0, " Итог") {
-			grp := strings.TrimSuffix(c0, " Итог")
+		if c1 == "" && (strings.HasSuffix(c0, " Total") || strings.HasSuffix(c0, " Итог")) {
+			grp := strings.TrimSuffix(strings.TrimSuffix(c0, " Total"), " Итог")
 			if wantRow != nil && wantSubRow == nil && strings.EqualFold(grp, *wantRow) {
 				return r
 			}

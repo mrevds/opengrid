@@ -32,6 +32,17 @@ type preservedArchiveData struct {
 // isPreservedZipPart reports whether a ZIP entry is an OOXML feature OpenGrid does not regenerate
 // and therefore carries through verbatim on save (macros, customXml, externalLinks, controls, embeddings).
 func isPreservedZipPart(name string) bool {
+	if name == "customXml/opengrid_queries.xml" ||
+		name == "customXml/opengrid_dashboard.xml" ||
+		name == "customXml/opengrid_dbconns.xml" ||
+		name == "customXml/opengrid_rich_objects.xml" {
+		return false
+	}
+	if strings.HasPrefix(name, "xl/drawings/opengrid_math_") ||
+		strings.HasPrefix(name, "xl/diagrams/opengrid_") ||
+		strings.HasPrefix(name, "xl/embeddings/opengrid_") {
+		return false
+	}
 	if name == vbaProjectPath || name == "xl/vbaData.xml" {
 		return true
 	}

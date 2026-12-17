@@ -103,10 +103,10 @@ type Result struct {
 // Solve runs the requested optimization method on p.
 func Solve(p Problem) Result {
 	if p.NumVars <= 0 {
-		return Result{Status: StatusError, Message: "не указаны изменяемые ячейки"}
+		return Result{Status: StatusError, Message: "changing variable cells are required"}
 	}
 	if p.Eval == nil {
-		return Result{Status: StatusError, Message: "внутренняя ошибка: не задана функция вычисления модели"}
+		return Result{Status: StatusError, Message: "internal error: model evaluator is nil"}
 	}
 	if len(p.Initial) != p.NumVars {
 		init := make([]float64, p.NumVars)
@@ -151,7 +151,7 @@ func Solve(p Problem) Result {
 		}
 		return solveNonlinear(p)
 	default:
-		return Result{Status: StatusError, Message: fmt.Sprintf("неизвестный метод решения: %s", p.Method)}
+		return Result{Status: StatusError, Message: fmt.Sprintf("unknown solving method: %s", p.Method)}
 	}
 }
 

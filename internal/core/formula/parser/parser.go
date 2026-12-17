@@ -220,7 +220,7 @@ func (p *parser) startsRef() bool {
 	}
 	if tok.Kind == lexer.TokenIdent && p.peekAt(1).Kind != lexer.TokenLParen {
 		u := strings.ToUpper(tok.Text)
-		if u == "TRUE" || u == "FALSE" || u == "ИСТИНА" || u == "ЛОЖЬ" {
+		if u == "TRUE" || u == "FALSE" {
 			return false
 		}
 		return true
@@ -327,10 +327,10 @@ func (p *parser) parsePrimary() (ast.Expr, error) {
 			return p.parseSheetQualifiedRef()
 		}
 		switch strings.ToUpper(tok.Text) {
-		case "TRUE", "ИСТИНА":
+		case "TRUE":
 			p.next()
 			return &ast.BoolLit{Val: true}, nil
-		case "FALSE", "ЛОЖЬ":
+		case "FALSE":
 			p.next()
 			return &ast.BoolLit{Val: false}, nil
 		}

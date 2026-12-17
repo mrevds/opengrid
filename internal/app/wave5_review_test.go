@@ -16,7 +16,7 @@ func TestWave5_Review_WorkbookProtectionStatsCommentsAndSpelling(t *testing.T) {
 	sid := a.GetWorkbookMeta().ActiveSheetID
 
 	// Add a second sheet first so DeleteSheet/MoveSheet can be tested when structure is locked.
-	r2, err := a.AddSheet("Отчёт")
+	r2, err := a.AddSheet("Report")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,10 +27,10 @@ func TestWave5_Review_WorkbookProtectionStatsCommentsAndSpelling(t *testing.T) {
 	if err != nil || !protResp.Meta.WorkbookProtected {
 		t.Fatalf("SetWorkbookProtected(true): resp=%+v err=%v", protResp.Meta, err)
 	}
-	if _, err := a.AddSheet("Третий"); err == nil {
+	if _, err := a.AddSheet("Third"); err == nil {
 		t.Error("expected AddSheet to fail while workbook structure is protected")
 	}
-	if _, err := a.RenameSheet(sid2, "Новое"); err == nil {
+	if _, err := a.RenameSheet(sid2, "NewName"); err == nil {
 		t.Error("expected RenameSheet to fail while workbook structure is protected")
 	}
 	if _, err := a.DeleteSheet(sid2); err == nil {
@@ -68,17 +68,17 @@ func TestWave5_Review_WorkbookProtectionStatsCommentsAndSpelling(t *testing.T) {
 	}
 
 	// 2. Workbook statistics across 2 sheets.
-	_, _ = a.SetCellInput(sid, 0, 0, "Доход")
+	_, _ = a.SetCellInput(sid, 0, 0, "Income")
 	_, _ = a.SetCellInput(sid, 1, 0, "100")
 	_, _ = a.SetCellInput(sid, 2, 0, "=A2*2")
-	_, _ = a.SetCellInput(sid2, 0, 0, "Итого")
-	_, _ = a.SetComment(sid, 0, 0, "Проверить сумму")
-	_, _ = a.SetComment(sid, 2, 0, "Формула удвоения")
-	_, _ = a.SetComment(sid2, 0, 0, "Примечание на 2 листе")
+	_, _ = a.SetCellInput(sid2, 0, 0, "Total")
+	_, _ = a.SetComment(sid, 0, 0, "Check total")
+	_, _ = a.SetComment(sid, 2, 0, "Doubling formula")
+	_, _ = a.SetComment(sid2, 0, 0, "Comment on sheet 2")
 	_, _ = a.MergeCells(sid, 3, 0, 3, 1, "center")
 	if _, err := a.AddChart(analysis.ChartSpec{
 		SheetID:   sid,
-		Title:     "График",
+		Title:     "Chart",
 		Type:      workbook.ChartColumn,
 		DataRange: coord.RangeRef{Start: coord.CellRef{Row: 0, Col: 0}, End: coord.CellRef{Row: 2, Col: 1}},
 	}); err != nil {
@@ -115,8 +115,8 @@ func TestWave5_Review_WorkbookProtectionStatsCommentsAndSpelling(t *testing.T) {
 		t.Fatalf("expected 2 comments restored after Undo, got %+v", notesUndo)
 	}
 
-	// 4. Spellcheck (F7): find Russian & English typos, replace word (undoable), add to user dictionary.
-	_, _ = a.SetCellInput(sid, 5, 0, "Бухгалтирия и кастомслово")
+	// 4. Spellcheck (F7): find English typos, replace word (undoable), add to user dictionary.
+	_, _ = a.SetCellInput(sid, 5, 0, "Seperate and customword")
 	_, _ = a.SetCellInput(sid, 6, 0, "Please recieve report")
 
 	issues, err := a.CheckSheetSpelling(sid)
@@ -124,16 +124,16 @@ func TestWave5_Review_WorkbookProtectionStatsCommentsAndSpelling(t *testing.T) {
 		t.Fatalf("CheckSheetSpelling: %v", err)
 	}
 	if len(issues) != 3 {
-		t.Fatalf("expected 3 spell issues (Бухгалтирия, кастомслово, recieve), got %+v", issues)
+		t.Fatalf("expected 3 spell issues (Seperate, customword, recieve), got %+v", issues)
 	}
-	if _, err := a.ReplaceSpellWord(sid, 5, 0, "Бухгалтирия", "Бухгалтерия"); err != nil {
+	if _, err := a.ReplaceSpellWord(sid, 5, 0, "Seperate", "Separate"); err != nil {
 		t.Fatalf("ReplaceSpellWord: %v", err)
 	}
 	sh, _ := a.wb.SheetByID(sid)
-	if got := sh.ValueAt(coord.CellRef{Row: 5, Col: 0}); got != value.String("Бухгалтерия и кастомслово") {
+	if got := sh.ValueAt(coord.CellRef{Row: 5, Col: 0}); got != value.String("Separate and customword") {
 		t.Fatalf("after ReplaceSpellWord A6 = %+v", got)
 	}
-	if err := a.AddUserDictionaryWord("кастомслово"); err != nil {
+	if err := a.AddUserDictionaryWord("customword"); err != nil {
 		t.Fatalf("AddUserDictionaryWord: %v", err)
 	}
 	issuesAfter, err := a.CheckSheetSpelling(sid)

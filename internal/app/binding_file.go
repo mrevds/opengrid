@@ -10,6 +10,7 @@ import (
 
 	"opengrid/internal/app/dto"
 	"opengrid/internal/core/formula/dag"
+	"opengrid/internal/core/formula/funcs"
 	"opengrid/internal/core/io/csvio"
 	"opengrid/internal/core/io/odsio"
 	"opengrid/internal/core/io/xlsio"
@@ -19,6 +20,7 @@ import (
 
 // NewWorkbook resets the session to a fresh blank workbook.
 func (a *App) NewWorkbook() dto.MutationResponse {
+	defer a.recoverVoidBinding("NewWorkbook")
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -27,13 +29,14 @@ func (a *App) NewWorkbook() dto.MutationResponse {
 	a.wb.Recalc = a.engine
 	a.applyNewWorkbookSettingsLocked()
 	a.history.Reset()
+	a.syncActiveTabLocked()
 	return a.mutationRespLocked(a.wb.ActiveSheetID, true)
 }
 
-// OpenFile loads an .xlsx, .csv, or .tsv file from path and recalculates formulas.
-func (a *App) OpenFile(path string) (dto.MutationResponse, error) {
+// loadWorkbookFromPath reads a spreadsheet file from disk and builds its recalculation engine.
+func (a *App) loadWorkbookFromPath(path string) (*workbook.Workbook, *dag.Engine, error) {
 	fileName := filepath.Base(path)
-	a.emitProgress(true, "Открытие файла: "+fileName, "Подготовка...", 5)
+	a.emitProgress(true, "Opening file: "+fileName, "Preparing...", 5)
 	defer a.emitProgress(false, "", "", 100)
 
 	ext := strings.ToLower(filepath.Ext(path))
@@ -45,22 +48,22 @@ func (a *App) OpenFile(path string) (dto.MutationResponse, error) {
 	switch ext {
 	case ".xlsx", ".xlsm":
 		loaded, err = xlsxio.ReadFileWithProgress(path, "", func(stage string, pct int) {
-			a.emitProgress(true, "Открытие файла: "+fileName, stage, pct)
+			a.emitProgress(true, "Opening file: "+fileName, stage, pct)
 		})
 		if err == nil && ext == ".xlsm" {
 			loaded.IsMacroEnabled = true
 		}
 	case ".xls":
-		a.emitProgress(true, "Открытие файла: "+fileName, "Чтение устаревшего формата Excel 97–2003 (.xls)...", 35)
+		a.emitProgress(true, "Opening file: "+fileName, "Reading legacy .xls format...", 35)
 		loaded, err = xlsio.ReadFile(path)
 	case ".ods":
-		a.emitProgress(true, "Открытие файла: "+fileName, "Чтение OpenDocument (.ods)...", 35)
+		a.emitProgress(true, "Opening file: "+fileName, "Reading OpenDocument (.ods)...", 35)
 		loaded, err = odsio.ReadFile(path)
 	case ".csv", ".tsv":
-		a.emitProgress(true, "Открытие файла: "+fileName, "Чтение и автоопределение кодировки...", 30)
+		a.emitProgress(true, "Opening file: "+fileName, "Reading and auto-detecting encoding...", 30)
 		f, openErr := os.Open(path)
 		if openErr != nil {
-			return dto.MutationResponse{}, fmt.Errorf("app: open %q: %w", path, openErr)
+			return nil, nil, fmt.Errorf("app: open %q: %w", path, openErr)
 		}
 		defer func() { _ = f.Close() }()
 		var delim rune
@@ -73,31 +76,47 @@ func (a *App) OpenFile(path string) (dto.MutationResponse, error) {
 			loaded.FilePath = path
 		}
 	case ".mxl":
-		return dto.MutationResponse{}, mxlError()
+		return nil, nil, mxlError()
 	default:
-		return dto.MutationResponse{}, fmt.Errorf("app: unsupported file extension %q", ext)
+		return nil, nil, fmt.Errorf("app: unsupported file extension %q", ext)
 	}
+	if err != nil {
+		return nil, nil, err
+	}
+
+	a.emitProgress(true, "Opening file: "+fileName, "Building dependency graph and recalculating...", 86)
+	eng := dag.NewEngine(nil)
+	loaded.Recalc = eng
+	if markPythonUntrusted(loaded) {
+		// Never run a file's own Python while it is being opened; the user approves it afterwards.
+		funcs.SetAllowLocalPython(false)
+	}
+	eng.RecalcOnOpen(loaded)
+	a.emitProgress(true, "Opening file: "+fileName, "Rendering sheet...", 96)
+	return loaded, eng, nil
+}
+
+// OpenFile loads an .xlsx, .csv, or .tsv file from path and recalculates formulas.
+func (a *App) OpenFile(path string) (resp dto.MutationResponse, err error) {
+	defer a.recoverBinding("OpenFile", &err)
+	loaded, eng, err := a.loadWorkbookFromPath(path)
 	if err != nil {
 		return dto.MutationResponse{}, err
 	}
 
-	a.emitProgress(true, "Открытие файла: "+fileName, "Построение графа и пересчёт формул...", 86)
-	eng := dag.NewEngine(nil)
-	loaded.Recalc = eng
-	eng.RecalcAll(loaded)
-
-	a.emitProgress(true, "Открытие файла: "+fileName, "Отрисовка таблицы...", 96)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.wb = loaded
 	a.engine = eng
 	a.history.Reset()
+	a.syncActiveTabLocked()
 	a.onWorkbookLoadedLocked()
 	return a.mutationRespLocked(a.wb.ActiveSheetID, true), nil
 }
 
 // SaveFile writes the current workbook atomically to path (or its existing FilePath when path is empty).
-func (a *App) SaveFile(path string) (dto.MutationResponse, error) {
+func (a *App) SaveFile(path string) (resp dto.MutationResponse, err error) {
+	defer a.recoverBinding("SaveFile", &err)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -112,8 +131,8 @@ func (a *App) SaveFile(path string) (dto.MutationResponse, error) {
 	if a.ctx != nil {
 		wailsruntime.EventsEmit(a.ctx, "opengrid:progress", ProgressEvent{
 			Active:  true,
-			Title:   "Сохранение файла: " + filepath.Base(target),
-			Detail:  "Запись данных на диск...",
+			Title:   "Saving file: " + filepath.Base(target),
+			Detail:  "Writing data to disk...",
 			Percent: 45,
 		})
 		defer wailsruntime.EventsEmit(a.ctx, "opengrid:progress", ProgressEvent{Active: false, Percent: 100})
@@ -170,20 +189,31 @@ func (a *App) SaveFile(path string) (dto.MutationResponse, error) {
 	if prevPath != target {
 		_ = a.autosave.ClearSnapshot(prevPath)
 	}
+	if prevPath == "" {
+		_ = a.autosave.ClearSnapshot("untitled-" + a.activeTabID)
+	}
 	return a.mutationRespLocked(a.wb.ActiveSheetID, false), nil
 }
 
 // OpenFileDialog opens a native OS file picker and loads the selected spreadsheet.
-func (a *App) OpenFileDialog() (dto.MutationResponse, error) {
-	if a.ctx == nil {
+func (a *App) OpenFileDialog() (resp dto.MutationResponse, err error) {
+	defer a.recoverBinding("OpenFileDialog", &err)
+	return a.openDialogAndLoad(a.OpenFile)
+}
+
+func (a *App) openDialogAndLoad(load func(string) (dto.MutationResponse, error)) (dto.MutationResponse, error) {
+	a.mu.RLock()
+	ctx := a.ctx
+	a.mu.RUnlock()
+	if ctx == nil {
 		return dto.MutationResponse{}, fmt.Errorf("app: desktop runtime not initialized")
 	}
-	selected, err := wailsruntime.OpenFileDialog(a.ctx, wailsruntime.OpenDialogOptions{
+	selected, err := wailsruntime.OpenFileDialog(ctx, wailsruntime.OpenDialogOptions{
 		DefaultDirectory: a.dialogDir(),
-		Title:            "Открыть таблицу",
+		Title:            "Open Spreadsheet",
 		Filters: []wailsruntime.FileFilter{
-			{DisplayName: "Таблицы (*.xlsx, *.xlsm, *.xls, *.ods, *.csv, *.tsv)", Pattern: "*.xlsx;*.xlsm;*.xls;*.ods;*.csv;*.tsv"},
-			{DisplayName: "Книга Excel (*.xlsx, *.xlsm, *.xls)", Pattern: "*.xlsx;*.xlsm;*.xls"},
+			{DisplayName: "Spreadsheets (*.xlsx, *.xlsm, *.xls, *.ods, *.csv, *.tsv)", Pattern: "*.xlsx;*.xlsm;*.xls;*.ods;*.csv;*.tsv"},
+			{DisplayName: "Workbook (*.xlsx, *.xlsm, *.xls)", Pattern: "*.xlsx;*.xlsm;*.xls"},
 			{DisplayName: "OpenDocument (*.ods)", Pattern: "*.ods"},
 			{DisplayName: "CSV / TSV (*.csv, *.tsv)", Pattern: "*.csv;*.tsv"},
 		},
@@ -191,30 +221,36 @@ func (a *App) OpenFileDialog() (dto.MutationResponse, error) {
 	if err != nil || selected == "" {
 		return a.GetWorkbookMetaAsMutation(), err
 	}
-	return a.OpenFile(selected)
+	return load(selected)
 }
 
 // SaveFileDialog opens a native OS save dialog and writes the workbook atomically.
-func (a *App) SaveFileDialog() (dto.MutationResponse, error) {
+func (a *App) SaveFileDialog() (resp dto.MutationResponse, err error) {
+	defer a.recoverBinding("SaveFileDialog", &err)
 	if a.ctx == nil {
 		return dto.MutationResponse{}, fmt.Errorf("app: desktop runtime not initialized")
 	}
-	a.mu.RLock()
-	defaultName := "Untitled.xlsx"
-	if a.wb.FilePath != "" {
-		defaultName = filepath.Base(a.wb.FilePath)
-	}
-	sheetCount := len(a.wb.Sheets)
-	activeName := a.wb.ActiveSheet().Name
-	a.mu.RUnlock()
+	defaultName, sheetCount, activeName := func() (string, int, string) {
+		a.mu.RLock()
+		defer a.mu.RUnlock()
+		name := "Untitled.xlsx"
+		if a.wb.FilePath != "" {
+			name = filepath.Base(a.wb.FilePath)
+		}
+		var actName string
+		if sh := a.wb.ActiveSheet(); sh != nil {
+			actName = sh.Name
+		}
+		return name, len(a.wb.Sheets), actName
+	}()
 
 	selected, err := wailsruntime.SaveFileDialog(a.ctx, wailsruntime.SaveDialogOptions{
 		DefaultDirectory: a.dialogDir(),
-		Title:            "Сохранить таблицу",
+		Title:            "Save Spreadsheet",
 		DefaultFilename:  defaultName,
 		Filters: []wailsruntime.FileFilter{
-			{DisplayName: "Книга Excel (*.xlsx)", Pattern: "*.xlsx"},
-			{DisplayName: "Книга Excel с макросами (*.xlsm)", Pattern: "*.xlsm"},
+			{DisplayName: "Workbook (*.xlsx)", Pattern: "*.xlsx"},
+			{DisplayName: "Macro-Enabled Workbook (*.xlsm)", Pattern: "*.xlsm"},
 			{DisplayName: "OpenDocument (*.ods)", Pattern: "*.ods"},
 			{DisplayName: "CSV UTF-8 (*.csv)", Pattern: "*.csv"},
 			{DisplayName: "TSV UTF-8 (*.tsv)", Pattern: "*.tsv"},
@@ -228,18 +264,18 @@ func (a *App) SaveFileDialog() (dto.MutationResponse, error) {
 	if (ext == ".csv" || ext == ".tsv") && sheetCount > 1 {
 		choice, dlgErr := wailsruntime.MessageDialog(a.ctx, wailsruntime.MessageDialogOptions{
 			Type:  wailsruntime.QuestionDialog,
-			Title: "Экспорт только активного листа",
+			Title: "Export Active Sheet Only",
 			Message: fmt.Sprintf(
-				"Формат %s поддерживает только один лист. Будет экспортирован только активный лист «%s» (остальные %d лист(ов) останутся в текущей книге). Продолжить?",
+				"Format %s supports only one sheet. Only active sheet %q will be exported (%d other sheet(s) remain in the current workbook). Continue?",
 				strings.ToUpper(strings.TrimPrefix(ext, ".")),
 				activeName,
 				sheetCount-1,
 			),
-			Buttons:       []string{"Экспортировать лист", "Отмена"},
-			DefaultButton: "Экспортировать лист",
-			CancelButton:  "Отмена",
+			Buttons:       []string{"Export Sheet", "Cancel"},
+			DefaultButton: "Export Sheet",
+			CancelButton:  "Cancel",
 		})
-		if dlgErr == nil && choice != "Экспортировать лист" && choice != "Yes" && choice != "Да" {
+		if dlgErr == nil && choice != "Export Sheet" && choice != "Yes" {
 			return a.GetWorkbookMetaAsMutation(), nil
 		}
 	}

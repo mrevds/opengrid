@@ -2,18 +2,23 @@ package app
 
 import (
 	"math"
+	"strings"
 
 	"opengrid/internal/app/dto"
 	"opengrid/internal/core/analysis"
 	"opengrid/internal/core/coord"
+	"opengrid/internal/core/formula/ast"
+	"opengrid/internal/core/formula/eval"
 	"opengrid/internal/core/numfmt"
 	"opengrid/internal/core/storage"
 	"opengrid/internal/core/style"
 	"opengrid/internal/core/value"
+	"opengrid/internal/core/workbook"
 )
 
 // GetWorkbookMeta returns document metadata, tabs, and undo/redo availability.
 func (a *App) GetWorkbookMeta() dto.WorkbookMeta {
+	defer a.recoverVoidBinding("GetWorkbookMeta")
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	return a.workbookMetaLocked()
@@ -21,7 +26,8 @@ func (a *App) GetWorkbookMeta() dto.WorkbookMeta {
 
 // GetViewport returns only the populated cells, styles, merges, and non-default axis sizes
 // intersecting req. This keeps Canvas rendering at 60 FPS even on 1M-row sheets.
-func (a *App) GetViewport(req dto.ViewportRequest) (dto.ViewportResponse, error) {
+func (a *App) GetViewport(req dto.ViewportRequest) (resp dto.ViewportResponse, err error) {
+	defer a.recoverBinding("GetViewport", &err)
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 
@@ -75,6 +81,10 @@ func (a *App) GetViewport(req dto.ViewportRequest) (dto.ViewportResponse, error)
 		return false
 	}
 
+	if sh.BigData != nil {
+		return a.bigDataViewportLocked(sh, rects), nil
+	}
+
 	cells := make([]dto.CellDTO, 0, 128)
 	styles := make(map[uint32]style.Style)
 	cfOverlays := make(map[coord.CellRef]analysis.CFOverlay)
@@ -117,28 +127,56 @@ func (a *App) GetViewport(req dto.ViewportRequest) (dto.ViewportResponse, error)
 					Values: analysis.EvaluateSparkline(sh, sp),
 				}
 			}
-			displayStr, numColor := numfmt.FormatWithColor(v, fmtCode)
-			if numColor != "" {
+			fc := numfmt.FormatDetailed(v, fmtCode)
+			if fc.Color != "" {
 				if cfPtr == nil {
-					cfPtr = &analysis.CFOverlay{TextColor: numColor}
+					cfPtr = &analysis.CFOverlay{TextColor: fc.Color}
 				} else if cfPtr.TextColor == "" {
-					cfPtr.TextColor = numColor
+					cfPtr.TextColor = fc.Color
 				}
 			}
-			cells = append(cells, dto.CellDTO{
-				Row:         ref.Row,
-				Col:         ref.Col,
-				Display:     displayStr,
-				Raw:         rawFormula,
-				Kind:        uint8(v.Kind),
-				StyleID:     sid,
-				Formula:     rec.FormulaID != 0,
-				Comment:     sh.Comments[ref],
-				Hyperlink:   sh.Hyperlinks[ref],
-				CF:          cfPtr,
-				Sparkline:   spDTO,
-				HasDropdown: len(analysis.DropdownOptionsForCell(a.wb, sh.ID, valRules, ref)) > 0,
-			})
+			var errHint string
+			if v.Kind == value.KindError {
+				errHint = eval.ExplainError(a.wb, sh.ID, ref, rawFormula, v.Err)
+			}
+			displayRaw := rawFormula
+			if a.settings.R1C1 && strings.HasPrefix(displayRaw, "=") {
+				displayRaw = ast.FormulaA1ToR1C1(displayRaw, ref)
+			}
+			cellDTO := dto.CellDTO{
+				Row:              ref.Row,
+				Col:              ref.Col,
+				Display:          fc.Text,
+				Raw:              displayRaw,
+				Kind:             uint8(v.Kind),
+				StyleID:          sid,
+				Formula:          rec.FormulaID != 0,
+				Comment:          sh.Comments[ref],
+				Hyperlink:        sh.Hyperlinks[ref],
+				CF:               cfPtr,
+				Sparkline:        spDTO,
+				HasDropdown:      len(analysis.DropdownOptionsForCell(a.wb, sh.ID, valRules, ref)) > 0,
+				ErrorExplanation: errHint,
+				PadLeft:          fc.PadLeft,
+				PadRight:         fc.PadRight,
+			}
+			applyThreadDTO(&cellDTO, sh.Threads[ref])
+			if len(sh.RichTexts) > 0 {
+				if runs := sh.RichTextAt(ref, fc.Text); runs != nil {
+					cellDTO.Rich = make([]dto.RichRunDTO, len(runs))
+					for i, run := range runs {
+						cellDTO.Rich[i] = dto.RichRunDTO{Text: run.Text, Font: run.Font}
+					}
+				}
+			}
+			if fc.HasSplit {
+				cellDTO.AccountingLeft = fc.Left
+				cellDTO.AccountingRight = fc.Right
+				if fc.FillChar != " " {
+					cellDTO.AccountingFill = fc.FillChar
+				}
+			}
+			cells = append(cells, cellDTO)
 			return true
 		})
 	}
@@ -161,19 +199,33 @@ func (a *App) GetViewport(req dto.ViewportRequest) (dto.ViewportResponse, error)
 					}
 					seenCells[ref] = struct{}{}
 					styles[sid] = a.wb.Styles.Get(sid)
-					cells = append(cells, dto.CellDTO{Row: row, Col: col, StyleID: sid,
-						Comment: sh.Comments[ref], Hyperlink: sh.Hyperlinks[ref]})
+					lineCell := dto.CellDTO{Row: row, Col: col, StyleID: sid,
+						Comment: sh.Comments[ref], Hyperlink: sh.Hyperlinks[ref]}
+					applyThreadDTO(&lineCell, sh.Threads[ref])
+					cells = append(cells, lineCell)
 				}
 			}
 		}
 	}
 
-	// Include empty cells carrying comments or sparklines inside the viewport or frozen strips.
+	// Include empty cells carrying comments, threads, or sparklines inside the viewport or frozen strips.
 	for ref, cm := range sh.Comments {
 		if inAnyRect(ref) {
 			if _, ok := seenCells[ref]; !ok {
 				seenCells[ref] = struct{}{}
-				cells = append(cells, dto.CellDTO{Row: ref.Row, Col: ref.Col, Comment: cm})
+				emptyCell := dto.CellDTO{Row: ref.Row, Col: ref.Col, Comment: cm}
+				applyThreadDTO(&emptyCell, sh.Threads[ref])
+				cells = append(cells, emptyCell)
+			}
+		}
+	}
+	for ref, tc := range sh.Threads {
+		if inAnyRect(ref) {
+			if _, ok := seenCells[ref]; !ok {
+				seenCells[ref] = struct{}{}
+				emptyCell := dto.CellDTO{Row: ref.Row, Col: ref.Col}
+				applyThreadDTO(&emptyCell, tc)
+				cells = append(cells, emptyCell)
 			}
 		}
 	}
@@ -264,7 +316,8 @@ func (a *App) GetViewport(req dto.ViewportRequest) (dto.ViewportResponse, error)
 }
 
 // GetCellRaw returns the editable raw text (formula or value) for the Formula Bar / inline editor.
-func (a *App) GetCellRaw(sheetID string, row, col int32) (string, error) {
+func (a *App) GetCellRaw(sheetID string, row, col int32) (res string, err error) {
+	defer a.recoverBinding("GetCellRaw", &err)
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 
@@ -272,11 +325,25 @@ func (a *App) GetCellRaw(sheetID string, row, col int32) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return sh.RawInputAt(coord.CellRef{Row: row, Col: col}), nil
+	if sh.BigData != nil {
+		if col < 0 || int(col) >= len(sh.BigData.Columns) || row < 0 {
+			return "", nil
+		}
+		if row == 0 {
+			return sh.BigData.Columns[col].Name, nil
+		}
+		return sh.BigData.VisibleValueAt(int64(row-1), int(col)).DisplayString(), nil
+	}
+	raw := sh.RawInputAt(coord.CellRef{Row: row, Col: col})
+	if a.settings.R1C1 && strings.HasPrefix(raw, "=") {
+		return ast.FormulaA1ToR1C1(raw, coord.CellRef{Row: row, Col: col}), nil
+	}
+	return raw, nil
 }
 
 // GetSelectionStats computes Count/Sum/Average/Min/Max over the selected range for the status bar.
-func (a *App) GetSelectionStats(sheetID string, r1, c1, r2, c2 int32) (dto.SelectionStats, error) {
+func (a *App) GetSelectionStats(sheetID string, r1, c1, r2, c2 int32) (res dto.SelectionStats, err error) {
+	defer a.recoverBinding("GetSelectionStats", &err)
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 
@@ -328,4 +395,76 @@ func clampInt32(v, lo, hi int32) int32 {
 		return hi
 	}
 	return v
+}
+
+func (a *App) bigDataViewportLocked(sh *workbook.Sheet, rects []coord.RangeRef) dto.ViewportResponse {
+	tbl := sh.BigData
+	cols := len(tbl.Columns)
+	visRows := tbl.VisibleRowCount()
+	maxDataRow := min(visRows, int64(coord.MaxRows-1))
+
+	hdrStyle := style.Style{Font: style.Font{Bold: true}, FillColor: "#F1F5F9"}
+	styles := map[uint32]style.Style{1: hdrStyle}
+	cells := make([]dto.CellDTO, 0, 256)
+	seen := make(map[coord.CellRef]struct{})
+
+	for _, r := range rects {
+		if int64(r.Start.Row) > maxDataRow || cols == 0 {
+			continue
+		}
+		rEnd := min(int64(r.End.Row), maxDataRow)
+		cEnd := min(int(r.End.Col), cols-1)
+		for row := int64(r.Start.Row); row <= rEnd; row++ {
+			for col := int(r.Start.Col); col <= cEnd; col++ {
+				if col < 0 {
+					continue
+				}
+				ref := coord.CellRef{Row: int32(row), Col: int32(col)}
+				if _, dup := seen[ref]; dup {
+					continue
+				}
+				seen[ref] = struct{}{}
+				if row == 0 {
+					cells = append(cells, dto.CellDTO{
+						Row:     0,
+						Col:     int32(col),
+						Display: tbl.Columns[col].Name,
+						Kind:    uint8(value.KindString),
+						StyleID: 1,
+					})
+					continue
+				}
+				v := tbl.VisibleValueAt(row-1, col)
+				if v.IsEmpty() {
+					continue
+				}
+				fc := numfmt.FormatDetailed(v, "")
+				cells = append(cells, dto.CellDTO{
+					Row:     int32(row),
+					Col:     int32(col),
+					Display: fc.Text,
+					Kind:    uint8(v.Kind),
+				})
+			}
+		}
+	}
+
+	var usedEndCol int32
+	if cols > 0 {
+		usedEndCol = int32(cols - 1)
+	}
+	return dto.ViewportResponse{
+		SheetID:    sh.ID,
+		Revision:   sh.Revision,
+		Cells:      cells,
+		Styles:     styles,
+		ColWidths:  make(map[int32]float64),
+		RowHeights: make(map[int32]float64),
+		Merges:     []dto.MergeDTO{},
+		Protected:  true,
+		FreezeRows: max(1, sh.Freeze.Rows),
+		FreezeCols: sh.Freeze.Cols,
+		UsedEndRow: int32(maxDataRow),
+		UsedEndCol: usedEndCol,
+	}
 }

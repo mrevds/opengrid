@@ -28,7 +28,7 @@ main() {
       --version) want="${2:-}"; shift 2 ;;
       --version=*) want="${1#*=}"; shift ;;
       -h|--help) sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-      *) die "неизвестный параметр: $1" ;;
+      *) die "unknown option: $1" ;;
     esac
   done
   if [ -f "${MANIFEST}" ]; then
@@ -41,19 +41,19 @@ main() {
     latest="$(curl -fsSL --proto '=https' -H 'Accept: application/vnd.github+json' \
       "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null \
       | grep -m1 '"tag_name"' | sed -E 's/.*"tag_name"[[:space:]]*:[[:space:]]*"v?([^"]+)".*/\1/')" \
-      || die "нет связи с GitHub"
-    [ -n "${latest}" ] || die "не удалось узнать последнюю версию"
+      || die "cannot reach GitHub"
+    [ -n "${latest}" ] || die "could not determine latest version"
   fi
 
   if [ -z "${want}" ] && [ -n "${current}" ] && ! newer "${latest}" "${current}"; then
-    say "Установлена последняя версия: ${current}"
+    say "Already on the latest version: ${current}"
     exit 0
   fi
   if [ "${check}" = 1 ]; then
-    say "Доступна версия ${latest} (установлена ${current:-неизвестно}). Обновить: opengrid-update"
+    say "Update available: ${latest} (installed: ${current:-unknown}). Run: opengrid-update"
     exit 0
   fi
-  say "Обновляю OpenGrid ${current:-?} → ${latest}"
+  say "Updating OpenGrid ${current:-?} → ${latest}"
   local args=(--version "${latest}")
   [ "${mode}" = system ] && args+=(--system)
   curl -fsSL --proto '=https' "${INSTALLER}" | bash -s -- "${args[@]}"

@@ -3,11 +3,12 @@
 #   VERSION=1.2.3 bash packaging/build_release.sh
 # macOS: universal OpenGrid.app as .zip and .dmg
 # Linux: .tar.gz (and .deb/.rpm when nfpm is installed); GOARCH picks the architecture
-# Windows (Git Bash): .zip with opengrid.exe
+# Windows (Git Bash): .zip with opengrid.exe (and .msi when wix is installed)
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${VERSION:-0.1.0}"
+GIT_TAG="$(git -C "${ROOT_DIR}" describe --tags --abbrev=0 2>/dev/null || true)"
+VERSION="${VERSION:-${GIT_TAG:-0.0.0}}"
 VERSION="${VERSION#v}"
 DIST="${ROOT_DIR}/dist"
 LDFLAGS="-s -w -X opengrid/internal/app.appVersion=${VERSION}"
@@ -67,6 +68,12 @@ case "$(uname -s)" in
     echo "${VERSION}" > "${STAGE}/OpenGrid/VERSION"
     rm -f "${DIST}/${NAME}.zip"
     (cd "${STAGE}" && powershell.exe -NoProfile -Command "Compress-Archive -Path OpenGrid -DestinationPath '$(cygpath -w "${DIST}/${NAME}.zip")'")
+    if command -v wix >/dev/null 2>&1; then
+      rm -f "${DIST}/${NAME}.msi"
+      (cd "${ROOT_DIR}" && wix build -arch x64 packaging/windows/opengrid.wxs -d "Version=${VERSION%%-*}" -o "$(cygpath -w "${DIST}/${NAME}.msi")")
+    else
+      echo "wix not found: .msi skipped (dotnet tool install --global wix --version 5.*)"
+    fi
     ;;
   *)
     echo "unsupported OS: $(uname -s)" >&2

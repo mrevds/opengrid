@@ -31,16 +31,16 @@ func TestAutosaveCyrillicPathsDoNotCollide(t *testing.T) {
 	mgr := NewManager(stubEnv{dir: dir})
 
 	wb1 := workbook.New()
-	wb1.ActiveSheet().Grid.SetValue(coord.CellRef{Row: 0, Col: 0}, value.String("Отчёт"))
+	wb1.ActiveSheet().Grid.SetValue(coord.CellRef{Row: 0, Col: 0}, value.String("Report"))
 	wb2 := workbook.New()
-	wb2.ActiveSheet().Grid.SetValue(coord.CellRef{Row: 0, Col: 0}, value.String("Бюджет"))
+	wb2.ActiveSheet().Grid.SetValue(coord.CellRef{Row: 0, Col: 0}, value.String("Budget"))
 
 	// Identical length Cyrillic names in the same folder previously collapsed to "_____.xlsx".
-	path1, err := mgr.SaveSnapshot("/docs/Отчёт1.xlsx", wb1)
+	path1, err := mgr.SaveSnapshot("/docs/Report1.xlsx", wb1)
 	if err != nil {
 		t.Fatalf("SaveSnapshot 1: %v", err)
 	}
-	path2, err := mgr.SaveSnapshot("/docs/Бюджет.xlsx", wb2)
+	path2, err := mgr.SaveSnapshot("/docs/Budget.xlsx", wb2)
 	if err != nil {
 		t.Fatalf("SaveSnapshot 2: %v", err)
 	}

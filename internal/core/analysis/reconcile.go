@@ -5,37 +5,39 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"opengrid/internal/core/coord"
 	"opengrid/internal/core/value"
 	"opengrid/internal/core/workbook"
 )
 
-// ReconcileStatus classifies each row of a two-table reconciliation report ("Акт сверки").
+// ReconcileStatus classifies each row of a two-table reconciliation report.
 type ReconcileStatus string
 
 // Reconciliation row statuses shown in the report.
 const (
-	ReconcileMatch     ReconcileStatus = "Совпало"
-	ReconcileDiff      ReconcileStatus = "Расхождение в сумме"
-	ReconcileLeftOnly  ReconcileStatus = "Только слева"
-	ReconcileRightOnly ReconcileStatus = "Только справа"
+	ReconcileMatch     ReconcileStatus = "Matched"
+	ReconcileDiff      ReconcileStatus = "Amount mismatch"
+	ReconcileLeftOnly  ReconcileStatus = "Left only"
+	ReconcileRightOnly ReconcileStatus = "Right only"
 )
 
 // ReconcileSpec configures a reconciliation between two sheets (row 0 is assumed to be headers).
 type ReconcileSpec struct {
 	LeftSheetID    string  `json:"leftSheetId"`
 	RightSheetID   string  `json:"rightSheetId"`
-	LeftKeyCol     int32   `json:"leftKeyCol"`     // Primary key column (e.g. ИНН or Номер документа); -1 if matching only by Name
+	LeftKeyCol     int32   `json:"leftKeyCol"`     // Primary key column (e.g. ID or document number); -1 if matching only by Name
 	RightKeyCol    int32   `json:"rightKeyCol"`    // Primary key column on right sheet; -1 if matching only by Name
-	LeftDocCol     int32   `json:"leftDocCol"`     // Optional secondary key (e.g. Номер документа); -1 = unused
+	LeftDocCol     int32   `json:"leftDocCol"`     // Optional secondary key (e.g. document number); -1 = unused
 	RightDocCol    int32   `json:"rightDocCol"`    // Optional secondary key on right sheet; -1 = unused
-	LeftNameCol    int32   `json:"leftNameCol"`    // Optional counterparty name column for fuzzy match; -1 = unused
-	RightNameCol   int32   `json:"rightNameCol"`   // Optional counterparty name column on right sheet; -1 = unused
+	LeftNameCol    int32   `json:"leftNameCol"`    // Optional name column for fuzzy match; -1 = unused
+	RightNameCol   int32   `json:"rightNameCol"`   // Optional name column on right sheet; -1 = unused
 	LeftAmountCol  int32   `json:"leftAmountCol"`  // Required numeric amount column
 	RightAmountCol int32   `json:"rightAmountCol"` // Required numeric amount column
 	FuzzyThreshold float64 `json:"fuzzyThreshold"` // 0..1 (default 0.80)
-	Tolerance      float64 `json:"tolerance"`      // Max |diff| still treated as matched (default 0.01)
+	Tolerance      float64 `json:"tolerance"`      // Max |diff| still treated as matched (< 0 defaults to 0.01)
 }
 
 // ReconcileRow is one line in the generated reconciliation report.
@@ -55,7 +57,7 @@ type ReconcileRow struct {
 	RightRowNum int32           `json:"rightRowNum"`
 }
 
-// ReconcileResult holds summary metrics and all classified rows of an "Акт сверки".
+// ReconcileResult holds summary metrics and all classified rows of a reconciliation report.
 type ReconcileResult struct {
 	LeftSheetName  string         `json:"leftSheetName"`
 	RightSheetName string         `json:"rightSheetName"`
@@ -84,14 +86,80 @@ type recRecord struct {
 func normKeyToken(s string) string {
 	s = strings.TrimSpace(strings.ToLower(s))
 	s = strings.ReplaceAll(s, "№", "")
+	s = strings.ReplaceAll(s, "#", "")
 	s = strings.ReplaceAll(s, " ", "")
 	return s
+}
+
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func parseReconcileAmount(raw string) (float64, bool) {
+	s := strings.TrimSpace(raw)
+	s = strings.ReplaceAll(s, " ", "")
+	s = strings.ReplaceAll(s, "\u00a0", "")
+	if s == "" {
+		return 0, false
+	}
+	hasComma := strings.Contains(s, ",")
+	hasDot := strings.Contains(s, ".")
+	switch {
+	case hasComma && hasDot:
+		if strings.LastIndexByte(s, '.') > strings.LastIndexByte(s, ',') {
+			s = strings.ReplaceAll(s, ",", "")
+		} else {
+			s = strings.ReplaceAll(s, ".", "")
+			s = strings.ReplaceAll(s, ",", ".")
+		}
+	case hasComma:
+		if strings.Count(s, ",") == 1 {
+			idx := strings.IndexByte(s, ',')
+			frac := s[idx+1:]
+			if (len(frac) == 1 || len(frac) == 2) && isAllDigits(frac) {
+				s = s[:idx] + "." + frac
+			} else {
+				s = strings.ReplaceAll(s, ",", "")
+			}
+		} else {
+			s = strings.ReplaceAll(s, ",", "")
+		}
+	}
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, false
+	}
+	return f, true
+}
+
+func isTotalsLabel(s string) bool {
+	s = strings.ToLower(strings.TrimSpace(s))
+	for _, prefix := range []string{"grand total", "subtotal", "total", "итого"} {
+		if s == prefix {
+			return true
+		}
+		if strings.HasPrefix(s, prefix) {
+			r, _ := utf8.DecodeRuneInString(s[len(prefix):])
+			if unicode.IsSpace(r) || unicode.IsPunct(r) || unicode.IsSymbol(r) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func readReconcileRecords(sh *workbook.Sheet, keyCol, docCol, nameCol, amtCol int32) ([]recRecord, error) {
 	b, ok := sh.Grid.UsedBounds()
 	if !ok || b.End.Row <= b.Start.Row {
-		return nil, fmt.Errorf("лист «%s» не содержит строк данных для сверки", sh.Name)
+		return nil, fmt.Errorf("sheet %q has no data rows to reconcile", sh.Name)
 	}
 	var out []recRecord
 	for r := b.Start.Row + 1; r <= b.End.Row; r++ {
@@ -110,17 +178,15 @@ func readReconcileRecords(sh *workbook.Sheet, keyCol, docCol, nameCol, amtCol in
 		if amtVal.Kind == value.KindNumber {
 			amt = amtVal.Num
 			hasAmt = true
-		} else if s := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(amtVal.DisplayString(), " ", ""), ",", ".")); s != "" {
-			if f, err := strconv.ParseFloat(s, 64); err == nil {
-				amt = f
-				hasAmt = true
-			}
+		} else if f, ok := parseReconcileAmount(amtVal.DisplayString()); ok {
+			amt = f
+			hasAmt = true
 		}
-		// Skip completely blank or summary "Итого" rows.
+		// Skip completely blank or summary total rows.
 		if key == "" && doc == "" && name == "" && !hasAmt {
 			continue
 		}
-		if strings.HasPrefix(strings.ToLower(key), "итого") || strings.HasPrefix(strings.ToLower(name), "итого") {
+		if isTotalsLabel(key) || isTotalsLabel(name) {
 			continue
 		}
 		out = append(out, recRecord{
@@ -142,25 +208,22 @@ func readReconcileRecords(sh *workbook.Sheet, keyCol, docCol, nameCol, amtCol in
 func ReconcileTables(wb *workbook.Workbook, spec ReconcileSpec) (ReconcileResult, error) {
 	leftSh, err := wb.SheetByID(spec.LeftSheetID)
 	if err != nil {
-		return ReconcileResult{}, fmt.Errorf("левый лист не найден: %w", err)
+		return ReconcileResult{}, fmt.Errorf("left sheet not found: %w", err)
 	}
 	rightSh, err := wb.SheetByID(spec.RightSheetID)
 	if err != nil {
-		return ReconcileResult{}, fmt.Errorf("правый лист не найден: %w", err)
+		return ReconcileResult{}, fmt.Errorf("right sheet not found: %w", err)
 	}
 	if spec.LeftAmountCol < 0 || spec.RightAmountCol < 0 {
-		return ReconcileResult{}, fmt.Errorf("укажите столбец суммы для обеих таблиц")
+		return ReconcileResult{}, fmt.Errorf("specify an amount column for both tables")
 	}
 	if (spec.LeftKeyCol < 0 || spec.RightKeyCol < 0) && (spec.LeftNameCol < 0 || spec.RightNameCol < 0) {
-		return ReconcileResult{}, fmt.Errorf("укажите хотя бы один столбец ключа (ИНН / номер документа) или контрагента")
+		return ReconcileResult{}, fmt.Errorf("specify at least one key column or name column")
 	}
 	if spec.FuzzyThreshold <= 0 || spec.FuzzyThreshold > 1 {
 		spec.FuzzyThreshold = 0.80
 	}
 	if spec.Tolerance < 0 {
-		spec.Tolerance = 0
-	}
-	if spec.Tolerance == 0 {
 		spec.Tolerance = 0.01
 	}
 

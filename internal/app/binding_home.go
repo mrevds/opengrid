@@ -15,7 +15,7 @@ import (
 	"opengrid/internal/core/workbook"
 )
 
-// Bindings behind the Home ("Главная") ribbon tab: insert/delete cells with shift, merge variants,
+// Bindings behind the Home ribbon tab: insert/delete cells with shift, merge variants,
 // clear variants, Go To Special, cell style gallery, fill up/left, AutoSum variants, paste formats.
 
 func rangeOf(r1, c1, r2, c2 int32) coord.RangeRef {
@@ -32,7 +32,7 @@ func (a *App) ShiftCells(sheetID string, r1, c1, r2, c2 int32, direction string)
 	}
 	rg := rangeOf(r1, c1, r2, c2)
 	if !rg.Valid() {
-		return dto.MutationResponse{}, fmt.Errorf("неверный диапазон %s", rg)
+		return dto.MutationResponse{}, fmt.Errorf("invalid range %s", rg)
 	}
 	cs, err := a.history.Execute(a.wb, &command.ShiftCellsCommand{
 		SheetID:   sheetID,
@@ -76,7 +76,7 @@ func (a *App) MergeCells(sheetID string, r1, c1, r2, c2 int32, mode string) (dto
 	case "unmerge":
 		cmd = &command.MergeCellsCommand{SheetID: sheetID, Range: rg, Mode: command.MergeNone}
 	default:
-		return dto.MutationResponse{}, fmt.Errorf("неизвестный режим объединения %q", mode)
+		return dto.MutationResponse{}, fmt.Errorf("unknown merge mode %q", mode)
 	}
 	cs, err := a.history.Execute(a.wb, cmd)
 	if err != nil {
@@ -120,11 +120,14 @@ func (a *App) ClearRangeMode(sheetID string, r1, c1, r2, c2 int32, mode string) 
 	case "links":
 		cmd = &command.ClearNotesCommand{SheetID: sheetID, Range: rg, Hyperlinks: true}
 	default:
-		return dto.MutationResponse{}, fmt.Errorf("неизвестный режим очистки %q", mode)
+		return dto.MutationResponse{}, fmt.Errorf("unknown clear mode %q", mode)
 	}
 	cs, err := a.history.Execute(a.wb, cmd)
 	if err != nil {
 		return dto.MutationResponse{}, err
+	}
+	if mode == "all" || mode == "contents" {
+		a.recordClearRangeLocked(r1, c1, r2, c2)
 	}
 	return a.mutationRespLocked(cs.SheetID, true), nil
 }
@@ -184,7 +187,7 @@ func (a *App) SelectSpecial(sheetID string, r1, c1, r2, c2 int32, kind string) (
 	}
 
 	if rg.Area() > 5_000_000 {
-		return nil, fmt.Errorf("слишком большой диапазон для выделения группы ячеек")
+		return nil, fmt.Errorf("range too large for Go To Special")
 	}
 	for r := rg.Start.Row; r <= rg.End.Row; r++ {
 		if kind == "visible" && sh.RowMeta[r].EffectiveHidden() {
@@ -244,7 +247,7 @@ func selectSpecialMatcher(sh *workbook.Sheet, kind string) (func(coord.CellRef) 
 	case "comments", "conditional", "validation", "visible", "rowDiffs", "colDiffs":
 		return func(coord.CellRef) bool { return false }, nil
 	default:
-		return nil, fmt.Errorf("неизвестный тип выделения %q", kind)
+		return nil, fmt.Errorf("unknown special selection kind %q", kind)
 	}
 }
 
@@ -375,11 +378,11 @@ func cellStylePreset(name string) (func(style.Style) style.Style, error) {
 	case "comma":
 		return func(s style.Style) style.Style { s.NumFmt = "#,##0.00"; return s }, nil
 	case "currency":
-		return func(s style.Style) style.Style { s.NumFmt = `#,##0.00 "₽"`; return s }, nil
+		return func(s style.Style) style.Style { s.NumFmt = "$#,##0.00"; return s }, nil
 	case "percent":
 		return func(s style.Style) style.Style { s.NumFmt = "0%"; return s }, nil
 	default:
-		return nil, fmt.Errorf("неизвестный стиль ячейки %q", name)
+		return nil, fmt.Errorf("unknown cell style %q", name)
 	}
 }
 
@@ -391,7 +394,7 @@ func (a *App) ApplyCellStyle(sheetID string, r1, c1, r2, c2 int32, name string) 
 	if err := a.checkRangeEditableLocked(sheetID, rg); err != nil {
 		return dto.MutationResponse{}, err
 	}
-	patch, err := cellStylePreset(name)
+	patch, err := a.resolveCellStylePatchLocked(name)
 	if err != nil {
 		return dto.MutationResponse{}, err
 	}
@@ -435,7 +438,7 @@ func (a *App) AutoSumFunc(sheetID string, row, col int32, fn string) (dto.Mutati
 	switch fn {
 	case "SUM", "AVERAGE", "COUNT", "MAX", "MIN":
 	default:
-		return dto.MutationResponse{}, fmt.Errorf("неизвестная функция автосуммы %q", fn)
+		return dto.MutationResponse{}, fmt.Errorf("unknown AutoSum function %q", fn)
 	}
 	a.mu.RLock()
 	sh, err := a.wb.SheetByID(sheetID)
@@ -503,7 +506,7 @@ func (a *App) PasteFromRange(srcSheetID string, r1, c1, r2, c2 int32, dstSheetID
 		}
 		cmd = &command.BatchCommand{Name: "Paste Column Widths", Commands: cmds}
 	default:
-		return dto.MutationResponse{}, fmt.Errorf("неизвестный режим вставки %q", mode)
+		return dto.MutationResponse{}, fmt.Errorf("unknown insert mode %q", mode)
 	}
 	cs, err := a.history.Execute(a.wb, cmd)
 	if err != nil {
@@ -516,7 +519,7 @@ func (a *App) PasteFromRange(srcSheetID string, r1, c1, r2, c2 int32, dstSheetID
 // creating a million undo sub-steps.
 const maxHideSpan = 100_000
 
-// SetRowsHidden hides or shows rows r1..r2 as one undo step ("Формат → Скрыть или отобразить").
+// SetRowsHidden hides or shows rows r1..r2 as one undo step ("Format -> Hide & Unhide").
 func (a *App) SetRowsHidden(sheetID string, r1, r2 int32, hidden bool) (dto.MutationResponse, error) {
 	return a.setSpanHidden(sheetID, r1, r2, hidden, false)
 }

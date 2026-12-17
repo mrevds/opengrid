@@ -9,23 +9,19 @@ export interface StatItem {
 }
 
 /** Status bar aggregates of the selection, like Excel: average, count, min, max, sum. */
-export function statItems(s: SelectionStats, locale: "en" | "ru"): StatItem[] {
+export function statItems(s: SelectionStats): StatItem[] {
   if (s.count === 0) return [];
-  const loc = locale === "ru" ? "ru-RU" : "en-US";
-  const show = (n: number): string => n.toLocaleString(loc, { minimumFractionDigits: 0, maximumFractionDigits: 2 });
-  const exact = (n: number): string => {
-    const t = String(Number(n.toPrecision(15)));
-    return locale === "ru" ? t.replace(".", ",") : t;
-  };
+  const show = (n: number): string => n.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  const exact = (n: number): string => String(Number(n.toPrecision(15)));
   if (s.numCount === 0) {
-    return [{ label: "Количество", shown: String(s.count), copy: String(s.count) }];
+    return [{ label: "Count", shown: String(s.count), copy: String(s.count) }];
   }
   return [
-    { label: "Среднее", shown: show(s.average), copy: exact(s.average) },
-    { label: "Количество", shown: String(s.count), copy: String(s.count) },
-    { label: "Минимум", shown: show(s.min), copy: exact(s.min) },
-    { label: "Максимум", shown: show(s.max), copy: exact(s.max) },
-    { label: "Сумма", shown: show(s.sum), copy: exact(s.sum) }
+    { label: "Average", shown: show(s.average), copy: exact(s.average) },
+    { label: "Count", shown: String(s.count), copy: String(s.count) },
+    { label: "Min", shown: show(s.min), copy: exact(s.min) },
+    { label: "Max", shown: show(s.max), copy: exact(s.max) },
+    { label: "Sum", shown: show(s.sum), copy: exact(s.sum) }
   ];
 }
 
@@ -36,7 +32,7 @@ export function renderStatItems(host: HTMLElement, items: StatItem[], onCopy: (t
     const b = document.createElement("button");
     b.type = "button";
     b.className = "og-stat";
-    b.title = `Скопировать: ${it.copy}`;
+    b.title = `Copy: ${it.copy}`;
     const l = document.createElement("span");
     l.className = "og-stat-label";
     l.textContent = `${it.label}: `;

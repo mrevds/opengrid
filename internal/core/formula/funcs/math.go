@@ -265,7 +265,17 @@ func fnPower(_ Context, args []Arg) value.Value {
 	if e2 != value.ErrNone {
 		return value.Error(e2)
 	}
-	return value.Number(math.Pow(base, exp))
+	if base == 0 && exp == 0 {
+		return value.Error(value.ErrNum)
+	}
+	if base == 0 && exp < 0 {
+		return value.Error(value.ErrDiv0)
+	}
+	r := math.Pow(base, exp)
+	if math.IsNaN(r) || math.IsInf(r, 0) {
+		return value.Error(value.ErrNum)
+	}
+	return value.Number(r)
 }
 
 func fnLn(_ Context, args []Arg) value.Value {

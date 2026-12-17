@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -79,6 +80,11 @@ func (a *App) GetCurrentRegion(sheetID string, row, col int32) (dto.MergeDTO, er
 	if err != nil {
 		return dto.MergeDTO{}, err
 	}
+	return currentRegionOf(sh, row, col), nil
+}
+
+// currentRegionOf expands (row, col) to its contiguous data block (caller holds the lock).
+func currentRegionOf(sh *workbook.Sheet, row, col int32) dto.MergeDTO {
 	hasData := func(r, c int32) bool {
 		if r < 0 || r >= coord.MaxRows || c < 0 || c >= coord.MaxCols {
 			return false
@@ -88,9 +94,10 @@ func (a *App) GetCurrentRegion(sheetID string, row, col int32) (dto.MergeDTO, er
 	}
 	if !hasData(row, col) {
 		if b, ok := sh.Grid.UsedBounds(); ok {
-			return dto.MergeDTO{R1: b.Start.Row, C1: b.Start.Col, R2: b.End.Row, C2: b.End.Col}, nil
+			return dto.MergeDTO{R1: b.Start.Row, C1: b.Start.Col, R2: b.End.Row, C2: b.End.Col}
 		}
-		return dto.MergeDTO{R1: 0, C1: 0, R2: 99, C2: 25}, nil
+		// Nothing anywhere on the sheet: just the cell itself, like Excel (no invented 100x26 block).
+		return dto.MergeDTO{R1: row, C1: col, R2: row, C2: col}
 	}
 
 	r1, r2, c1, c2 := row, row, col, col
@@ -98,7 +105,7 @@ func (a *App) GetCurrentRegion(sheetID string, row, col int32) (dto.MergeDTO, er
 	for expanded {
 		expanded = false
 		if r1 > 0 {
-			for c := c1; c <= c2; c++ {
+			for c := max(c1-1, 0); c <= c2+1; c++ {
 				if hasData(r1-1, c) {
 					r1--
 					expanded = true
@@ -107,7 +114,7 @@ func (a *App) GetCurrentRegion(sheetID string, row, col int32) (dto.MergeDTO, er
 			}
 		}
 		if r2 < coord.MaxRows-1 {
-			for c := c1; c <= c2; c++ {
+			for c := max(c1-1, 0); c <= c2+1; c++ {
 				if hasData(r2+1, c) {
 					r2++
 					expanded = true
@@ -116,7 +123,7 @@ func (a *App) GetCurrentRegion(sheetID string, row, col int32) (dto.MergeDTO, er
 			}
 		}
 		if c1 > 0 {
-			for r := r1; r <= r2; r++ {
+			for r := max(r1-1, 0); r <= r2+1; r++ {
 				if hasData(r, c1-1) {
 					c1--
 					expanded = true
@@ -125,7 +132,7 @@ func (a *App) GetCurrentRegion(sheetID string, row, col int32) (dto.MergeDTO, er
 			}
 		}
 		if c2 < coord.MaxCols-1 {
-			for r := r1; r <= r2; r++ {
+			for r := max(r1-1, 0); r <= r2+1; r++ {
 				if hasData(r, c2+1) {
 					c2++
 					expanded = true
@@ -134,7 +141,7 @@ func (a *App) GetCurrentRegion(sheetID string, row, col int32) (dto.MergeDTO, er
 			}
 		}
 	}
-	return dto.MergeDTO{R1: r1, C1: c1, R2: r2, C2: c2}, nil
+	return dto.MergeDTO{R1: r1, C1: c1, R2: r2, C2: c2}
 }
 
 // RemoveDuplicates deduplicates rows inside (r1,c1)-(r2,c2) and returns the count removed.
@@ -157,6 +164,54 @@ func (a *App) TextToColumns(sheetID string, r1, c1, r2, c2 int32, delimiter stri
 	}
 	rg := coord.RangeRef{Start: coord.CellRef{Row: r1, Col: c1}, End: coord.CellRef{Row: r2, Col: c2}}
 	return analysis.TextToColumns(a.wb, a.history, sheetID, rg, delimiter)
+}
+
+// TextToColumnsRequest is the full Convert Text to Columns request.
+type TextToColumnsRequest struct {
+	Delimiters  string `json:"delimiters"`
+	Consecutive bool   `json:"consecutive"`
+	Qualifier   string `json:"qualifier"`
+	Overwrite   bool   `json:"overwrite"`
+}
+
+// TextToColumnsEx splits with Excel wizard options (multiple delimiters, qualifier, overwrite).
+func (a *App) TextToColumnsEx(sheetID string, r1, c1, r2, c2 int32, req TextToColumnsRequest) (int, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.checkSheetEditableLocked(sheetID); err != nil {
+		return 0, err
+	}
+	rg := coord.RangeRef{Start: coord.CellRef{Row: r1, Col: c1}, End: coord.CellRef{Row: r2, Col: c2}}
+	var q rune
+	if rs := []rune(req.Qualifier); len(rs) > 0 {
+		q = rs[0]
+	}
+	return analysis.TextToColumnsEx(a.wb, a.history, sheetID, rg, analysis.TextToColumnsOptions{
+		Delimiters: req.Delimiters, Consecutive: req.Consecutive, Qualifier: q, Overwrite: req.Overwrite,
+	})
+}
+
+// RemoveDuplicatesByColumns dedupes comparing only the given 0-based column offsets.
+// It returns the number of rows removed and the number of unique rows that remain.
+func (a *App) RemoveDuplicatesByColumns(sheetID string, r1, c1, r2, c2 int32, hasHeader bool, cols []int32) (dto.RemoveDupResult, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.checkSheetEditableLocked(sheetID); err != nil {
+		return dto.RemoveDupResult{}, err
+	}
+	rg := coord.RangeRef{Start: coord.CellRef{Row: r1, Col: c1}, End: coord.CellRef{Row: r2, Col: c2}}
+	removed, err := analysis.RemoveDuplicates(a.wb, a.history, sheetID, rg, cols, hasHeader)
+	if err != nil {
+		return dto.RemoveDupResult{}, err
+	}
+	total := int(r2-r1) + 1
+	if r2 < r1 {
+		total = int(r1-r2) + 1
+	}
+	if hasHeader {
+		total--
+	}
+	return dto.RemoveDupResult{Removed: removed, Remaining: total - removed}, nil
 }
 
 // GoalSeek solves for changingA1 so that formula cell targetA1 equals goalVal.
@@ -240,6 +295,61 @@ func (a *App) SetSheetProtected(sheetID string, protected bool) (dto.MutationRes
 	return a.mutationRespLocked(sheetID, true), nil
 }
 
+// SheetProtectionInfo is what the Protect Sheet dialog needs about a sheet.
+type SheetProtectionInfo struct {
+	Protected   bool                     `json:"protected"`
+	HasPassword bool                     `json:"hasPassword"`
+	Options     workbook.SheetProtection `json:"options"`
+}
+
+// GetSheetProtection returns the protection state of sheetID (password data is stripped).
+func (a *App) GetSheetProtection(sheetID string) (SheetProtectionInfo, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	sh, err := a.wb.SheetByID(sheetID)
+	if err != nil {
+		return SheetProtectionInfo{}, err
+	}
+	opts := sh.Protection
+	info := SheetProtectionInfo{Protected: sh.Protected, HasPassword: opts.HasPassword()}
+	opts.PasswordHash, opts.HashValue, opts.SaltValue, opts.AlgorithmName, opts.SpinCount = "", "", "", "", 0
+	info.Options = opts
+	return info, nil
+}
+
+// ProtectSheet is Review → Protect Sheet: the chosen permissions plus an optional password.
+func (a *App) ProtectSheet(sheetID, password string, opts workbook.SheetProtection) (dto.MutationResponse, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	sh, err := a.wb.SheetByID(sheetID)
+	if err != nil {
+		return dto.MutationResponse{}, err
+	}
+	opts.PasswordHash, opts.HashValue, opts.SaltValue, opts.AlgorithmName, opts.SpinCount = "", "", "", "", 0
+	opts.SetPassword(password)
+	sh.Protected = true
+	sh.Protection = opts
+	sh.Touch()
+	return a.mutationRespLocked(sheetID, true), nil
+}
+
+// UnprotectSheet is Review → Unprotect Sheet; it needs the password when one was set.
+func (a *App) UnprotectSheet(sheetID, password string) (dto.MutationResponse, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	sh, err := a.wb.SheetByID(sheetID)
+	if err != nil {
+		return dto.MutationResponse{}, err
+	}
+	if !sh.Protection.CheckPassword(password) {
+		return dto.MutationResponse{}, errors.New("the password you supplied is not correct: verify that the CAPS LOCK key is off and use the correct capitalization") //nolint:revive,staticcheck // shown to the user as is
+	}
+	sh.Protected = false
+	sh.Protection = workbook.SheetProtection{}
+	sh.Touch()
+	return a.mutationRespLocked(sheetID, true), nil
+}
+
 // SetRangeUnlocked marks cells in (r1,c1)-(r2,c2) as editable even when the sheet is protected.
 func (a *App) SetRangeUnlocked(sheetID string, r1, c1, r2, c2 int32, unlocked bool) (dto.MutationResponse, error) {
 	a.mu.Lock()
@@ -279,7 +389,7 @@ func (a *App) AddSparkline(sheetID string, targetRow, targetCol, r1, c1, r2, c2 
 		Color:     color,
 	}
 	if len(analysis.EvaluateSparkline(sh, spec)) == 0 {
-		return dto.MutationResponse{}, fmt.Errorf("в выбранном диапазоне нет числовых значений для спарклайна")
+		return dto.MutationResponse{}, fmt.Errorf("selected range contains no numeric values for sparkline")
 	}
 	sh.Sparklines[ref] = spec
 	sh.Touch()

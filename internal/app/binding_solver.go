@@ -30,7 +30,7 @@ type solverExpandedConstraint struct {
 	varIdx   int // >= 0 for int/bin
 }
 
-// RunSolver implements Data → Solver ("Поиск решения"): optimizes ObjectiveCell by adjusting
+// RunSolver implements Data -> Solver: optimizes ObjectiveCell by adjusting
 // ChangingCells subject to Constraints using Simplex (linear) or Nelder-Mead (nonlinear/integer).
 // On success, updates the changing cells (and optionally builds an Answer Report sheet) in one Undo step.
 func (a *App) RunSolver(sheetID string, req dto.SolverRequest) (dto.SolverResponse, error) {
@@ -45,24 +45,24 @@ func (a *App) RunSolver(sheetID string, req dto.SolverRequest) (dto.SolverRespon
 	// 1. Parse and validate objective cell.
 	objSh, objRg, err := a.parseSheetRangeLocked(sheetID, req.ObjectiveCell)
 	if err != nil {
-		return dto.SolverResponse{}, fmt.Errorf("целевая ячейка: %w", err)
+		return dto.SolverResponse{}, fmt.Errorf("objective cell: %w", err)
 	}
 	if objSh.ID != sheetID {
-		return dto.SolverResponse{}, fmt.Errorf("целевая ячейка должна быть на текущем листе")
+		return dto.SolverResponse{}, fmt.Errorf("objective cell must be on the active sheet")
 	}
 	objRg = objRg.Normalize()
 	if objRg.Start != objRg.End {
-		return dto.SolverResponse{}, fmt.Errorf("целевая ячейка должна быть одной ячейкой, а не диапазоном")
+		return dto.SolverResponse{}, fmt.Errorf("objective must be a single cell, not a range")
 	}
 	objRef := objRg.Start
 	if sh.Grid.GetRecord(objRef).FormulaID == 0 {
-		return dto.SolverResponse{}, fmt.Errorf("целевая ячейка %s должна содержать формулу", objRef.String())
+		return dto.SolverResponse{}, fmt.Errorf("objective cell %s must contain a formula", objRef.String())
 	}
 
 	// 2. Parse and validate changing cells (supports "B2:B4; D2").
 	varRefs, err := a.parseSolverChangingCellsLocked(sheetID, req.ChangingCells)
 	if err != nil {
-		return dto.SolverResponse{}, fmt.Errorf("изменяемые ячейки: %w", err)
+		return dto.SolverResponse{}, fmt.Errorf("changing cells: %w", err)
 	}
 	varIndex := make(map[coord.CellRef]int, len(varRefs))
 	for i, ref := range varRefs {
@@ -70,10 +70,10 @@ func (a *App) RunSolver(sheetID string, req dto.SolverRequest) (dto.SolverRespon
 			return dto.SolverResponse{}, err
 		}
 		if sh.Grid.GetRecord(ref).FormulaID != 0 {
-			return dto.SolverResponse{}, fmt.Errorf("изменяемая ячейка %s содержит формулу — укажите ячейки с числами", ref.String())
+			return dto.SolverResponse{}, fmt.Errorf("variable cell %s contains a formula — specify constant numeric cells", ref.String())
 		}
 		if sh.DataTableAt(ref) >= 0 {
-			return dto.SolverResponse{}, fmt.Errorf("ячейка %s входит в таблицу данных", ref.String())
+			return dto.SolverResponse{}, fmt.Errorf("cell %s belongs to a data table", ref.String())
 		}
 		varIndex[ref] = i
 	}
@@ -92,7 +92,7 @@ func (a *App) RunSolver(sheetID string, req dto.SolverRequest) (dto.SolverRespon
 	switch goal {
 	case solver.GoalMax, solver.GoalMin, solver.GoalValue:
 	default:
-		return dto.SolverResponse{}, fmt.Errorf("неизвестная цель оптимизации: %s", req.Goal)
+		return dto.SolverResponse{}, fmt.Errorf("unknown optimization goal: %s", req.Goal)
 	}
 	method := solver.MethodKind(strings.ToLower(strings.TrimSpace(req.Method)))
 	if method == "" {
@@ -101,7 +101,7 @@ func (a *App) RunSolver(sheetID string, req dto.SolverRequest) (dto.SolverRespon
 	switch method {
 	case solver.MethodAuto, solver.MethodSimplex, solver.MethodNonlinear:
 	default:
-		return dto.SolverResponse{}, fmt.Errorf("неизвестный метод решения: %s", req.Method)
+		return dto.SolverResponse{}, fmt.Errorf("unknown solving method: %s", req.Method)
 	}
 
 	// 5. Capture original values and build variable type labels.
@@ -109,14 +109,14 @@ func (a *App) RunSolver(sheetID string, req dto.SolverRequest) (dto.SolverRespon
 	savedRecs := make([]storage.CellRecord, len(varRefs))
 	varTypes := make([]string, len(varRefs))
 	for i := range varTypes {
-		varTypes[i] = "Непрерывная"
+		varTypes[i] = "Continuous"
 	}
 	for _, c := range expanded {
-		if c.op == solver.OpInt && c.varIdx >= 0 && varTypes[c.varIdx] != "Бинарная" {
-			varTypes[c.varIdx] = "Целая"
+		if c.op == solver.OpInt && c.varIdx >= 0 && varTypes[c.varIdx] != "Binary" {
+			varTypes[c.varIdx] = "Integer"
 		}
 		if c.op == solver.OpBin && c.varIdx >= 0 {
-			varTypes[c.varIdx] = "Бинарная"
+			varTypes[c.varIdx] = "Binary"
 		}
 	}
 	for i, ref := range varRefs {
@@ -238,11 +238,11 @@ func (a *App) RunSolver(sheetID string, req dto.SolverRequest) (dto.SolverRespon
 			item.Satisfied = cr.Satisfied
 			switch {
 			case !cr.Satisfied:
-				item.Status = "Нарушено"
+				item.Status = "Violated"
 			case cr.Binding:
-				item.Status = "Связанное"
+				item.Status = "Binding"
 			default:
-				item.Status = "Не связанное"
+				item.Status = "Not Binding"
 			}
 		}
 		cDTOs[i] = item
@@ -277,7 +277,7 @@ func (a *App) RunSolver(sheetID string, req dto.SolverRequest) (dto.SolverRespon
 	var reportSheetName string
 	var reportSheetID string
 	if req.CreateReport {
-		reportSheetName = a.uniqueSheetNameLocked("Отчёт по результатам")
+		reportSheetName = a.uniqueSheetNameLocked("Answer Report")
 		srcName := sh.Name
 		objStyleID := sh.Grid.GetRecord(objRef).StyleID
 		varStyleIDs := make([]uint32, len(varRefs))
@@ -300,7 +300,7 @@ func (a *App) RunSolver(sheetID string, req dto.SolverRequest) (dto.SolverRespon
 			iterations:   res.Iterations,
 		}
 		cmds = append(cmds, &command.CreateSheetCommand{
-			LabelText: "Отчёт по результатам",
+			LabelText: "Answer Report",
 			SheetName: reportSheetName,
 			Populate: func(rep *workbook.Sheet) error {
 				populateSolverReportSheet(a.wb, rep, reportData)
@@ -311,7 +311,7 @@ func (a *App) RunSolver(sheetID string, req dto.SolverRequest) (dto.SolverRespon
 	}
 
 	cs, err := a.history.Execute(a.wb, &command.BatchCommand{
-		Name:     "Поиск решения",
+		Name:     "Solver",
 		Commands: cmds,
 	})
 	if err != nil {
@@ -342,7 +342,7 @@ func (a *App) parseSolverChangingCellsLocked(sheetID, text string) ([]coord.Cell
 			return nil, err
 		}
 		if psh.ID != sheetID {
-			return nil, fmt.Errorf("изменяемые ячейки должны быть на текущем листе")
+			return nil, fmt.Errorf("changing cells must be on the active sheet")
 		}
 		rg = rg.Normalize()
 		for r := rg.Start.Row; r <= rg.End.Row; r++ {
@@ -353,13 +353,13 @@ func (a *App) parseSolverChangingCellsLocked(sheetID, text string) ([]coord.Cell
 					refs = append(refs, ref)
 				}
 				if len(refs) > maxSolverVars {
-					return nil, fmt.Errorf("не больше %d изменяемых ячеек", maxSolverVars)
+					return nil, fmt.Errorf("at most %d variable cells allowed", maxSolverVars)
 				}
 			}
 		}
 	}
 	if len(refs) == 0 {
-		return nil, fmt.Errorf("укажите изменяемые ячейки")
+		return nil, fmt.Errorf("specify changing variable cells")
 	}
 	return refs, nil
 }
@@ -372,7 +372,7 @@ func (a *App) expandSolverConstraintsLocked(sheetID string, raw []dto.SolverCons
 		}
 		lhsSh, lhsRg, err := a.parseSheetRangeLocked(sheetID, c.CellRef)
 		if err != nil {
-			return nil, fmt.Errorf("ограничение %d (левая часть): %w", idx+1, err)
+			return nil, fmt.Errorf("constraint %d (LHS): %w", idx+1, err)
 		}
 		lhsCells := expandRangeCells(lhsRg)
 		op := solver.ConstraintOp(strings.ToLower(strings.TrimSpace(c.Op)))
@@ -380,7 +380,7 @@ func (a *App) expandSolverConstraintsLocked(sheetID string, raw []dto.SolverCons
 		case solver.OpLE, solver.OpGE, solver.OpEQ:
 			rhsStr := strings.TrimSpace(c.RHS)
 			if rhsStr == "" {
-				return nil, fmt.Errorf("ограничение %d: укажите правую часть", idx+1)
+				return nil, fmt.Errorf("constraint %d: specify right-hand side", idx+1)
 			}
 			// Try numeric constant first (accepting comma decimal separator too).
 			if num, errNum := parseSolverNumber(rhsStr); errNum == nil {
@@ -398,11 +398,11 @@ func (a *App) expandSolverConstraintsLocked(sheetID string, raw []dto.SolverCons
 			}
 			rhsSh, rhsRg, errRef := a.parseSheetRangeLocked(sheetID, rhsStr)
 			if errRef != nil {
-				return nil, fmt.Errorf("ограничение %d (правая часть «%s»): укажите число или ссылку на ячейку", idx+1, rhsStr)
+				return nil, fmt.Errorf("constraint %d (RHS %q): enter a number or cell reference", idx+1, rhsStr)
 			}
 			rhsCells := expandRangeCells(rhsRg)
 			if len(rhsCells) != 1 && len(rhsCells) != len(lhsCells) {
-				return nil, fmt.Errorf("ограничение %d: размер левой (%d) и правой (%d) частей не совпадает", idx+1, len(lhsCells), len(rhsCells))
+				return nil, fmt.Errorf("constraint %d: left (%d) and right (%d) sizes do not match", idx+1, len(lhsCells), len(rhsCells))
 			}
 			for i, lr := range lhsCells {
 				rr := rhsCells[0]
@@ -426,16 +426,16 @@ func (a *App) expandSolverConstraintsLocked(sheetID string, raw []dto.SolverCons
 			}
 		case solver.OpInt, solver.OpBin:
 			if lhsSh.ID != sheetID {
-				return nil, fmt.Errorf("ограничение %d (%s): ячейки должны входить в изменяемые ячейки", idx+1, op)
+				return nil, fmt.Errorf("constraint %d (%s): cells must be among changing variable cells", idx+1, op)
 			}
-			label := "целое"
+			label := "integer"
 			if op == solver.OpBin {
-				label = "бинарное (0/1)"
+				label = "binary (0/1)"
 			}
 			for _, lr := range lhsCells {
 				vi, ok := varIndex[lr]
 				if !ok {
-					return nil, fmt.Errorf("ограничение %d: ячейка %s должна быть среди изменяемых ячеек", idx+1, lr.String())
+					return nil, fmt.Errorf("constraint %d: cell %s must be among changing variable cells", idx+1, lr.String())
 				}
 				out = append(out, solverExpandedConstraint{
 					lhsSh:   lhsSh,
@@ -446,7 +446,7 @@ func (a *App) expandSolverConstraintsLocked(sheetID string, raw []dto.SolverCons
 				})
 			}
 		default:
-			return nil, fmt.Errorf("ограничение %d: неизвестный знак «%s»", idx+1, c.Op)
+			return nil, fmt.Errorf("constraint %d: unknown operator %q", idx+1, c.Op)
 		}
 	}
 	return out, nil
@@ -522,35 +522,35 @@ func populateSolverReportSheet(wb *workbook.Workbook, rep *workbook.Sheet, d sol
 		return numID
 	}
 
-	methodLabel := "Симплекс-метод (линейный)"
+	methodLabel := "Simplex LP"
 	if d.methodUsed == solver.MethodNonlinear {
-		methodLabel = "Нелинейный (Нелдер — Мид)"
+		methodLabel = "Nonlinear (Nelder–Mead)"
 	}
-	goalLabel := "Максимум"
+	goalLabel := "Max"
 	switch d.goal {
 	case solver.GoalMin:
-		goalLabel = "Минимум"
+		goalLabel = "Min"
 	case solver.GoalValue:
-		goalLabel = fmt.Sprintf("Значение (%g)", d.targetValue)
+		goalLabel = fmt.Sprintf("Value (%g)", d.targetValue)
 	}
 
 	row := int32(0)
-	put(row, 0, value.String("Поиск решения — отчёт по результатам (лист «"+d.srcSheetName+"»)"), titleID)
+	put(row, 0, value.String("Solver — Answer Report (sheet \""+d.srcSheetName+"\")"), titleID)
 	row += 2
-	put(row, 0, value.String("Метод решения:"), secID)
+	put(row, 0, value.String("Solving Method:"), secID)
 	put(row, 1, value.String(methodLabel), 0)
 	row++
-	put(row, 0, value.String("Результат:"), secID)
+	put(row, 0, value.String("Result:"), secID)
 	put(row, 1, value.String(d.statusMsg), 0)
 	row++
-	put(row, 0, value.String("Итераций:"), secID)
+	put(row, 0, value.String("Iterations:"), secID)
 	put(row, 1, value.Number(float64(d.iterations)), 0)
 	row += 2
 
 	// Section 1: Objective cell.
-	put(row, 0, value.String("Целевая ячейка"), secID)
+	put(row, 0, value.String("Objective Cell"), secID)
 	row++
-	for c, h := range []string{"Ячейка", "Цель", "Исходное значение", "Результат"} {
+	for c, h := range []string{"Cell", "Objective", "Original Value", "Final Value"} {
 		put(row, int32(c), value.String(h), hdrID)
 	}
 	row++
@@ -561,9 +561,9 @@ func populateSolverReportSheet(wb *workbook.Workbook, rep *workbook.Sheet, d sol
 	row += 2
 
 	// Section 2: Changing cells.
-	put(row, 0, value.String("Ячейки переменных"), secID)
+	put(row, 0, value.String("Variable Cells"), secID)
 	row++
-	for c, h := range []string{"Ячейка", "Тип", "Исходное значение", "Результат"} {
+	for c, h := range []string{"Cell", "Type", "Original Value", "Final Value"} {
 		put(row, int32(c), value.String(h), hdrID)
 	}
 	row++
@@ -582,9 +582,9 @@ func populateSolverReportSheet(wb *workbook.Workbook, rep *workbook.Sheet, d sol
 	// Section 3: Constraints.
 	if len(d.constraints) > 0 {
 		row++
-		put(row, 0, value.String("Ограничения"), secID)
+		put(row, 0, value.String("Constraints"), secID)
 		row++
-		for c, h := range []string{"Ячейка", "Значение", "Условие", "Статус", "Разница"} {
+		for c, h := range []string{"Cell", "Cell Value", "Formula", "Status", "Slack"} {
 			put(row, int32(c), value.String(h), hdrID)
 		}
 		row++
@@ -592,9 +592,9 @@ func populateSolverReportSheet(wb *workbook.Workbook, rep *workbook.Sheet, d sol
 			opText := c.Op
 			switch c.Op {
 			case "int":
-				opText = "целое"
+				opText = "integer"
 			case "bin":
-				opText = "бинарное"
+				opText = "binary"
 			}
 			cond := fmt.Sprintf("%s %s %s", c.CellRef, opText, c.RHS)
 			if c.Op == "int" || c.Op == "bin" {

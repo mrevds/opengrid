@@ -38,7 +38,7 @@ func (a *App) PreviewForecastSheet(sheetID string, req dto.ForecastRequest) (dto
 	// Verify that the first forecast formula evaluated to a number (not #NUM!/#N/A).
 	firstForecastRow := int32(len(plan.History) + 1)
 	if v := sh.ValueAt(coord.CellRef{Row: firstForecastRow, Col: 2}); v.IsError() {
-		return dto.ForecastPreview{}, fmt.Errorf("не удалось построить прогноз (%s): проверьте шаг дат и данные", v.Err.String())
+		return dto.ForecastPreview{}, fmt.Errorf("could not generate forecast (%s): check timeline step and data", v.Err.String())
 	}
 
 	var chData analysis.ChartData
@@ -96,15 +96,15 @@ func (a *App) CreateForecastSheet(sheetID string, req dto.ForecastRequest) (dto.
 	dag.NewEngine(funcs.NewDefaultRegistry()).RecalcAll(tmpWb)
 	firstForecastRow := int32(len(plan.History) + 1)
 	if v := tmpSh.ValueAt(coord.CellRef{Row: firstForecastRow, Col: 2}); v.IsError() {
-		return dto.MutationResponse{}, fmt.Errorf("не удалось построить прогноз (%s): проверьте шаг дат и данные", v.Err.String())
+		return dto.MutationResponse{}, fmt.Errorf("could not generate forecast (%s): check timeline step and data", v.Err.String())
 	}
 
-	sheetName := a.uniqueSheetNameLocked("Прогноз")
+	sheetName := a.uniqueSheetNameLocked("Forecast")
 	a.nextID++
 	chartID := fmt.Sprintf("ch-%d", a.nextID)
 
 	cs, err := a.history.Execute(a.wb, &command.CreateSheetCommand{
-		LabelText:      "Лист прогноза",
+		LabelText:      "Forecast Sheet",
 		SheetName:      sheetName,
 		RecalcOnChange: true,
 		Populate: func(sh *workbook.Sheet) error {
@@ -122,22 +122,22 @@ func (a *App) CreateForecastSheet(sheetID string, req dto.ForecastRequest) (dto.
 func (a *App) prepareForecastLocked(sheetID string, req dto.ForecastRequest) (analysis.ForecastPlan, string, string, error) {
 	tSh, tRg, err := a.parseSheetRangeLocked(sheetID, req.TimelineRange)
 	if err != nil {
-		return analysis.ForecastPlan{}, "", "", fmt.Errorf("диапазон дат: %w", err)
+		return analysis.ForecastPlan{}, "", "", fmt.Errorf("timeline range: %w", err)
 	}
 	vSh, vRg, err := a.parseSheetRangeLocked(sheetID, req.ValuesRange)
 	if err != nil {
-		return analysis.ForecastPlan{}, "", "", fmt.Errorf("диапазон значений: %w", err)
+		return analysis.ForecastPlan{}, "", "", fmt.Errorf("values range: %w", err)
 	}
-	rawTime, timeNumFmt, fallbackTimeHdr, err := extractVectorCells(a.wb, tSh, tRg, "диапазон дат")
+	rawTime, timeNumFmt, fallbackTimeHdr, err := extractVectorCells(a.wb, tSh, tRg, "timeline range")
 	if err != nil {
 		return analysis.ForecastPlan{}, "", "", err
 	}
-	rawVal, valNumFmt, fallbackValHdr, err := extractVectorCells(a.wb, vSh, vRg, "диапазон значений")
+	rawVal, valNumFmt, fallbackValHdr, err := extractVectorCells(a.wb, vSh, vRg, "values range")
 	if err != nil {
 		return analysis.ForecastPlan{}, "", "", err
 	}
 	if fallbackTimeHdr == "" && !numfmt.IsDateFormat(timeNumFmt) {
-		fallbackTimeHdr = "Период"
+		fallbackTimeHdr = "Period"
 	}
 	opt := analysis.ForecastOptions{
 		Horizon:         req.Horizon,
@@ -163,7 +163,7 @@ func extractVectorCells(wb *workbook.Workbook, sh *workbook.Sheet, rg coord.Rang
 	rows := rg.End.Row - rg.Start.Row + 1
 	cols := rg.End.Col - rg.Start.Col + 1
 	if rows > 1 && cols > 1 {
-		return nil, "", "", fmt.Errorf("%s должен быть одним столбцом или одной строкой", label)
+		return nil, "", "", fmt.Errorf("%s must be a single column or row", label)
 	}
 	vertical := cols == 1
 	n := rows
@@ -279,12 +279,12 @@ func populateForecastSheet(
 	lastTableCol := int32(2)
 	putVal(0, 0, value.String(plan.TimeHeader), hdrStyleID)
 	putVal(0, 1, value.String(plan.ValueHeader), hdrStyleID)
-	putVal(0, 2, value.String("Прогноз ("+plan.ValueHeader+")"), hdrStyleID)
+	putVal(0, 2, value.String("Forecast ("+plan.ValueHeader+")"), hdrStyleID)
 	if opt.IncludeConfInt {
 		lastTableCol = 4
 		pct := formatConfidencePct(opt.ConfidenceLevel)
-		putVal(0, 3, value.String("Нижняя граница ("+pct+")"), hdrStyleID)
-		putVal(0, 4, value.String("Верхняя граница ("+pct+")"), hdrStyleID)
+		putVal(0, 3, value.String("Lower Confidence Bound ("+pct+")"), hdrStyleID)
+		putVal(0, 4, value.String("Upper Confidence Bound ("+pct+")"), hdrStyleID)
 	}
 
 	nHist := len(plan.History)
@@ -342,21 +342,21 @@ func populateForecastSheet(
 
 	if opt.IncludeStats {
 		statCol := chartCol
-		putVal(0, statCol, value.String("Статистика"), hdrStyleID)
-		putVal(0, statCol+1, value.String("Значение"), hdrStyleID)
+		putVal(0, statCol, value.String("Statistic"), hdrStyleID)
+		putVal(0, statCol+1, value.String("Value"), hdrStyleID)
 		stats := []struct {
 			label   string
 			formula string
 			stID    uint32
 		}{
-			{"Альфа (уровень)", fmt.Sprintf("=FORECAST.ETS.STAT(%s,%s,1,%d,%d,%d)", valRange, timeRange, opt.Seasonality, opt.DataCompletion, opt.Aggregation), statNumStyleID},
-			{"Бета (тренд)", fmt.Sprintf("=FORECAST.ETS.STAT(%s,%s,2,%d,%d,%d)", valRange, timeRange, opt.Seasonality, opt.DataCompletion, opt.Aggregation), statNumStyleID},
-			{"Гамма (сезонность)", fmt.Sprintf("=FORECAST.ETS.STAT(%s,%s,3,%d,%d,%d)", valRange, timeRange, opt.Seasonality, opt.DataCompletion, opt.Aggregation), statNumStyleID},
+			{"Alpha (level)", fmt.Sprintf("=FORECAST.ETS.STAT(%s,%s,1,%d,%d,%d)", valRange, timeRange, opt.Seasonality, opt.DataCompletion, opt.Aggregation), statNumStyleID},
+			{"Beta (trend)", fmt.Sprintf("=FORECAST.ETS.STAT(%s,%s,2,%d,%d,%d)", valRange, timeRange, opt.Seasonality, opt.DataCompletion, opt.Aggregation), statNumStyleID},
+			{"Gamma (seasonality)", fmt.Sprintf("=FORECAST.ETS.STAT(%s,%s,3,%d,%d,%d)", valRange, timeRange, opt.Seasonality, opt.DataCompletion, opt.Aggregation), statNumStyleID},
 			{"MASE", fmt.Sprintf("=FORECAST.ETS.STAT(%s,%s,4,%d,%d,%d)", valRange, timeRange, opt.Seasonality, opt.DataCompletion, opt.Aggregation), statNumStyleID},
 			{"SMAPE", fmt.Sprintf("=FORECAST.ETS.STAT(%s,%s,5,%d,%d,%d)", valRange, timeRange, opt.Seasonality, opt.DataCompletion, opt.Aggregation), statNumStyleID},
 			{"MAE", fmt.Sprintf("=FORECAST.ETS.STAT(%s,%s,6,%d,%d,%d)", valRange, timeRange, opt.Seasonality, opt.DataCompletion, opt.Aggregation), statNumStyleID},
 			{"RMSE", fmt.Sprintf("=FORECAST.ETS.STAT(%s,%s,7,%d,%d,%d)", valRange, timeRange, opt.Seasonality, opt.DataCompletion, opt.Aggregation), statNumStyleID},
-			{"Сезонность (период)", fmt.Sprintf("=FORECAST.ETS.SEASONALITY(%s,%s,%d,%d)", valRange, timeRange, opt.DataCompletion, opt.Aggregation), style.DefaultStyleID},
+			{"Seasonality (period)", fmt.Sprintf("=FORECAST.ETS.SEASONALITY(%s,%s,%d,%d)", valRange, timeRange, opt.DataCompletion, opt.Aggregation), style.DefaultStyleID},
 		}
 		for i, st := range stats {
 			r := int32(i + 1)
@@ -374,7 +374,7 @@ func populateForecastSheet(
 	chSpec := workbook.ChartSpec{
 		ID:        chartID,
 		SheetID:   sh.ID,
-		Title:     "Прогноз: " + plan.ValueHeader,
+		Title:     "Forecast: " + plan.ValueHeader,
 		Type:      opt.ChartType,
 		DataRange: coord.RangeRef{Start: coord.CellRef{Row: 0, Col: 0}, End: coord.CellRef{Row: lastForecastRowIdx, Col: lastTableCol}},
 		X:         chX,

@@ -53,6 +53,12 @@ jobs:
   macos:
     needs: [version, test]
     runs-on: macos-15
+    env:
+      APPLE_CERT_P12: ${{ secrets.APPLE_CERT_P12 }}
+      APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+      APPLE_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
+      APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+      APPLE_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -67,6 +73,72 @@ jobs:
         working-directory: frontend
       - name: Build universal app, zip and dmg
         run: VERSION=${{ needs.version.outputs.version }} bash packaging/build_release.sh
+      - name: Sign and notarize macOS app and dmg
+        if: ${{ env.APPLE_CERT_P12 != '' && env.APPLE_NOTARY_KEY != '' }}
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          NAME="opengrid_${VERSION}_macos_universal"
+          APP="build/bin/OpenGrid.app"
+          KEYCHAIN_PATH="${RUNNER_TEMP}/build.keychain-db"
+          KEYCHAIN_PASS="$(openssl rand -hex 24)"
+          CERT_PATH="${RUNNER_TEMP}/cert.p12"
+          NOTARY_KEY_PATH="${RUNNER_TEMP}/AuthKey.p8"
+
+          printf '%s' "${APPLE_CERT_P12}" | base64 --decode > "${CERT_PATH}"
+          if printf '%s' "${APPLE_NOTARY_KEY}" | grep -q "BEGIN PRIVATE KEY"; then
+            printf '%s\n' "${APPLE_NOTARY_KEY}" > "${NOTARY_KEY_PATH}"
+          else
+            printf '%s' "${APPLE_NOTARY_KEY}" | base64 --decode > "${NOTARY_KEY_PATH}"
+          fi
+
+          security create-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+          security set-keychain-settings -lut 21600 "${KEYCHAIN_PATH}"
+          security unlock-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+          security import "${CERT_PATH}" -P "${APPLE_CERT_PASSWORD}" -A -t cert -f pkcs12 -k "${KEYCHAIN_PATH}"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+          security list-keychains -d user -s "${KEYCHAIN_PATH}" login.keychain-db
+
+          SIGN_IDENTITY="$(security find-identity -v -p codesigning "${KEYCHAIN_PATH}" | awk -F'"' '/Developer ID Application/{print $2; exit}')"
+          if [ -z "${SIGN_IDENTITY}" ]; then
+            echo "Developer ID Application certificate not found in imported p12" >&2
+            exit 1
+          fi
+
+          codesign --deep --force --options runtime --timestamp --sign "${SIGN_IDENTITY}" "${APP}"
+          codesign --verify --deep --strict --verbose=2 "${APP}"
+
+          rm -f "dist/${NAME}.zip"
+          ditto -c -k --sequesterRsrc --keepParent "${APP}" "dist/${NAME}.zip"
+          xcrun notarytool submit "dist/${NAME}.zip" \
+            --key "${NOTARY_KEY_PATH}" \
+            --key-id "${APPLE_NOTARY_KEY_ID}" \
+            --issuer "${APPLE_NOTARY_ISSUER}" \
+            --wait
+          xcrun stapler staple "${APP}"
+
+          rm -f "dist/${NAME}.zip" "dist/${NAME}.dmg"
+          ditto -c -k --sequesterRsrc --keepParent "${APP}" "dist/${NAME}.zip"
+
+          STAGE="$(mktemp -d)"
+          trap 'rm -rf "${STAGE}"' EXIT
+          cp -R "${APP}" "${STAGE}/"
+          ln -s /Applications "${STAGE}/Applications"
+          hdiutil create -quiet -volname "OpenGrid ${VERSION}" -srcfolder "${STAGE}" -ov -format UDZO "dist/${NAME}.dmg"
+
+          codesign --force --timestamp --sign "${SIGN_IDENTITY}" "dist/${NAME}.dmg"
+          xcrun notarytool submit "dist/${NAME}.dmg" \
+            --key "${NOTARY_KEY_PATH}" \
+            --key-id "${APPLE_NOTARY_KEY_ID}" \
+            --issuer "${APPLE_NOTARY_ISSUER}" \
+            --wait
+          xcrun stapler staple "dist/${NAME}.dmg"
+      - name: Clean up signing keychain and keys
+        if: ${{ always() && env.APPLE_CERT_P12 != '' && env.APPLE_NOTARY_KEY != '' }}
+        run: |
+          security delete-keychain "${RUNNER_TEMP}/build.keychain-db" >/dev/null 2>&1 || true
+          rm -f "${RUNNER_TEMP}/cert.p12" "${RUNNER_TEMP}/AuthKey.p8"
       - uses: actions/upload-artifact@v4
         with:
           name: macos
@@ -105,6 +177,37 @@ jobs:
           name: linux-${{ matrix.arch }}
           path: dist/*
 
+  flatpak:
+    needs: [version, test, linux]
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-47
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-amd64
+          path: dist
+      - name: Stage prebuilt binary for Flatpak bundle
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          mkdir -p build/bin
+          tar -xzf "dist/opengrid_${VERSION}_linux_amd64.tar.gz" -C build/bin --strip-components=1 opengrid/opengrid
+          chmod +x build/bin/opengrid
+          rm -rf dist
+      - name: Build Flatpak bundle
+        uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: opengrid_${{ needs.version.outputs.version }}_linux_amd64.flatpak
+          manifest-path: packaging/linux/flatpak/io.github.mrevds.OpenGrid.yml
+          cache: true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flatpak
+          path: opengrid_${{ needs.version.outputs.version }}_linux_amd64.flatpak
+
   windows:
     needs: [version, test]
     runs-on: windows-2022
@@ -123,7 +226,11 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
         working-directory: frontend
-      - name: Build zip
+      - name: Install WiX Toolset
+        run: |
+          dotnet tool install --global wix --version 5.*
+          cygpath -w "$USERPROFILE/.dotnet/tools" >> "$GITHUB_PATH"
+      - name: Build zip and msi
         run: VERSION=${{ needs.version.outputs.version }} bash packaging/build_release.sh
       - uses: actions/upload-artifact@v4
         with:
@@ -131,7 +238,7 @@ jobs:
           path: dist/*
 
   publish:
-    needs: [version, macos, linux, windows]
+    needs: [version, macos, linux, flatpak, windows]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

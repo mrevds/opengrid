@@ -27,7 +27,7 @@ func (a *App) CreateDataTable(sheetID string, r1, c1, r2, c2 int32, rowInput, co
 		return dto.MutationResponse{}, err
 	}
 	if rg.End.Row == rg.Start.Row || rg.End.Col == rg.Start.Col {
-		return dto.MutationResponse{}, fmt.Errorf("выделите таблицу целиком: значения подстановки, формулы и место для результатов (минимум 2×2)")
+		return dto.MutationResponse{}, fmt.Errorf("select the whole table: substitution values, formulas, and result area (at least 2×2)")
 	}
 	dt := workbook.DataTable{Ref: rg}
 	parseInput := func(text, what string) (*coord.CellRef, error) {
@@ -39,29 +39,29 @@ func (a *App) CreateDataTable(sheetID string, r1, c1, r2, c2 int32, rowInput, co
 			return nil, fmt.Errorf("%s: %w", what, err)
 		}
 		if in.ID != sheetID {
-			return nil, fmt.Errorf("%s должна быть на том же листе, что и таблица", what)
+			return nil, fmt.Errorf("%s must be on the same sheet as the table", what)
 		}
 		if inRg.Start != inRg.End {
-			return nil, fmt.Errorf("%s — это одна ячейка, а не диапазон", what)
+			return nil, fmt.Errorf("%s must be a single cell, not a range", what)
 		}
 		if rg.Contains(inRg.Start) {
-			return nil, fmt.Errorf("%s не может находиться внутри таблицы", what)
+			return nil, fmt.Errorf("%s cannot be inside the data table", what)
 		}
 		ref := inRg.Start
 		return &ref, nil
 	}
-	if dt.RowInput, err = parseInput(rowInput, "ячейка ввода значений по строке"); err != nil {
+	if dt.RowInput, err = parseInput(rowInput, "row input cell"); err != nil {
 		return dto.MutationResponse{}, err
 	}
-	if dt.ColInput, err = parseInput(colInput, "ячейка ввода значений по столбцу"); err != nil {
+	if dt.ColInput, err = parseInput(colInput, "column input cell"); err != nil {
 		return dto.MutationResponse{}, err
 	}
 	if dt.RowInput == nil && dt.ColInput == nil {
-		return dto.MutationResponse{}, fmt.Errorf("укажите ячейку ввода по строке, по столбцу или обе")
+		return dto.MutationResponse{}, fmt.Errorf("specify row input cell, column input cell, or both")
 	}
 	for _, other := range sh.DataTables {
 		if other.Ref.Normalize().Intersects(rg) {
-			return dto.MutationResponse{}, fmt.Errorf("таблица пересекается с другой таблицей данных")
+			return dto.MutationResponse{}, fmt.Errorf("table overlaps another data table")
 		}
 	}
 
@@ -122,7 +122,7 @@ func dataTableEditGuard(sh *workbook.Sheet, rg coord.RangeRef) (deleteIdx []int,
 			deleteIdx = append(deleteIdx, i)
 			continue
 		}
-		return nil, fmt.Errorf("нельзя изменить часть таблицы данных: выделите все её результаты, чтобы удалить таблицу")
+		return nil, fmt.Errorf("cannot change part of a data table: select all its results to delete the table")
 	}
 	return deleteIdx, nil
 }

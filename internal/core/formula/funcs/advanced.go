@@ -312,9 +312,39 @@ func fnDateDif(_ Context, args []Arg) value.Value {
 			months--
 		}
 		return value.Number(float64(months))
+	case "YM":
+		months := int(d2.Month() - d1.Month())
+		if d2.Day() < d1.Day() {
+			months--
+		}
+		if months < 0 {
+			months += 12
+		}
+		return value.Number(float64(months))
+	case "YD":
+		anniv := clampedDate(d2.Year(), d1.Month(), d1.Day())
+		if anniv.After(d2) {
+			anniv = clampedDate(d2.Year()-1, d1.Month(), d1.Day())
+		}
+		return value.Number(float64(int(d2.Sub(anniv) / (24 * time.Hour))))
+	case "MD":
+		if d2.Day() >= d1.Day() {
+			return value.Number(float64(d2.Day() - d1.Day()))
+		}
+		prevDays := time.Date(d2.Year(), d2.Month(), 0, 0, 0, 0, 0, time.UTC).Day()
+		startDay := min(d1.Day(), prevDays)
+		return value.Number(float64(prevDays - startDay + d2.Day()))
 	default:
 		return value.Error(value.ErrNum)
 	}
+}
+
+func clampedDate(year int, month time.Month, day int) time.Time {
+	isLeap := (year%4 == 0 && year%100 != 0) || year%400 == 0
+	if month == time.February && day == 29 && !isLeap {
+		day = 28
+	}
+	return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
 }
 
 func fnNetworkDays(_ Context, args []Arg) value.Value {

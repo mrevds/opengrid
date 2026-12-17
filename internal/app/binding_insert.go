@@ -15,7 +15,7 @@ import (
 	"opengrid/internal/core/workbook"
 )
 
-// Bindings behind the Insert ("Вставка") ribbon tab: recommended charts and pivots, pivot charts,
+// Bindings behind the Insert ribbon tab: recommended charts and pivots, pivot charts,
 // shapes and text boxes, slicers, timelines and print header/footer.
 
 // RecommendCharts ranks chart types that fit the selected header+data range.
@@ -48,7 +48,7 @@ func (a *App) PreviewChart(spec analysis.ChartSpec) (analysis.ChartData, error) 
 		spec.Type = analysis.ChartColumn
 	}
 	if !workbook.ValidChartType(spec.Type) {
-		return analysis.ChartData{}, fmt.Errorf("неизвестный тип диаграммы %q", spec.Type)
+		return analysis.ChartData{}, fmt.Errorf("unknown chart type %q", spec.Type)
 	}
 	return analysis.BuildChartData(a.wb, spec)
 }
@@ -179,7 +179,7 @@ func (a *App) CreatePivotChart(req dto.PivotRequest, chartType string) (dto.Muta
 
 func normalizeShape(sp *workbook.ShapeSpec) error {
 	if !workbook.ValidShapeKind(sp.Kind) {
-		return fmt.Errorf("неизвестная фигура %q", sp.Kind)
+		return fmt.Errorf("unknown shape %q", sp.Kind)
 	}
 	sp.Width = max(sp.Width, 16)
 	sp.Height = max(sp.Height, 2)
@@ -234,7 +234,7 @@ func (a *App) UpdateShape(sheetID string, spec workbook.ShapeSpec) (dto.Mutation
 		Apply: func(sh *workbook.Sheet) error {
 			i := slices.IndexFunc(sh.Shapes, func(s workbook.ShapeSpec) bool { return s.ID == spec.ID })
 			if i < 0 {
-				return fmt.Errorf("фигура не найдена")
+				return fmt.Errorf("shape not found")
 			}
 			sh.SetShapeAnchor(&spec)
 			sh.Shapes[i] = spec
@@ -305,9 +305,9 @@ func slicerTarget(sh *workbook.Sheet, sp workbook.SlicerSpec) (workbook.TableSpe
 				return t, c, nil
 			}
 		}
-		return t, -1, fmt.Errorf("в таблице %s нет столбца «%s»", t.Name, sp.Field)
+		return t, -1, fmt.Errorf("table %s does not have column %q", t.Name, sp.Field)
 	}
-	return workbook.TableSpec{}, -1, fmt.Errorf("таблица %s удалена", sp.TableName)
+	return workbook.TableSpec{}, -1, fmt.Errorf("table %s was deleted", sp.TableName)
 }
 
 // tableDataRows is the table body: everything below the header, minus the total row.
@@ -324,11 +324,11 @@ func tableDataRows(t workbook.TableSpec) (int32, int32) {
 func (a *App) pivotSlicerTargetLocked(sp workbook.SlicerSpec) (*workbook.Sheet, *workbook.Sheet, coord.RangeRef, int32, int32, error) {
 	pSh, err := a.wb.SheetByID(sp.PivotSheetID)
 	if err != nil || pSh.Pivot == nil {
-		return nil, nil, coord.RangeRef{}, -1, -1, fmt.Errorf("сводная таблица удалена")
+		return nil, nil, coord.RangeRef{}, -1, -1, fmt.Errorf("PivotTable was deleted")
 	}
 	srcSh, err := a.wb.SheetByID(pSh.Pivot.SourceSheetID)
 	if err != nil {
-		return pSh, nil, coord.RangeRef{}, -1, -1, fmt.Errorf("исходный лист сводной таблицы удалён")
+		return pSh, nil, coord.RangeRef{}, -1, -1, fmt.Errorf("PivotTable source sheet was deleted")
 	}
 	n := pSh.Pivot.SourceRange.Normalize()
 	for c := n.Start.Col; c <= n.End.Col; c++ {
@@ -337,7 +337,7 @@ func (a *App) pivotSlicerTargetLocked(sp workbook.SlicerSpec) (*workbook.Sheet, 
 			return pSh, srcSh, n, c - n.Start.Col, c, nil
 		}
 	}
-	return pSh, srcSh, n, -1, -1, fmt.Errorf("в источнике сводной таблицы нет поля «%s»", sp.Field)
+	return pSh, srcSh, n, -1, -1, fmt.Errorf("PivotTable source has no field %q", sp.Field)
 }
 
 // ListPivotFields returns the header names of a pivot sheet's source range (for Insert → Slicer on a pivot sheet).
@@ -349,11 +349,11 @@ func (a *App) ListPivotFields(sheetID string) ([]string, error) {
 		return nil, err
 	}
 	if sh.Pivot == nil {
-		return nil, fmt.Errorf("лист «%s» не является сводной таблицей", sh.Name)
+		return nil, fmt.Errorf("sheet %q is not a PivotTable", sh.Name)
 	}
 	srcSh, err := a.wb.SheetByID(sh.Pivot.SourceSheetID)
 	if err != nil {
-		return nil, fmt.Errorf("исходный лист сводной таблицы не найден")
+		return nil, fmt.Errorf("PivotTable source sheet not found")
 	}
 	n := sh.Pivot.SourceRange.Normalize()
 	var fields []string
@@ -377,7 +377,7 @@ func (a *App) AddPivotSlicer(sheetID, fieldName, kind string) (dto.MutationRespo
 		return dto.MutationResponse{}, err
 	}
 	if sh.Pivot == nil {
-		return dto.MutationResponse{}, fmt.Errorf("лист «%s» не является сводной таблицей", sh.Name)
+		return dto.MutationResponse{}, fmt.Errorf("sheet %q is not a PivotTable", sh.Name)
 	}
 	k := workbook.SlicerKind(kind)
 	if k != workbook.SlicerTimeline {
@@ -396,7 +396,7 @@ func (a *App) AddPivotSlicer(sheetID, fieldName, kind string) (dto.MutationRespo
 			}
 		}
 		if dates == 0 {
-			return dto.MutationResponse{}, fmt.Errorf("в поле «%s» нет дат — временной шкале нужно поле с датами", probe.Field)
+			return dto.MutationResponse{}, fmt.Errorf("field %q has no dates — a timeline requires a date field", probe.Field)
 		}
 	}
 	a.nextID++
@@ -463,7 +463,7 @@ func (a *App) AddSlicer(sheetID string, row, col, r1, c1, r2, c2 int32, kind str
 		}
 		a.mu.Unlock()
 		if field == "" {
-			return dto.MutationResponse{}, fmt.Errorf("не удалось определить поле сводной таблицы для среза")
+			return dto.MutationResponse{}, fmt.Errorf("could not determine PivotTable field for slicer")
 		}
 		return a.AddPivotSlicer(sheetID, field, kind)
 	}
@@ -489,7 +489,7 @@ func (a *App) AddSlicer(sheetID string, row, col, r1, c1, r2, c2 int32, kind str
 	if table == nil {
 		rg := rangeOf(r1, c1, r2, c2)
 		if !rg.Contains(ref) {
-			return dto.MutationResponse{}, fmt.Errorf("поставьте курсор в таблицу с заголовками")
+			return dto.MutationResponse{}, fmt.Errorf("place cursor inside a table with headers")
 		}
 		name, err := a.createTableLocked(sh, "", rg, false)
 		if err != nil {
@@ -504,7 +504,7 @@ func (a *App) AddSlicer(sheetID string, row, col, r1, c1, r2, c2 int32, kind str
 	tn := table.Range.Normalize()
 	field := strings.TrimSpace(sh.ValueAt(coord.CellRef{Row: tn.Start.Row, Col: col}).DisplayString())
 	if field == "" {
-		return dto.MutationResponse{}, fmt.Errorf("у столбца %s нет заголовка — срезу нужно имя поля", coord.ColToName(col))
+		return dto.MutationResponse{}, fmt.Errorf("column %s has no header — a slicer needs a field name", coord.ColToName(col))
 	}
 	if k == workbook.SlicerTimeline {
 		from, to := tableDataRows(*table)
@@ -515,7 +515,7 @@ func (a *App) AddSlicer(sheetID string, row, col, r1, c1, r2, c2 int32, kind str
 			}
 		}
 		if dates == 0 {
-			return dto.MutationResponse{}, fmt.Errorf("в столбце «%s» нет дат — временной шкале нужен столбец с датами", field)
+			return dto.MutationResponse{}, fmt.Errorf("column %q has no dates — a timeline requires a date column", field)
 		}
 	}
 	a.nextID++
@@ -600,7 +600,7 @@ func (a *App) SetSlicerSelection(sheetID, slicerID string, values []string) (dto
 	}
 	i := findSlicer(sh, slicerID)
 	if i < 0 {
-		return dto.MutationResponse{}, fmt.Errorf("срез не найден")
+		return dto.MutationResponse{}, fmt.Errorf("slicer not found")
 	}
 	if sh.Slicers[i].PivotSheetID != "" {
 		pSh, _, _, relCol, _, err := a.pivotSlicerTargetLocked(sh.Slicers[i])
@@ -649,7 +649,7 @@ func (a *App) SetTimelinePeriod(sheetID, slicerID, from, to, level string) (dto.
 	}
 	i := findSlicer(sh, slicerID)
 	if i < 0 {
-		return dto.MutationResponse{}, fmt.Errorf("временная шкала не найдена")
+		return dto.MutationResponse{}, fmt.Errorf("timeline not found")
 	}
 	sp := &sh.Slicers[i]
 	switch level {
@@ -816,7 +816,7 @@ func (a *App) slicerViewLocked(sh *workbook.Sheet, sp workbook.SlicerSpec) dto.S
 		}
 	}
 	slices.SortFunc(order, func(x, y string) int {
-		if x == "" || y == "" { // "(пусто)" goes last
+		if x == "" || y == "" { // "(blank)" goes last
 			return strings.Compare(y, x)
 		}
 		return strings.Compare(strings.ToLower(x), strings.ToLower(y))
@@ -925,7 +925,7 @@ func (a *App) SetPageHeaderFooter(sheetID, header, footer string) (dto.MutationR
 		return dto.MutationResponse{}, err
 	}
 	if len(header) > 255 || len(footer) > 255 {
-		return dto.MutationResponse{}, fmt.Errorf("колонтитул длиннее 255 символов — в .xlsx такой не сохранится")
+		return dto.MutationResponse{}, fmt.Errorf("header/footer exceeds 255 characters and cannot be saved to .xlsx")
 	}
 	if _, err := a.history.Execute(a.wb, &command.ObjectsCommand{
 		SheetID: sheetID,

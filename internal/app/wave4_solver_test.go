@@ -67,14 +67,14 @@ func TestWave4_Solver_LinearReportUndoAndXLSXRoundtrip(t *testing.T) {
 	}
 
 	// Verify Answer Report sheet was created and contains objective & constraint rows.
-	if res.ReportSheetID == "" || res.ReportSheetName != "Отчёт по результатам" {
+	if res.ReportSheetID == "" || res.ReportSheetName != "Answer Report" {
 		t.Fatalf("unexpected report sheet metadata: id=%q name=%q", res.ReportSheetID, res.ReportSheetName)
 	}
 	repSh, err := a.wb.SheetByID(res.ReportSheetID)
 	if err != nil {
 		t.Fatalf("report sheet missing: %v", err)
 	}
-	// Row 8 is the objective row: $B$5, Максимум, 0, 2600.
+	// Row 8 is the objective row: $B$5, Max, 0, 2600.
 	if got := repSh.ValueAt(coord.CellRef{Row: 8, Col: 3}); got.Kind != value.KindNumber || math.Abs(got.Num-2600) > 1e-5 {
 		t.Fatalf("report objective final = %+v, want 2600", got)
 	}
@@ -88,7 +88,7 @@ func TestWave4_Solver_LinearReportUndoAndXLSXRoundtrip(t *testing.T) {
 	if _, err := reloaded.OpenFile(outPath); err != nil {
 		t.Fatalf("OpenFile: %v", err)
 	}
-	if _, err := reloaded.wb.SheetByName("Отчёт по результатам"); err != nil {
+	if _, err := reloaded.wb.SheetByName("Answer Report"); err != nil {
 		t.Fatalf("reloaded Answer Report sheet missing: %v", err)
 	}
 	reMain := reloaded.wb.Sheets[0]

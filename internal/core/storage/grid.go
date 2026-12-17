@@ -17,7 +17,7 @@ func splitChunkKey(k chunkKey) (cr, cc int32) {
 	return int32(k >> 32), int32(k & 0xffffffff)
 }
 
-// SparseGrid stores spreadsheet cells in lazily allocated 64x64 chunks.
+// SparseGrid stores spreadsheet cells in lazily allocated 64x16 chunks.
 type SparseGrid struct {
 	chunks  map[chunkKey]*chunk
 	strings *StringPool
@@ -42,7 +42,7 @@ func (g *SparseGrid) Count() int64 {
 	return g.count
 }
 
-// ChunkCount returns the number of allocated 64x64 chunks.
+// ChunkCount returns the number of allocated 64x16 chunks.
 func (g *SparseGrid) ChunkCount() int {
 	return len(g.chunks)
 }
@@ -52,12 +52,12 @@ func (g *SparseGrid) GetRecord(ref coord.CellRef) CellRecord {
 	if !ref.Valid() {
 		return CellRecord{}
 	}
-	ck := makeChunkKey(ref.Row>>chunkShift, ref.Col>>chunkShift)
+	ck := makeChunkKey(ref.Row>>chunkRowShift, ref.Col>>chunkColShift)
 	ch, ok := g.chunks[ck]
 	if !ok {
 		return CellRecord{}
 	}
-	rec, _ := ch.get(ref.Row&chunkMask, ref.Col&chunkMask)
+	rec, _ := ch.get(ref.Row&chunkRowMask, ref.Col&chunkColMask)
 	return rec
 }
 
@@ -66,14 +66,14 @@ func (g *SparseGrid) SetRecord(ref coord.CellRef, rec CellRecord) {
 	if !ref.Valid() {
 		return
 	}
-	ck := makeChunkKey(ref.Row>>chunkShift, ref.Col>>chunkShift)
+	ck := makeChunkKey(ref.Row>>chunkRowShift, ref.Col>>chunkColShift)
 	ch, ok := g.chunks[ck]
 	if rec.IsBlank() {
 		if !ok {
 			return
 		}
 		prevCount := ch.count
-		ch.set(ref.Row&chunkMask, ref.Col&chunkMask, rec)
+		ch.set(ref.Row&chunkRowMask, ref.Col&chunkColMask, rec)
 		g.count -= int64(prevCount - ch.count)
 		if ch.count == 0 {
 			delete(g.chunks, ck)
@@ -86,7 +86,7 @@ func (g *SparseGrid) SetRecord(ref coord.CellRef, rec CellRecord) {
 		g.chunks[ck] = ch
 	}
 	prevCount := ch.count
-	ch.set(ref.Row&chunkMask, ref.Col&chunkMask, rec)
+	ch.set(ref.Row&chunkRowMask, ref.Col&chunkColMask, rec)
 	g.count += int64(ch.count) - int64(prevCount)
 }
 
@@ -159,20 +159,20 @@ func (g *SparseGrid) RangeRect(rect coord.RangeRef, fn func(ref coord.CellRef, r
 		return
 	}
 
-	crStart := n.Start.Row >> chunkShift
-	crEnd := n.End.Row >> chunkShift
-	ccStart := n.Start.Col >> chunkShift
-	ccEnd := n.End.Col >> chunkShift
+	crStart := n.Start.Row >> chunkRowShift
+	crEnd := n.End.Row >> chunkRowShift
+	ccStart := n.Start.Col >> chunkColShift
+	ccEnd := n.End.Col >> chunkColShift
 
 	for cr := crStart; cr <= crEnd; cr++ {
-		baseRow := cr << chunkShift
+		baseRow := cr << chunkRowShift
 		lrStart := int32(0)
 		if cr == crStart {
-			lrStart = n.Start.Row & chunkMask
+			lrStart = n.Start.Row & chunkRowMask
 		}
-		lrEnd := int32(chunkMask)
+		lrEnd := int32(chunkRowMask)
 		if cr == crEnd {
-			lrEnd = n.End.Row & chunkMask
+			lrEnd = n.End.Row & chunkRowMask
 		}
 
 		for cc := ccStart; cc <= ccEnd; cc++ {
@@ -180,30 +180,30 @@ func (g *SparseGrid) RangeRect(rect coord.RangeRef, fn func(ref coord.CellRef, r
 			if !ok {
 				continue
 			}
-			baseCol := cc << chunkShift
+			baseCol := cc << chunkColShift
 			lcStart := int32(0)
 			if cc == ccStart {
-				lcStart = n.Start.Col & chunkMask
+				lcStart = n.Start.Col & chunkColMask
 			}
-			lcEnd := int32(chunkMask)
+			lcEnd := int32(chunkColMask)
 			if cc == ccEnd {
-				lcEnd = n.End.Col & chunkMask
+				lcEnd = n.End.Col & chunkColMask
 			}
 
-			// Build a 64-bit column mask covering [lcStart, lcEnd].
+			// Build a 16-bit column mask covering [lcStart, lcEnd].
 			width := uint(lcEnd - lcStart + 1)
-			var colMask uint64
-			if width >= 64 {
-				colMask = ^uint64(0)
+			var colMask uint16
+			if width >= chunkCols {
+				colMask = ^uint16(0)
 			} else {
-				colMask = ((uint64(1) << width) - 1) << uint(lcStart)
+				colMask = ((uint16(1) << width) - 1) << uint(lcStart)
 			}
 
 			for lr := lrStart; lr <= lrEnd; lr++ {
 				rowBits := ch.present[lr] & colMask
 				for rowBits != 0 {
-					lc := int32(bits.TrailingZeros64(rowBits))
-					rowBits &^= uint64(1) << uint(lc)
+					lc := int32(bits.TrailingZeros16(rowBits))
+					rowBits &^= uint16(1) << uint(lc)
 					ref := coord.CellRef{Row: baseRow + lr, Col: baseCol + lc}
 					if !fn(ref, ch.cells[localIndex(lr, lc)]) {
 						return
@@ -218,13 +218,13 @@ func (g *SparseGrid) RangeRect(rect coord.RangeRef, fn func(ref coord.CellRef, r
 func (g *SparseGrid) ForEach(fn func(ref coord.CellRef, rec CellRecord) bool) {
 	for ck, ch := range g.chunks {
 		cr, cc := splitChunkKey(ck)
-		baseRow := cr << chunkShift
-		baseCol := cc << chunkShift
-		for lr := int32(0); lr < chunkSize; lr++ {
+		baseRow := cr << chunkRowShift
+		baseCol := cc << chunkColShift
+		for lr := int32(0); lr < chunkRows; lr++ {
 			rowBits := ch.present[lr]
 			for rowBits != 0 {
-				lc := int32(bits.TrailingZeros64(rowBits))
-				rowBits &^= uint64(1) << uint(lc)
+				lc := int32(bits.TrailingZeros16(rowBits))
+				rowBits &^= uint16(1) << uint(lc)
 				ref := coord.CellRef{Row: baseRow + lr, Col: baseCol + lc}
 				if !fn(ref, ch.cells[localIndex(lr, lc)]) {
 					return
@@ -358,4 +358,42 @@ func (g *SparseGrid) ShiftColsBand(atCol, delta, rowLo, rowHi int32) []CellSnaps
 		g.SetRecord(coord.CellRef{Row: s.Ref.Row, Col: s.Ref.Col + delta}, s.Rec)
 	}
 	return removed
+}
+
+// BulkWriter accelerates sequential row-major inserts by caching the last accessed 64x16 chunk.
+type BulkWriter struct {
+	grid      *SparseGrid
+	lastKey   chunkKey
+	lastChunk *chunk
+}
+
+// NewBulkWriter returns a BulkWriter bound to g.
+func (g *SparseGrid) NewBulkWriter() *BulkWriter {
+	return &BulkWriter{grid: g}
+}
+
+// Set writes a non-blank CellRecord at ref using cached chunk lookups.
+func (w *BulkWriter) Set(ref coord.CellRef, rec CellRecord) {
+	if !ref.Valid() {
+		return
+	}
+	if rec.IsBlank() {
+		w.grid.SetRecord(ref, rec)
+		return
+	}
+	ck := makeChunkKey(ref.Row>>chunkRowShift, ref.Col>>chunkColShift)
+	ch := w.lastChunk
+	if ch == nil || ck != w.lastKey {
+		var ok bool
+		ch, ok = w.grid.chunks[ck]
+		if !ok {
+			ch = &chunk{}
+			w.grid.chunks[ck] = ch
+		}
+		w.lastKey = ck
+		w.lastChunk = ch
+	}
+	prevCount := ch.count
+	ch.set(ref.Row&chunkRowMask, ref.Col&chunkColMask, rec)
+	w.grid.count += int64(ch.count) - int64(prevCount)
 }

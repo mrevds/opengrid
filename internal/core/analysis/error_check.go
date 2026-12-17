@@ -15,7 +15,7 @@ import (
 	"opengrid/internal/core/workbook"
 )
 
-// FormulaIssueKind classifies findings from Sheet Error Checking ("Проверка ошибок").
+// FormulaIssueKind classifies findings from Sheet Error Checking.
 type FormulaIssueKind string
 
 // Supported error-checking issue kinds.
@@ -74,7 +74,7 @@ func CheckSheetErrors(wb *workbook.Workbook, sh *workbook.Sheet) []FormulaIssue 
 				Col:     ref.Col,
 				Addr:    ref.String(),
 				Kind:    IssueError,
-				Title:   "Ошибка в ячейке (" + val.Err.String() + ")",
+				Title:   "Formula error (" + val.Err.String() + ")",
 				Detail:  explainErrorCode(val.Err),
 				Formula: raw,
 				Value:   val.DisplayString(),
@@ -90,8 +90,8 @@ func CheckSheetErrors(wb *workbook.Workbook, sh *workbook.Sheet) []FormulaIssue 
 					Col:     ref.Col,
 					Addr:    ref.String(),
 					Kind:    IssueNumberAsText,
-					Title:   "Число сохранено как текст",
-					Detail:  fmt.Sprintf("Значение «%s» хранится как текст и не участвует в СУММ/СРЗНАЧ.", val.Str),
+					Title:   "Number stored as text",
+					Detail:  fmt.Sprintf("Value %q is stored as text and ignored by SUM/AVERAGE.", val.Str),
 					Value:   val.Str,
 				})
 			}
@@ -117,8 +117,8 @@ func CheckSheetErrors(wb *workbook.Workbook, sh *workbook.Sheet) []FormulaIssue 
 				Col:     ref.Col,
 				Addr:    ref.String(),
 				Kind:    IssueInconsistentFormula,
-				Title:   "Несогласованная формула",
-				Detail:  fmt.Sprintf("Формула в %s отличается от соседних формул в столбце %s.", ref.String(), coord.ColToName(ref.Col)),
+				Title:   "Inconsistent formula",
+				Detail:  fmt.Sprintf("Formula in %s differs from adjacent formulas in column %s.", ref.String(), coord.ColToName(ref.Col)),
 				Formula: fe.raw,
 				Value:   sh.ValueAt(ref).DisplayString(),
 			})
@@ -131,8 +131,8 @@ func CheckSheetErrors(wb *workbook.Workbook, sh *workbook.Sheet) []FormulaIssue 
 				Col:     ref.Col,
 				Addr:    ref.String(),
 				Kind:    IssueEmptyRef,
-				Title:   "Ссылка на пустую ячейку",
-				Detail:  "Формула ссылается на пустые ячейки: " + strings.Join(emptyAddrs, ", ") + ".",
+				Title:   "Formula refers to empty cells",
+				Detail:  "Formula references empty cells: " + strings.Join(emptyAddrs, ", ") + ".",
 				Formula: fe.raw,
 				Value:   sh.ValueAt(ref).DisplayString(),
 			})
@@ -242,24 +242,24 @@ func findEmptyCellRefs(wb *workbook.Workbook, currentSheet *workbook.Sheet, expr
 func explainErrorCode(code value.ErrorCode) string {
 	switch code {
 	case value.ErrDiv0:
-		return "Деление на ноль или пустую ячейку."
+		return "Division by zero or an empty cell."
 	case value.ErrNA:
-		return "Искомое значение не найдено (#Н/Д)."
+		return "Value not available (#N/A)."
 	case value.ErrRef:
-		return "Недопустимая ссылка — строка, столбец или лист были удалены."
+		return "Invalid cell reference — row, column, or sheet was deleted."
 	case value.ErrName:
-		return "Неизвестное имя функции или диапазона."
+		return "Unrecognized function or defined name."
 	case value.ErrValue:
-		return "Неверный тип аргумента или операнда (например, текст вместо числа)."
+		return "Wrong type of argument or operand (e.g., text instead of number)."
 	case value.ErrNum:
-		return "Некорректное числовое значение (например, корень из отрицательного числа)."
+		return "Invalid numeric value (e.g., square root of a negative number)."
 	case value.ErrSpill:
-		return "Область переноса динамического массива перекрыта непустыми ячейками."
+		return "Dynamic array spill range is blocked by non-empty cells."
 	case value.ErrCalc:
-		return "Ошибка вычисления массива (например, пустой результат фильтра)."
+		return "Array calculation error (e.g., empty FILTER result)."
 	case value.ErrCycle:
-		return "Обнаружена циклическая ссылка."
+		return "Circular reference detected."
 	default:
-		return "Ошибка вычисления формулы."
+		return "Formula calculation error."
 	}
 }

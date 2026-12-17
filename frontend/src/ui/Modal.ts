@@ -1,11 +1,10 @@
-import type { CellStyle, EvalStep, FormulaPreview, PrintOptions, SortKeyDTO, StylePatch } from "../bridge/types";
-import { DEFAULT_OFFICE_FONTS, ensureSelectHasOption } from "./fonts";
+import type { EvalStep, FormulaPreview, PrintOptions, SortKeyDTO } from "../bridge/types";
 import { FORMULA_CATEGORIES, getFormulaDescription } from "./FormulaCatalog";
 import { getFormulaSignature, parseSignatureParams } from "./FormulaSignatures";
 
 export type UnsavedChoice = "save" | "discard" | "cancel";
 
-export function openUnsavedChangesModal(actionDesc: string): Promise<UnsavedChoice> {
+export function openUnsavedChangesModal(actionDesc: string, workbookName?: string): Promise<UnsavedChoice> {
   return new Promise((resolve) => {
     const backdrop = document.createElement("div");
     backdrop.className = "og-modal-backdrop";
@@ -16,7 +15,7 @@ export function openUnsavedChangesModal(actionDesc: string): Promise<UnsavedChoi
     const head = document.createElement("div");
     head.className = "og-modal-head";
     const titleEl = document.createElement("span");
-    titleEl.textContent = "Несохранённые изменения";
+    titleEl.textContent = "Unsaved Changes";
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "og-btn og-btn-sm";
@@ -28,7 +27,9 @@ export function openUnsavedChangesModal(actionDesc: string): Promise<UnsavedChoi
     const msgEl = document.createElement("p");
     msgEl.style.margin = "4px 0";
     msgEl.style.lineHeight = "1.45";
-    msgEl.textContent = `В текущей книге есть несохранённые изменения. Сохранить их перед действием «${actionDesc}»?`;
+    msgEl.textContent = workbookName
+      ? `"${workbookName}" has unsaved changes. Save before "${actionDesc}"?`
+      : `The current workbook has unsaved changes. Save before "${actionDesc}"?`;
     body.appendChild(msgEl);
 
     const footer = document.createElement("div");
@@ -36,15 +37,15 @@ export function openUnsavedChangesModal(actionDesc: string): Promise<UnsavedChoi
     const discardBtn = document.createElement("button");
     discardBtn.type = "button";
     discardBtn.className = "og-btn og-btn-danger";
-    discardBtn.textContent = "Не сохранять";
+    discardBtn.textContent = "Don't Save";
     const cancelBtn = document.createElement("button");
     cancelBtn.type = "button";
     cancelBtn.className = "og-btn";
-    cancelBtn.textContent = "Отмена";
+    cancelBtn.textContent = "Cancel";
     const saveBtn = document.createElement("button");
     saveBtn.type = "button";
     saveBtn.className = "og-btn og-btn-primary";
-    saveBtn.textContent = "Сохранить";
+    saveBtn.textContent = "Save";
     footer.append(discardBtn, cancelBtn, saveBtn);
 
     const finish = (choice: UnsavedChoice): void => {
@@ -114,11 +115,11 @@ export function openConfirmModal(opts: {
     const cancelBtn = document.createElement("button");
     cancelBtn.type = "button";
     cancelBtn.className = "og-btn";
-    cancelBtn.textContent = opts.cancelLabel ?? "Отмена";
+    cancelBtn.textContent = opts.cancelLabel ?? "Cancel";
     const okBtn = document.createElement("button");
     okBtn.type = "button";
     okBtn.className = opts.danger ? "og-btn og-btn-danger" : "og-btn og-btn-primary";
-    okBtn.textContent = opts.confirmLabel ?? "Продолжить";
+    okBtn.textContent = opts.confirmLabel ?? "Continue";
     footer.append(cancelBtn, okBtn);
 
     const finish = (accepted: boolean): void => {
@@ -201,11 +202,11 @@ export function openInputModal(opts: {
   const cancelBtn = document.createElement("button");
   cancelBtn.type = "button";
   cancelBtn.className = "og-btn";
-  cancelBtn.textContent = "Отмена";
+  cancelBtn.textContent = "Cancel";
   const okBtn = document.createElement("button");
   okBtn.type = "button";
   okBtn.className = "og-btn og-btn-primary";
-  okBtn.textContent = opts.confirmLabel ?? "ОК";
+  okBtn.textContent = opts.confirmLabel ?? "OK";
   footer.append(cancelBtn, okBtn);
 
   const close = (): void => { backdrop.remove(); };
@@ -239,235 +240,7 @@ export function openInputModal(opts: {
   input.select();
 }
 
-export function openFormatCellsModal(
-  current: CellStyle,
-  onApply: (patch: StylePatch, borderMode: string | null) => void,
-  fontFamilies: readonly string[] = DEFAULT_OFFICE_FONTS
-): void {
-  const backdrop = document.createElement("div");
-  backdrop.className = "og-modal-backdrop";
-
-  const card = document.createElement("div");
-  card.className = "og-modal-card og-modal-wide";
-
-  const head = document.createElement("div");
-  head.className = "og-modal-head";
-  const titleEl = document.createElement("span");
-  titleEl.textContent = "Формат ячеек";
-  const closeBtn = document.createElement("button");
-  closeBtn.type = "button";
-  closeBtn.className = "og-btn og-btn-sm";
-  closeBtn.textContent = "✕";
-  head.append(titleEl, closeBtn);
-
-  const body = document.createElement("div");
-  body.className = "og-modal-body og-fmt-grid";
-
-  // Number Format
-  const nfIn = document.createElement("input");
-  nfIn.className = "og-input";
-  nfIn.value = current.numFmt || "General";
-  const nfPreset = document.createElement("select");
-  nfPreset.className = "og-select";
-  const presets: Array<[string, string]> = [
-    ["General", "Общий"],
-    ["#,##0.00", "Числовой (1 234,56)"],
-    ["#,##0.00;[Red](#,##0.00);\"-\"", "Бухгалтерский (красные отрицательные)"],
-    ["#,##0.00 ₽", "Денежный ₽"],
-    ["$#,##0.00", "Денежный $"],
-    ["0.00%", "Процентный %"],
-    ["0.00E+00", "Экспоненциальный"],
-    ["dd.mm.yyyy", "Дата (ДД.ММ.ГГГГ)"],
-    ["[h]:mm:ss", "Длительность ([ч]:мм:сс)"]
-  ];
-  for (const [code, label] of presets) {
-    const o = document.createElement("option");
-    o.value = code;
-    o.textContent = label;
-    if (code === nfIn.value) o.selected = true;
-    nfPreset.appendChild(o);
-  }
-  nfPreset.addEventListener("change", () => { nfIn.value = nfPreset.value; });
-
-  // Alignment
-  const hSel = document.createElement("select");
-  hSel.className = "og-select";
-  for (const [v, l] of [["0", "По умолчанию"], ["1", "По левому краю"], ["2", "По центру"], ["3", "По правому краю"]] as Array<[string, string]>) {
-    const o = document.createElement("option");
-    o.value = v;
-    o.textContent = l;
-    if (Number(v) === (current.align?.h ?? 0)) o.selected = true;
-    hSel.appendChild(o);
-  }
-  const vSel = document.createElement("select");
-  vSel.className = "og-select";
-  for (const [v, l] of [["1", "По верхнему краю"], ["0", "По середине"], ["2", "По нижнему краю"]] as Array<[string, string]>) {
-    const o = document.createElement("option");
-    o.value = v;
-    o.textContent = l;
-    if (Number(v) === (current.align?.v ?? 0)) o.selected = true;
-    vSel.appendChild(o);
-  }
-  const rotIn = document.createElement("input");
-  rotIn.type = "number";
-  rotIn.min = "-90";
-  rotIn.max = "90";
-  rotIn.className = "og-input";
-  rotIn.value = String(current.align?.rot ?? 0);
-
-  const indIn = document.createElement("input");
-  indIn.type = "number";
-  indIn.min = "0";
-  indIn.max = "10";
-  indIn.className = "og-input";
-  indIn.value = String(current.align?.indent ?? 0);
-
-  const wrapCb = document.createElement("input");
-  wrapCb.type = "checkbox";
-  wrapCb.checked = Boolean(current.align?.wrap);
-  const wrapLbl = document.createElement("label");
-  wrapLbl.className = "og-fp-item";
-  wrapLbl.append(wrapCb, document.createTextNode(" Переносить текст по словам"));
-
-  // Font & Colors & Borders
-  const famSel = document.createElement("select");
-  famSel.className = "og-select";
-  const activeFam = current.font?.family || "Calibri";
-  for (const f of fontFamilies) {
-    const o = document.createElement("option");
-    o.value = f;
-    o.textContent = f;
-    famSel.appendChild(o);
-  }
-  ensureSelectHasOption(famSel, activeFam);
-  famSel.value = activeFam;
-  const sizeIn = document.createElement("input");
-  sizeIn.type = "number";
-  sizeIn.min = "8";
-  sizeIn.max = "72";
-  sizeIn.className = "og-input";
-  sizeIn.value = String(current.font?.size || 11);
-
-  const bCb = document.createElement("input");
-  bCb.type = "checkbox";
-  bCb.checked = Boolean(current.font?.bold);
-  const iCb = document.createElement("input");
-  iCb.type = "checkbox";
-  iCb.checked = Boolean(current.font?.italic);
-  const uSel = document.createElement("select");
-  uSel.className = "og-select";
-  const curU = current.font?.underlineStyle || (current.font?.underline ? "single" : "");
-  for (const [val, lbl] of [
-    ["", "Нет"],
-    ["single", "Одинарное"],
-    ["double", "Двойное"],
-    ["singleAccounting", "Бухгалтерское одинарное"],
-    ["doubleAccounting", "Бухгалтерское двойное"]
-  ] as const) {
-    const o = document.createElement("option");
-    o.value = val;
-    o.textContent = lbl;
-    if (val === curU) o.selected = true;
-    uSel.appendChild(o);
-  }
-  const sCb = document.createElement("input");
-  sCb.type = "checkbox";
-  sCb.checked = Boolean(current.font?.strikethrough);
-
-  const styleChecks = document.createElement("div");
-  styleChecks.className = "og-rb-row";
-  for (const [el, txt] of [[bCb, "Жирный"], [iCb, "Курсив"], [sCb, "Зачёрк."]] as Array<[HTMLInputElement, string]>) {
-    const l = document.createElement("label");
-    l.className = "og-fp-item";
-    l.append(el, document.createTextNode(` ${txt}`));
-    styleChecks.appendChild(l);
-  }
-
-  const borderSel = document.createElement("select");
-  borderSel.className = "og-select";
-  for (const [m, l] of [
-    ["", "(без изменений)"],
-    ["all", "Все границы"],
-    ["outer", "Внешние границы"],
-    ["outer_thick", "Толстые внешние границы"],
-    ["bottom", "Нижняя граница"],
-    ["bottom_double", "Нижняя двойная граница"],
-    ["dashed", "Пунктирные границы"],
-    ["none", "Убрать границы"]
-  ] as Array<[string, string]>) {
-    const o = document.createElement("option");
-    o.value = m;
-    o.textContent = l;
-    borderSel.appendChild(o);
-  }
-
-  const mkRow = (label: string, el: HTMLElement): HTMLDivElement => {
-    const d = document.createElement("div");
-    const l = document.createElement("label");
-    l.className = "og-field-label";
-    l.textContent = label;
-    d.append(l, el);
-    return d;
-  };
-
-  body.append(
-    mkRow("Категория числового формата:", nfPreset),
-    mkRow("Пользовательский код формата:", nfIn),
-    mkRow("Шрифт:", famSel),
-    mkRow("Размер шрифта (pt):", sizeIn),
-    styleChecks,
-    mkRow("Подчёркивание:", uSel),
-    mkRow("По горизонтали:", hSel),
-    mkRow("По вертикали:", vSel),
-    mkRow("Поворот текста (-90..90°):", rotIn),
-    mkRow("Отступ (0..10):", indIn),
-    wrapLbl,
-    mkRow("Границы диапазона:", borderSel)
-  );
-
-  const footer = document.createElement("div");
-  footer.className = "og-modal-footer";
-  const cancelBtn = document.createElement("button");
-  cancelBtn.type = "button";
-  cancelBtn.className = "og-btn";
-  cancelBtn.textContent = "Отмена";
-  const okBtn = document.createElement("button");
-  okBtn.type = "button";
-  okBtn.className = "og-btn og-btn-primary";
-  okBtn.textContent = "Применить";
-  footer.append(cancelBtn, okBtn);
-
-  const close = (): void => { backdrop.remove(); };
-  closeBtn.addEventListener("click", close);
-  cancelBtn.addEventListener("click", close);
-  backdrop.addEventListener("click", (e) => {
-    if (e.target === backdrop) close();
-  });
-  okBtn.addEventListener("click", () => {
-    const patch: StylePatch = {
-      numFmt: nfIn.value,
-      fontFamily: famSel.value,
-      fontSize: Number(sizeIn.value) || 11,
-      bold: bCb.checked,
-      italic: iCb.checked,
-      underline: uSel.value !== "",
-      underlineStyle: uSel.value as "" | "single" | "double" | "singleAccounting" | "doubleAccounting",
-      strikethrough: sCb.checked,
-      hAlign: Number(hSel.value),
-      vAlign: Number(vSel.value),
-      rotation: Number(rotIn.value) || 0,
-      indent: Math.max(0, Math.min(10, Number(indIn.value) || 0)),
-      wrapText: wrapCb.checked
-    };
-    const bMode = borderSel.value || null;
-    close();
-    onApply(patch, bMode);
-  });
-
-  card.append(head, body, footer);
-  backdrop.appendChild(card);
-  document.body.appendChild(backdrop);
-}
+export { openFormatCellsModal } from "./FormatCellsDialog";
 
 export function openMultiSortModal(
   headers: string[],
@@ -478,92 +251,160 @@ export function openMultiSortModal(
   backdrop.className = "og-modal-backdrop";
 
   const card = document.createElement("div");
-  card.className = "og-modal-card";
+  card.className = "og-modal-card og-modal-wide";
+  card.style.width = "560px";
 
   const head = document.createElement("div");
   head.className = "og-modal-head";
   const titleEl = document.createElement("span");
-  titleEl.textContent = "Настраиваемая сортировка";
-  const closeBtn = document.createElement("button");
-  closeBtn.type = "button";
-  closeBtn.className = "og-btn og-btn-sm";
-  closeBtn.textContent = "✕";
-  head.append(titleEl, closeBtn);
+  titleEl.textContent = "Sort";
+  head.appendChild(titleEl);
 
   const body = document.createElement("div");
   body.className = "og-modal-body";
 
+  const bar = document.createElement("div");
+  bar.className = "og-rb-row";
+  bar.style.cssText = "display:flex;gap:6px;align-items:center;flex-wrap:wrap";
+  const mkBtn = (label: string): HTMLButtonElement => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "og-btn";
+    b.textContent = label;
+    return b;
+  };
+  const addBtn = mkBtn("Add Level");
+  const delBtn = mkBtn("Delete Level");
+  const copyBtn = mkBtn("Copy Level");
   const hdrCb = document.createElement("input");
   hdrCb.type = "checkbox";
   hdrCb.checked = true;
   const hdrLbl = document.createElement("label");
   hdrLbl.className = "og-fp-item";
-  hdrLbl.append(hdrCb, document.createTextNode(" Первая строка — заголовки столбцов"));
-  body.appendChild(hdrLbl);
+  hdrLbl.style.marginLeft = "auto";
+  hdrLbl.append(hdrCb, document.createTextNode(" My data has headers"));
+  bar.append(addBtn, delBtn, copyBtn, hdrLbl);
+  body.appendChild(bar);
 
-  const levelsWrap = document.createElement("div");
-  levelsWrap.className = "og-rb-col";
-  body.appendChild(levelsWrap);
+  const grid = document.createElement("div");
+  grid.style.cssText = "display:grid;grid-template-columns:70px 1fr 130px 1fr;gap:6px 8px;align-items:center";
+  body.appendChild(grid);
 
-  const rows: Array<{ colSel: HTMLSelectElement; dirSel: HTMLSelectElement }> = [];
-  const addLevel = (defaultIdx: number): void => {
-    const row = document.createElement("div");
-    row.className = "og-rb-row";
+  interface Level {
+    label: HTMLElement;
+    colSel: HTMLSelectElement;
+    onSel: HTMLSelectElement;
+    dirSel: HTMLSelectElement;
+  }
+  const levels: Level[] = [];
+  let selected = 0;
+
+  const colLabel = (i: number): string => {
+    const h = headers[i] ?? "";
+    return hdrCb.checked ? h : `Column ${String.fromCharCode(65 + ((startCol + i) % 26))}`;
+  };
+  const relabel = (): void => {
+    levels.forEach((lv, i) => {
+      lv.label.textContent = i === 0 ? "Sort by" : "Then by";
+      lv.label.style.fontWeight = i === selected ? "600" : "400";
+    });
+    delBtn.disabled = levels.length <= 1;
+  };
+  const refreshColumnNames = (): void => {
+    for (const lv of levels) {
+      Array.from(lv.colSel.options).forEach((o, i) => { o.textContent = colLabel(i); });
+    }
+  };
+
+  const buildGridHeader = (): void => {
+    for (const t of ["", "Column", "Sort On", "Order"]) {
+      const h = document.createElement("div");
+      h.className = "og-field-label";
+      h.textContent = t;
+      grid.appendChild(h);
+    }
+  };
+  buildGridHeader();
+
+  const addLevel = (colIdx: number, desc = false): void => {
+    const label = document.createElement("div");
+    label.style.cursor = "pointer";
     const colSel = document.createElement("select");
     colSel.className = "og-select";
-    headers.forEach((h, i) => {
+    headers.forEach((_, i) => {
       const o = document.createElement("option");
       o.value = String(startCol + i);
-      o.textContent = h;
-      if (i === defaultIdx) o.selected = true;
+      o.textContent = colLabel(i);
       colSel.appendChild(o);
     });
+    colSel.selectedIndex = Math.max(0, Math.min(colIdx, headers.length - 1));
+    const onSel = document.createElement("select");
+    onSel.className = "og-select";
+    const oo = document.createElement("option");
+    oo.textContent = "Cell Values";
+    onSel.appendChild(oo);
     const dirSel = document.createElement("select");
     dirSel.className = "og-select";
-    for (const [val, lbl] of [["asc", "По возрастанию (А→Я)"], ["desc", "По убыванию (Я→А)"]] as Array<[string, string]>) {
+    for (const [val, lbl] of [["asc", "A to Z"], ["desc", "Z to A"]] as Array<[string, string]>) {
       const o = document.createElement("option");
       o.value = val;
       o.textContent = lbl;
       dirSel.appendChild(o);
     }
-    row.append(colSel, dirSel);
-    levelsWrap.appendChild(row);
-    rows.push({ colSel, dirSel });
+    dirSel.value = desc ? "desc" : "asc";
+    const lv: Level = { label, colSel, onSel, dirSel };
+    levels.push(lv);
+    const idx = levels.length - 1;
+    const pick = (): void => { selected = levels.indexOf(lv); relabel(); };
+    label.addEventListener("click", pick);
+    for (const el of [colSel, onSel, dirSel]) el.addEventListener("focus", pick);
+    grid.append(label, colSel, onSel, dirSel);
+    selected = idx;
+    relabel();
+  };
+  const removeLevel = (idx: number): void => {
+    const lv = levels[idx];
+    if (!lv || levels.length <= 1) return;
+    for (const el of [lv.label, lv.colSel, lv.onSel, lv.dirSel]) el.remove();
+    levels.splice(idx, 1);
+    selected = Math.min(selected, levels.length - 1);
+    relabel();
   };
 
   addLevel(0);
-  if (headers.length > 1) addLevel(1);
-
-  const addLvlBtn = document.createElement("button");
-  addLvlBtn.type = "button";
-  addLvlBtn.className = "og-btn";
-  addLvlBtn.textContent = "+ Добавить уровень сортировки";
-  addLvlBtn.addEventListener("click", () => { addLevel(Math.min(rows.length, headers.length - 1)); });
-  body.appendChild(addLvlBtn);
+  addBtn.addEventListener("click", () => { addLevel(Math.min(levels.length, headers.length - 1)); });
+  delBtn.addEventListener("click", () => { removeLevel(selected); });
+  copyBtn.addEventListener("click", () => {
+    const src = levels[selected];
+    if (src) addLevel(src.colSel.selectedIndex, src.dirSel.value === "desc");
+  });
+  hdrCb.addEventListener("change", refreshColumnNames);
 
   const footer = document.createElement("div");
   footer.className = "og-modal-footer";
-  const cancelBtn = document.createElement("button");
-  cancelBtn.type = "button";
-  cancelBtn.className = "og-btn";
-  cancelBtn.textContent = "Отмена";
-  const okBtn = document.createElement("button");
-  okBtn.type = "button";
+  const cancelBtn = mkBtn("Cancel");
+  const okBtn = mkBtn("OK");
   okBtn.className = "og-btn og-btn-primary";
-  okBtn.textContent = "Сортировать";
   footer.append(cancelBtn, okBtn);
 
-  const close = (): void => { backdrop.remove(); };
-  closeBtn.addEventListener("click", close);
+  const close = (): void => {
+    document.removeEventListener("keydown", onKey, true);
+    backdrop.remove();
+  };
+  const onKey = (e: KeyboardEvent): void => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    }
+  };
+  document.addEventListener("keydown", onKey, true);
   cancelBtn.addEventListener("click", close);
-  backdrop.addEventListener("click", (e) => {
+  backdrop.addEventListener("mousedown", (e) => {
     if (e.target === backdrop) close();
   });
   okBtn.addEventListener("click", () => {
-    const keys: SortKeyDTO[] = rows.map((r) => ({
-      col: Number(r.colSel.value),
-      desc: r.dirSel.value === "desc"
-    }));
+    const keys: SortKeyDTO[] = levels.map((l) => ({ col: Number(l.colSel.value), desc: l.dirSel.value === "desc" }));
     const hasHdr = hdrCb.checked;
     close();
     onSort(keys, hasHdr);
@@ -588,7 +429,7 @@ export function openSparklineModal(
   const head = document.createElement("div");
   head.className = "og-modal-head";
   const titleEl = document.createElement("span");
-  titleEl.textContent = "Создание спарклайна (мини-графика)";
+  titleEl.textContent = "Create Sparkline";
   const closeBtn = document.createElement("button");
   closeBtn.type = "button";
   closeBtn.className = "og-btn og-btn-sm";
@@ -600,14 +441,14 @@ export function openSparklineModal(
 
   const lbl1 = document.createElement("label");
   lbl1.className = "og-field-label";
-  lbl1.textContent = "Диапазон числовых данных (например, B2:E2):";
+  lbl1.textContent = "Data range (e.g., B2:E2):";
   const rangeIn = document.createElement("input");
   rangeIn.className = "og-input";
   rangeIn.value = defaultRange;
 
   const lbl2 = document.createElement("label");
   lbl2.className = "og-field-label";
-  lbl2.textContent = "Ячейка размещения мини-графика (например, F2):";
+  lbl2.textContent = "Location cell (e.g., F2):";
   const targetIn = document.createElement("input");
   targetIn.className = "og-input";
   targetIn.value = defaultTarget;
@@ -619,11 +460,11 @@ export function openSparklineModal(
   const cancelBtn = document.createElement("button");
   cancelBtn.type = "button";
   cancelBtn.className = "og-btn";
-  cancelBtn.textContent = "Отмена";
+  cancelBtn.textContent = "Cancel";
   const okBtn = document.createElement("button");
   okBtn.type = "button";
   okBtn.className = "og-btn og-btn-primary";
-  okBtn.textContent = "Вставить";
+  okBtn.textContent = "Insert";
   footer.append(cancelBtn, okBtn);
 
   const close = (): void => { backdrop.remove(); };
@@ -649,24 +490,24 @@ export function openSparklineModal(
 }
 
 const PRINT_PAPERS: Array<[string, string]> = [
-  ["A4", "A4 · 21 × 29,7 см"],
-  ["A3", "A3 · 29,7 × 42 см"],
-  ["A5", "A5 · 14,8 × 21 см"],
-  ["Letter", "Letter · 21,6 × 27,9 см"],
-  ["Legal", "Legal · 21,6 × 35,6 см"]
+  ["A4", "A4 · 21 × 29.7 cm"],
+  ["A3", "A3 · 29.7 × 42 cm"],
+  ["A5", "A5 · 14.8 × 21 cm"],
+  ["Letter", "Letter · 21.6 × 27.9 cm"],
+  ["Legal", "Legal · 21.6 × 35.6 cm"]
 ];
 const PRINT_MARGINS: Array<[string, string]> = [
-  ["normal", "Обычные"],
-  ["narrow", "Узкие"],
-  ["wide", "Широкие"]
+  ["normal", "Normal"],
+  ["narrow", "Narrow"],
+  ["wide", "Wide"]
 ];
 const PRINT_FIT: Array<[NonNullable<PrintOptions["fitMode"]>, string]> = [
-  ["width", "Все столбцы на одной странице"],
-  ["page", "Весь лист на одной странице"],
-  ["none", "Реальный размер"]
+  ["width", "Fit all columns on one page"],
+  ["page", "Fit sheet on one page"],
+  ["none", "Actual size"]
 ];
 const PREVIEW_ZOOMS: Array<[string, string]> = [
-  ["fit", "По ширине окна"],
+  ["fit", "Fit page width"],
   ["0.5", "50%"],
   ["0.75", "75%"],
   ["1", "100%"],
@@ -686,21 +527,21 @@ export function openPrintPreviewModal(opts: {
   const card = document.createElement("div");
   card.className = "og-modal-card og-print-dialog";
   card.setAttribute("role", "dialog");
-  card.setAttribute("aria-label", "Печать");
+  card.setAttribute("aria-label", "Print");
 
   // ---- Left: settings ----
   const side = document.createElement("aside");
   side.className = "og-print-side";
   const title = document.createElement("div");
   title.className = "og-print-title";
-  title.textContent = "Печать";
+  title.textContent = "Print";
   const printBtn = document.createElement("button");
   printBtn.type = "button";
   printBtn.className = "og-btn og-btn-primary og-print-go";
-  printBtn.textContent = "Печать…";
+  printBtn.textContent = "Print…";
   const pagesInfo = document.createElement("div");
   pagesInfo.className = "og-print-pages-info";
-  pagesInfo.textContent = "Подготовка…";
+  pagesInfo.textContent = "Preparing…";
   side.append(title, printBtn, pagesInfo);
 
   const section = (label: string, control: HTMLElement): void => {
@@ -734,7 +575,7 @@ export function openPrintPreviewModal(opts: {
   const orient = document.createElement("div");
   orient.className = "og-print-orient";
   const orientBtns: HTMLButtonElement[] = [];
-  for (const [landscape, text] of [[false, "Книжная"], [true, "Альбомная"]] as Array<[boolean, string]>) {
+  for (const [landscape, text] of [[false, "Portrait"], [true, "Landscape"]] as Array<[boolean, string]>) {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "og-print-orient-btn" + (landscape ? " is-landscape" : "");
@@ -753,13 +594,13 @@ export function openPrintPreviewModal(opts: {
     orientBtns.forEach((b, i) => { b.classList.toggle("active", (i === 1) === cur.landscape); });
   };
   syncOrient();
-  section("Ориентация", orient);
+  section("Orientation", orient);
 
-  const paperItems = PRINT_PAPERS.some(([v]) => v === cur.paper) ? PRINT_PAPERS : [["", "Как в настройках листа"] as [string, string], ...PRINT_PAPERS];
-  section("Размер бумаги", select(paperItems, cur.paper ?? "", (v) => { cur.paper = v; reload(); }));
-  const marginItems = PRINT_MARGINS.some(([v]) => v === cur.margins) ? PRINT_MARGINS : [["", "Как в настройках листа"] as [string, string], ...PRINT_MARGINS];
-  section("Поля", select(marginItems, cur.margins ?? "", (v) => { cur.margins = v; reload(); }));
-  section("Масштаб", select(PRINT_FIT, cur.fitMode, (v) => {
+  const paperItems = PRINT_PAPERS.some(([v]) => v === cur.paper) ? PRINT_PAPERS : [["", "As in sheet settings"] as [string, string], ...PRINT_PAPERS];
+  section("Paper size", select(paperItems, cur.paper ?? "", (v) => { cur.paper = v; reload(); }));
+  const marginItems = PRINT_MARGINS.some(([v]) => v === cur.margins) ? PRINT_MARGINS : [["", "As in sheet settings"] as [string, string], ...PRINT_MARGINS];
+  section("Margins", select(marginItems, cur.margins ?? "", (v) => { cur.margins = v; reload(); }));
+  section("Scaling", select(PRINT_FIT, cur.fitMode, (v) => {
     cur.fitMode = v as PrintOptions["fitMode"];
     cur.fitToPageWidth = v !== "none";
     reload();
@@ -768,24 +609,24 @@ export function openPrintPreviewModal(opts: {
   const checks = document.createElement("div");
   checks.className = "og-print-checks";
   checks.append(
-    check("Линии сетки", cur.showGridlines, (v) => { cur.showGridlines = v; reload(); }),
-    check("Шапка таблицы на каждой странице", cur.repeatHeaderRow, (v) => { cur.repeatHeaderRow = v; reload(); })
+    check("Gridlines", cur.showGridlines, (v) => { cur.showGridlines = v; reload(); }),
+    check("Repeat header row on every page", cur.repeatHeaderRow, (v) => { cur.repeatHeaderRow = v; reload(); })
   );
-  section("Вид", checks);
-  const oneC = document.createElement("div");
-  oneC.className = "og-print-checks";
-  oneC.append(
-    check("«Итого по странице»", Boolean(cur.pageSubtotals), (v) => { cur.pageSubtotals = v; reload(); }),
-    check("«Лист N из M» внизу", Boolean(cur.oneCPageNumbers), (v) => { cur.oneCPageNumbers = v; reload(); })
+  section("View", checks);
+  const pageTotals = document.createElement("div");
+  pageTotals.className = "og-print-checks";
+  pageTotals.append(
+    check("Subtotal per page", Boolean(cur.pageSubtotals), (v) => { cur.pageSubtotals = v; reload(); }),
+    check("Page N of M", Boolean(cur.pageNumbers), (v) => { cur.pageNumbers = v; reload(); })
   );
-  section("Как в 1С", oneC);
+  section("Page totals", pageTotals);
 
   const spacer = document.createElement("div");
   spacer.className = "og-print-spacer";
   const closeBtn = document.createElement("button");
   closeBtn.type = "button";
   closeBtn.className = "og-btn";
-  closeBtn.textContent = "Закрыть";
+  closeBtn.textContent = "Close";
   side.append(spacer, closeBtn);
 
   // ---- Right: paper preview ----
@@ -797,11 +638,11 @@ export function openPrintPreviewModal(opts: {
   pageLabel.className = "og-print-page-label";
   const zoomSel = select(PREVIEW_ZOOMS, "fit", () => { applyZoom(); });
   zoomSel.classList.add("og-print-zoom");
-  zoomSel.title = "Масштаб просмотра";
+  zoomSel.title = "Preview zoom";
   bar.append(pageLabel, zoomSel);
   const iframe = document.createElement("iframe");
   iframe.className = "og-print-frame";
-  iframe.title = "Предпросмотр печати";
+  iframe.title = "Print preview";
   main.append(bar, iframe);
 
   const pagesOf = (): HTMLElement[] => {
@@ -809,10 +650,7 @@ export function openPrintPreviewModal(opts: {
     return doc ? Array.from(doc.querySelectorAll<HTMLElement>(".og-page")) : [];
   };
   const pagesWord = (n: number): string => {
-    const m10 = n % 10, m100 = n % 100;
-    if (m10 === 1 && m100 !== 11) return "страница";
-    if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return "страницы";
-    return "страниц";
+    return n === 1 ? "page" : "pages";
   };
   const updatePageLabel = (): void => {
     const pages = pagesOf();
@@ -825,7 +663,7 @@ export function openPrintPreviewModal(opts: {
     const mid = win.scrollY / zoom + win.innerHeight / zoom / 3;
     let idx = 0;
     pages.forEach((p, i) => { if (p.offsetTop <= mid) idx = i; });
-    pageLabel.textContent = `Страница ${String(idx + 1)} из ${String(pages.length)}`;
+    pageLabel.textContent = `Page ${String(idx + 1)} of ${String(pages.length)}`;
   };
   const applyZoom = (): void => {
     const doc = iframe.contentDocument;
@@ -843,7 +681,7 @@ export function openPrintPreviewModal(opts: {
     window.clearTimeout(timer);
     timer = window.setTimeout(() => {
       const my = ++seq;
-      pagesInfo.textContent = "Подготовка…";
+      pagesInfo.textContent = "Preparing…";
       void opts.renderHTML({ ...cur }).then((html) => {
         if (my === seq) iframe.srcdoc = html;
       });
@@ -851,7 +689,7 @@ export function openPrintPreviewModal(opts: {
   };
   iframe.addEventListener("load", () => {
     const n = pagesOf().length;
-    pagesInfo.textContent = n > 0 ? `${String(n)} ${pagesWord(n)} бумаги` : "";
+    pagesInfo.textContent = n > 0 ? `${String(n)} ${pagesWord(n)}` : "";
     applyZoom();
     iframe.contentWindow?.addEventListener("scroll", updatePageLabel, { passive: true });
   });
@@ -905,7 +743,7 @@ export function openInsertFunctionModal(opts: InsertFunctionOptions): void {
   const head = document.createElement("div");
   head.className = "og-modal-head";
   const titleEl = document.createElement("span");
-  titleEl.textContent = "Мастер функций (fx)";
+  titleEl.textContent = "Insert Function (fx)";
   const closeBtn = document.createElement("button");
   closeBtn.type = "button";
   closeBtn.className = "og-btn og-btn-sm";
@@ -920,13 +758,13 @@ export function openInsertFunctionModal(opts: InsertFunctionOptions): void {
 
   const search = document.createElement("input");
   search.className = "og-input";
-  search.placeholder = "Поиск по имени или описанию (например: НДС, СУММ, облигация, поиск)...";
+  search.placeholder = "Search by function name or description (e.g., SUM, XLOOKUP, bond, lookup)...";
 
   const catSel = document.createElement("select");
   catSel.className = "og-input og-fn-cat-select";
   const allOpt = document.createElement("option");
   allOpt.value = "all";
-  allOpt.textContent = "Все категории";
+  allOpt.textContent = "All categories";
   catSel.appendChild(allOpt);
   for (const cat of FORMULA_CATEGORIES) {
     const o = document.createElement("option");
@@ -954,7 +792,6 @@ export function openInsertFunctionModal(opts: InsertFunctionOptions): void {
   // Build searchable catalog combining FORMULA_CATEGORIES and backend registry names.
   interface SearchItem {
     name: string;
-    ruName?: string;
     desc: string;
     catId: string;
   }
@@ -963,7 +800,6 @@ export function openInsertFunctionModal(opts: InsertFunctionOptions): void {
     for (const item of cat.items) {
       byName.set(item.name.toUpperCase(), {
         name: item.name,
-        ruName: item.ruName,
         desc: item.desc,
         catId: cat.id
       });
@@ -975,7 +811,7 @@ export function openInsertFunctionModal(opts: InsertFunctionOptions): void {
       byName.set(key, {
         name: raw,
         desc: getFormulaDescription(raw),
-        catId: "other_ru"
+        catId: "other"
       });
     }
   }
@@ -1016,7 +852,7 @@ export function openInsertFunctionModal(opts: InsertFunctionOptions): void {
     const formula = buildCurrentFormula();
     if (!formula) {
       resultPreview.className = "og-fn-preview";
-      resultPreview.textContent = "Введите аргументы для предпросмотра результата (или нажмите «Вставить» для ввода в строке формул).";
+      resultPreview.textContent = "Enter arguments to preview the result (or click \"Insert\" to enter in the formula bar).";
       return;
     }
     if (previewTimer !== null) window.clearTimeout(previewTimer);
@@ -1027,8 +863,8 @@ export function openInsertFunctionModal(opts: InsertFunctionOptions): void {
         if (seq !== previewSeq) return;
         resultPreview.className = `og-fn-preview${res.isError ? " error" : ""}`;
         resultPreview.textContent = res.isError
-          ? `Результат: ${res.errorMsg || res.value || "Ошибка"}`
-          : `Результат (${formula}): ${res.value}`;
+          ? `Result: ${res.errorMsg || res.value || "Error"}`
+          : `Result (${formula}): ${res.value}`;
       });
     }, 120);
   };
@@ -1038,14 +874,14 @@ export function openInsertFunctionModal(opts: InsertFunctionOptions): void {
     argInputs = [];
     activeFnName = item?.name ?? "";
     if (!item) {
-      sigPreview.textContent = "Функции не найдены";
+      sigPreview.textContent = "No functions found";
       descPreview.textContent = "";
       resultPreview.textContent = "";
       return;
     }
     const sig = getFormulaSignature(item.name);
-    sigPreview.textContent = item.ruName ? `${sig}   [${item.ruName}]` : sig;
-    descPreview.textContent = item.desc || "Встроенная функция таблицы.";
+    sigPreview.textContent = sig;
+    descPreview.textContent = item.desc || "Built-in worksheet function.";
 
     const params = parseSignatureParams(sig);
     for (const param of params.slice(0, 6)) {
@@ -1056,7 +892,7 @@ export function openInsertFunctionModal(opts: InsertFunctionOptions): void {
       lbl.textContent = param;
       const inp = document.createElement("input");
       inp.className = "og-input";
-      inp.placeholder = param.startsWith("[") ? "необязательно" : "значение или диапазон (напр. A1:A10)";
+      inp.placeholder = param.startsWith("[") ? "optional" : "value or range (e.g. A1:A10)";
       inp.addEventListener("input", schedulePreview);
       row.append(lbl, inp);
       argsBox.appendChild(row);
@@ -1085,7 +921,6 @@ export function openInsertFunctionModal(opts: InsertFunctionOptions): void {
       if (!q) return true;
       return (
         it.name.toLowerCase().includes(q) ||
-        (it.ruName?.toLowerCase().includes(q) ?? false) ||
         it.desc.toLowerCase().includes(q)
       );
     });
@@ -1099,7 +934,7 @@ export function openInsertFunctionModal(opts: InsertFunctionOptions): void {
       row.type = "button";
       row.className = `og-fn-item${i === selectedIdx ? " active" : ""}`;
       const nameSpan = document.createElement("strong");
-      nameSpan.textContent = it.ruName ? `${it.name} (${it.ruName})` : it.name;
+      nameSpan.textContent = it.name;
       const sigSpan = document.createElement("span");
       sigSpan.className = "og-fn-item-sig";
       sigSpan.textContent = it.desc || getFormulaSignature(it.name);
@@ -1150,11 +985,11 @@ export function openInsertFunctionModal(opts: InsertFunctionOptions): void {
   const cancelBtn = document.createElement("button");
   cancelBtn.type = "button";
   cancelBtn.className = "og-btn";
-  cancelBtn.textContent = "Отмена";
+  cancelBtn.textContent = "Cancel";
   const okBtn = document.createElement("button");
   okBtn.type = "button";
   okBtn.className = "og-btn og-btn-primary";
-  okBtn.textContent = "Вставить";
+  okBtn.textContent = "Insert";
   footer.append(cancelBtn, okBtn);
 
   const onKeyDown = (e: KeyboardEvent): void => {
@@ -1190,7 +1025,7 @@ export function openEvaluateFormulaModal(cellAddr: string, steps: readonly EvalS
   const head = document.createElement("div");
   head.className = "og-modal-head";
   const titleEl = document.createElement("span");
-  titleEl.textContent = `Вычисление формулы — ${cellAddr}`;
+  titleEl.textContent = `Evaluate Formula — ${cellAddr}`;
   const closeBtn = document.createElement("button");
   closeBtn.type = "button";
   closeBtn.className = "og-btn og-btn-sm";
@@ -1216,8 +1051,8 @@ export function openEvaluateFormulaModal(cellAddr: string, steps: readonly EvalS
     if (!st) return;
     const isLast = idx >= steps.length - 1;
     stepMeta.textContent = isLast
-      ? `Шаг ${String(idx + 1)} из ${String(steps.length)} — итоговый результат`
-      : `Шаг ${String(idx + 1)} из ${String(steps.length)} — подчёркнутое выражение будет вычислено следующим`;
+      ? `Step ${String(idx + 1)} of ${String(steps.length)} — final result`
+      : `Step ${String(idx + 1)} of ${String(steps.length)} — the underlined expression will be evaluated next`;
 
     formulaBox.innerHTML = "";
     const chars = Array.from(st.formula);
@@ -1232,11 +1067,14 @@ export function openEvaluateFormulaModal(cellAddr: string, steps: readonly EvalS
 
     detailBox.className = `og-eval-detail${st.isError ? " error" : ""}`;
     detailBox.textContent = isLast
-      ? `Итог: ${st.result}`
+      ? `Result: ${st.result}`
       : `${st.subExpr}  →  ${st.result}`;
+    if (st.explanation) {
+      detailBox.textContent += `\n${st.explanation}`;
+    }
 
     prevBtn.disabled = idx === 0;
-    nextBtn.textContent = isLast ? "Сначала" : "Вычислить";
+    nextBtn.textContent = isLast ? "Restart" : "Evaluate";
   };
 
   const footer = document.createElement("div");
@@ -1244,11 +1082,11 @@ export function openEvaluateFormulaModal(cellAddr: string, steps: readonly EvalS
   const prevBtn = document.createElement("button");
   prevBtn.type = "button";
   prevBtn.className = "og-btn";
-  prevBtn.textContent = "Назад";
+  prevBtn.textContent = "Back";
   const nextBtn = document.createElement("button");
   nextBtn.type = "button";
   nextBtn.className = "og-btn og-btn-primary";
-  nextBtn.textContent = "Вычислить";
+  nextBtn.textContent = "Evaluate";
   footer.append(prevBtn, nextBtn);
 
   const close = (): void => {
@@ -1303,7 +1141,7 @@ export function openCreateNamesModal(
   const head = document.createElement("div");
   head.className = "og-modal-head";
   const titleEl = document.createElement("span");
-  titleEl.textContent = "Создать имена из выделенного диапазона";
+  titleEl.textContent = "Create Names from Selection";
   const closeBtn = document.createElement("button");
   closeBtn.type = "button";
   closeBtn.className = "og-btn og-btn-sm";
@@ -1314,7 +1152,7 @@ export function openCreateNamesModal(
   body.className = "og-modal-body";
   const hint = document.createElement("div");
   hint.className = "og-field-label";
-  hint.textContent = "Создать имена на основе значений в:";
+  hint.textContent = "Create names from values in:";
 
   const mkCheck = (labelText: string, checked: boolean): { wrap: HTMLLabelElement; cb: HTMLInputElement } => {
     const wrap = document.createElement("label");
@@ -1326,21 +1164,21 @@ export function openCreateNamesModal(
     return { wrap, cb };
   };
 
-  const top = mkCheck("строке выше", defaults.topRow);
-  const left = mkCheck("столбце слева", defaults.leftCol);
-  const bottom = mkCheck("строке ниже", defaults.bottomRow);
-  const right = mkCheck("столбце справа", defaults.rightCol);
+  const top = mkCheck("Top row", defaults.topRow);
+  const left = mkCheck("Left column", defaults.leftCol);
+  const bottom = mkCheck("Bottom row", defaults.bottomRow);
+  const right = mkCheck("Right column", defaults.rightCol);
 
   const footer = document.createElement("div");
   footer.className = "og-modal-footer";
   const cancelBtn = document.createElement("button");
   cancelBtn.type = "button";
   cancelBtn.className = "og-btn";
-  cancelBtn.textContent = "Отмена";
+  cancelBtn.textContent = "Cancel";
   const okBtn = document.createElement("button");
   okBtn.type = "button";
   okBtn.className = "og-btn og-btn-primary";
-  okBtn.textContent = "Создать";
+  okBtn.textContent = "Create";
   footer.append(cancelBtn, okBtn);
 
   const close = (): void => {
@@ -1379,4 +1217,150 @@ export function openCreateNamesModal(
   backdrop.appendChild(card);
   document.body.appendChild(backdrop);
   okBtn.focus();
+}
+
+export function openFormulaAutocorrectModal(original: string, suggested: string, reason: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const backdrop = document.createElement("div");
+    backdrop.className = "og-modal-backdrop";
+
+    const card = document.createElement("div");
+    card.className = "og-modal";
+    card.style.maxWidth = "460px";
+
+    const head = document.createElement("div");
+    head.className = "og-modal-head";
+    const titleEl = document.createElement("span");
+    titleEl.textContent = "Formula Correction";
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "og-btn og-btn-sm";
+    closeBtn.textContent = "✕";
+    head.append(titleEl, closeBtn);
+
+    const body = document.createElement("div");
+    body.className = "og-modal-body";
+    const msg = document.createElement("p");
+    msg.textContent = `Did you mean this formula? (${reason})`;
+    const origPre = document.createElement("code");
+    origPre.style.display = "block";
+    origPre.style.opacity = "0.75";
+    origPre.textContent = `Entered: ${original}`;
+    const sugPre = document.createElement("code");
+    sugPre.style.display = "block";
+    sugPre.style.fontWeight = "600";
+    sugPre.textContent = `Suggested: ${suggested}`;
+    body.append(msg, origPre, sugPre);
+
+    const footer = document.createElement("div");
+    footer.className = "og-modal-footer";
+    const keepBtn = document.createElement("button");
+    keepBtn.type = "button";
+    keepBtn.className = "og-btn";
+    keepBtn.textContent = "Keep as Typed";
+    const acceptBtn = document.createElement("button");
+    acceptBtn.type = "button";
+    acceptBtn.className = "og-btn og-btn-primary";
+    acceptBtn.textContent = "Accept Suggestion";
+    footer.append(keepBtn, acceptBtn);
+
+    const done = (ok: boolean): void => {
+      window.removeEventListener("keydown", onKeyDown);
+      backdrop.remove();
+      resolve(ok);
+    };
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        done(false);
+      }
+    };
+
+    closeBtn.addEventListener("click", () => { done(false); });
+    keepBtn.addEventListener("click", () => { done(false); });
+    acceptBtn.addEventListener("click", () => { done(true); });
+    backdrop.addEventListener("click", (e) => {
+      if (e.target === backdrop) done(false);
+    });
+    window.addEventListener("keydown", onKeyDown);
+
+    card.append(head, body, footer);
+    backdrop.appendChild(card);
+    document.body.appendChild(backdrop);
+    acceptBtn.focus();
+  });
+}
+
+export type InsertDeleteChoice = "right" | "down" | "left" | "up" | "row" | "col";
+
+/** Excel's Insert / Delete dialog: shift cells or insert/delete entire rows or columns. */
+export function openInsertDeleteDialog(kind: "Insert" | "Delete", onChoose: (what: InsertDeleteChoice) => void): void {
+  const backdrop = document.createElement("div");
+  backdrop.className = "og-modal-backdrop";
+  const card = document.createElement("div");
+  card.className = "og-modal-card";
+  card.setAttribute("role", "dialog");
+  const head = document.createElement("div");
+  head.className = "og-modal-head";
+  const title = document.createElement("span");
+  title.textContent = kind;
+  head.appendChild(title);
+  const body = document.createElement("div");
+  body.className = "og-modal-body";
+  const options: Array<[InsertDeleteChoice, string]> =
+    kind === "Insert"
+      ? [["right", "Shift cells right"], ["down", "Shift cells down"], ["row", "Entire row"], ["col", "Entire column"]]
+      : [["left", "Shift cells left"], ["up", "Shift cells up"], ["row", "Entire row"], ["col", "Entire column"]];
+  let choice: InsertDeleteChoice = options[1]?.[0] ?? "down";
+  options.forEach(([val, label], i) => {
+    const l = document.createElement("label");
+    l.className = "og-fp-item";
+    const r = document.createElement("input");
+    r.type = "radio";
+    r.name = "og-insdel";
+    r.checked = i === 1;
+    r.addEventListener("change", () => { choice = val; });
+    l.append(r, document.createTextNode(` ${label}`));
+    body.appendChild(l);
+  });
+  const footer = document.createElement("div");
+  footer.className = "og-modal-footer";
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "og-btn";
+  cancel.textContent = "Cancel";
+  const ok = document.createElement("button");
+  ok.type = "button";
+  ok.className = "og-btn og-btn-primary";
+  ok.textContent = "OK";
+  footer.append(cancel, ok);
+  const close = (): void => {
+    document.removeEventListener("keydown", onKey, true);
+    backdrop.remove();
+  };
+  const onKey = (e: KeyboardEvent): void => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      e.stopPropagation();
+      ok.click();
+    }
+  };
+  document.addEventListener("keydown", onKey, true);
+  cancel.addEventListener("click", close);
+  ok.addEventListener("click", () => {
+    close();
+    onChoose(choice);
+  });
+  backdrop.addEventListener("mousedown", (e) => {
+    if (e.target === backdrop) close();
+  });
+  card.append(head, body, footer);
+  backdrop.appendChild(card);
+  document.body.appendChild(backdrop);
+  ok.focus();
 }

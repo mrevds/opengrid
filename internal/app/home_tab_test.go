@@ -334,7 +334,7 @@ func TestHomeTabFeaturesSurviveXLSXRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	a := New(testEnv{dir: dir}, nil, "")
 	sid := a.GetWorkbookMeta().ActiveSheetID
-	_, _ = a.SetCellInput(sid, 0, 0, "Итоги")
+	_, _ = a.SetCellInput(sid, 0, 0, "Totals")
 	_, _ = a.ApplyCellStyle(sid, 0, 0, 0, 0, "heading1")
 	_, _ = a.ApplyCellStyle(sid, 1, 0, 1, 0, "total")
 	_, _ = a.MergeCells(sid, 3, 0, 4, 2, "across")

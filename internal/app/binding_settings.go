@@ -10,7 +10,6 @@ import (
 
 	"opengrid/internal/app/dto"
 	"opengrid/internal/app/settings"
-	"opengrid/internal/core/numfmt"
 	"opengrid/internal/core/style"
 )
 
@@ -21,9 +20,9 @@ const (
 	appRepoURL   = "https://github.com/mrevds/opengrid"
 )
 
-// appVersion is set by release builds:
-// -ldflags "-X opengrid/internal/app.appVersion=1.2.3".
-var appVersion = "0.1.0"
+// appVersion is set at build time (packaging scripts pass the git tag):
+// -ldflags "-X opengrid/internal/app.appVersion=1.2.3". Plain go builds show "dev".
+var appVersion = "dev"
 
 // GetSettings returns the current user preferences.
 func (a *App) GetSettings() settings.Settings {
@@ -49,6 +48,30 @@ func (a *App) SaveSettings(s settings.Settings) (settings.Settings, error) {
 	return saved, nil
 }
 
+// ApplyExcelLikePreset applies the Excel-like UX preset on top of current preferences and saves it.
+func (a *App) ApplyExcelLikePreset() (settings.Settings, error) {
+	next := settings.ApplyExcelLikePreset(a.GetSettings())
+	return a.SaveSettings(next)
+}
+
+// ImportSettingsJSON imports OpenGrid settings JSON or an Excel options/shortcuts profile (JSON or XML) and saves it.
+func (a *App) ImportSettingsJSON(payload string) (settings.Settings, error) {
+	next, err := settings.ImportSettingsOrExcelProfile([]byte(payload), a.GetSettings())
+	if err != nil {
+		return a.GetSettings(), err
+	}
+	return a.SaveSettings(next)
+}
+
+// ExportSettingsJSON returns the current user preferences encoded as indented JSON.
+func (a *App) ExportSettingsJSON() (string, error) {
+	raw, err := settings.ExportJSON(a.GetSettings())
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}
+
 // GetAbout describes the application and its developer.
 func (a *App) GetAbout() dto.AboutInfo {
 	return dto.AboutInfo{Name: appName, Version: appVersion, Developer: appDeveloper, RepoURL: appRepoURL}
@@ -62,7 +85,7 @@ func (a *App) OpenRepoPage() error {
 // applyCalcSettingsLocked sets calculation mode and iteration on the current engine;
 // switching back to automatic recalculates the workbook like Excel does.
 func (a *App) applyCalcSettingsLocked() {
-	numfmt.SetRussianDisplay(a.settings.NumberLocale == settings.LocaleRU)
+	a.syncPythonGateLocked()
 	wasManual := !a.engine.AutoRecalc
 	a.engine.AutoRecalc = !a.settings.ManualCalc
 	iterChanged := a.engine.Iterative != a.settings.Iterative ||
@@ -78,6 +101,7 @@ func (a *App) applyCalcSettingsLocked() {
 
 // onWorkbookLoadedLocked applies settings to a workbook just read from disk and records it as recent.
 func (a *App) onWorkbookLoadedLocked() {
+	a.syncPythonGateLocked()
 	// The file was just recalculated with engine defaults; only iteration changes results.
 	a.engine.AutoRecalc = !a.settings.ManualCalc
 	a.engine.MaxIter = a.settings.MaxIterations
@@ -164,7 +188,7 @@ func (a *App) ChooseFolder() (string, error) {
 		return "", fmt.Errorf("app: desktop runtime not initialized")
 	}
 	return wailsruntime.OpenDirectoryDialog(ctx, wailsruntime.OpenDialogOptions{
-		Title:            "Папка по умолчанию",
+		Title:            "Default Folder",
 		DefaultDirectory: start,
 	})
 }

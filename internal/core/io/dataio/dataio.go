@@ -88,7 +88,7 @@ func (t *table) add(rec *record) error {
 	t.rows = append(t.rows, row)
 	t.cells += len(row)
 	if t.cells > MaxCells {
-		return fmt.Errorf("слишком много данных: больше %d ячеек", MaxCells)
+		return fmt.Errorf("too much data: more than %d cells", MaxCells)
 	}
 	return nil
 }
@@ -123,7 +123,7 @@ func ParseJSON(raw []byte) (Table, error) {
 	dec.UseNumber()
 	doc, err := decodeOrdered(dec)
 	if err != nil {
-		return Table{}, fmt.Errorf("это не JSON: %w", err)
+		return Table{}, fmt.Errorf("not valid JSON: %w", err)
 	}
 	// JSON Lines: several top-level values one after another.
 	if dec.More() {
@@ -131,7 +131,7 @@ func ParseJSON(raw []byte) (Table, error) {
 		for dec.More() {
 			next, err := decodeOrdered(dec)
 			if err != nil {
-				return Table{}, fmt.Errorf("JSON Lines, запись %d: %w", len(docs)+1, err)
+				return Table{}, fmt.Errorf("JSON Lines, record %d: %w", len(docs)+1, err)
 			}
 			docs = append(docs, next)
 		}
@@ -143,7 +143,7 @@ func ParseJSON(raw []byte) (Table, error) {
 		if obj, ok := doc.(*object); ok {
 			arr = []any{obj}
 		} else {
-			return Table{}, fmt.Errorf("в JSON нет списка записей")
+			return Table{}, fmt.Errorf("JSON does not contain a list of records")
 		}
 	}
 	t := newTable()
@@ -155,7 +155,7 @@ func ParseJSON(raw []byte) (Table, error) {
 		}
 	}
 	if len(t.names) == 0 {
-		return Table{}, fmt.Errorf("в JSON нет данных")
+		return Table{}, fmt.Errorf("JSON contains no data")
 	}
 	return t.result(path), nil
 }
@@ -237,7 +237,7 @@ func decodeOrdered(dec *json.Decoder) (any, error) {
 
 func decodeValue(dec *json.Decoder, tok json.Token, depth int) (any, error) {
 	if depth > 200 {
-		return nil, fmt.Errorf("слишком глубокая вложенность")
+		return nil, fmt.Errorf("nesting too deep")
 	}
 	d, ok := tok.(json.Delim)
 	if !ok {
@@ -283,13 +283,13 @@ func decodeValue(dec *json.Decoder, tok json.Token, depth int) (any, error) {
 		_, err := dec.Token() // ']'
 		return arr, err
 	}
-	return nil, fmt.Errorf("неожиданный символ %v", d)
+	return nil, fmt.Errorf("unexpected token %v", d)
 }
 
 func flattenJSON(v any, prefix string, rec *record) {
 	key := prefix
 	if key == "" {
-		key = "Значение"
+		key = "Value"
 	}
 	switch x := v.(type) {
 	case *object:
@@ -372,7 +372,7 @@ func ParseXML(raw []byte) (Table, error) {
 		case "utf-8", "us-ascii", "":
 			return input, nil
 		}
-		return nil, fmt.Errorf("кодировка %s не поддерживается", charset)
+		return nil, fmt.Errorf("unsupported charset %s", charset)
 	}
 	root := &xnode{}
 	stack := []*xnode{root}
@@ -383,13 +383,13 @@ func ParseXML(raw []byte) (Table, error) {
 			break
 		}
 		if err != nil {
-			return Table{}, fmt.Errorf("это не XML: %w", err)
+			return Table{}, fmt.Errorf("not valid XML: %w", err)
 		}
 		switch x := tok.(type) {
 		case xml.StartElement:
 			nodes++
 			if nodes > MaxCells {
-				return Table{}, fmt.Errorf("слишком большой XML")
+				return Table{}, fmt.Errorf("XML too large")
 			}
 			n := &xnode{name: x.Name.Local, attrs: x.Attr}
 			top := stack[len(stack)-1]
@@ -404,7 +404,7 @@ func ParseXML(raw []byte) (Table, error) {
 		}
 	}
 	if len(root.children) == 0 {
-		return Table{}, fmt.Errorf("XML пустой")
+		return Table{}, fmt.Errorf("XML is empty")
 	}
 
 	// Find the parent whose same-named children repeat the most.
@@ -449,7 +449,7 @@ func ParseXML(raw []byte) (Table, error) {
 		}
 	}
 	if len(t.names) == 0 {
-		return Table{}, fmt.Errorf("в XML нет данных")
+		return Table{}, fmt.Errorf("XML contains no data")
 	}
 	return t.result(bestPath), nil
 }

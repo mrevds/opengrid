@@ -124,6 +124,24 @@ export function chartThumbSVG(type: ChartType): string {
     case "columnStacked":
       body = `${axis}<rect x="10" y="22" width="8" height="18" fill="${C1}"/><rect x="10" y="12" width="8" height="10" fill="${C2}"/><rect x="28" y="16" width="8" height="24" fill="${C1}"/><rect x="28" y="6" width="8" height="10" fill="${C2}"/><rect x="46" y="26" width="8" height="14" fill="${C1}"/><rect x="46" y="18" width="8" height="8" fill="${C2}"/>`;
       break;
+    case "columnStacked100":
+      body = `${axis}<rect x="10" y="6" width="8" height="34" fill="${C2}"/><rect x="10" y="22" width="8" height="18" fill="${C1}"/><rect x="28" y="6" width="8" height="34" fill="${C2}"/><rect x="28" y="14" width="8" height="26" fill="${C1}"/><rect x="46" y="6" width="8" height="34" fill="${C2}"/><rect x="46" y="28" width="8" height="12" fill="${C1}"/>`;
+      break;
+    case "barStacked100":
+      body = `<path d="M8 4v38" stroke="#94a3b8"/><rect x="8" y="8" width="26" height="7" fill="${C1}"/><rect x="34" y="8" width="16" height="7" fill="${C2}"/><rect x="8" y="19" width="18" height="7" fill="${C1}"/><rect x="26" y="19" width="24" height="7" fill="${C2}"/><rect x="8" y="30" width="32" height="7" fill="${C1}"/><rect x="40" y="30" width="10" height="7" fill="${C2}"/>`;
+      break;
+    case "areaStacked":
+      body = `${axis}<path d="M8 40V30l10-6 10 3 10-8 12 4v17z" fill="${C2}" fill-opacity=".7"/><path d="M8 30l10-6 10 3 10-8 12 4v-8l-12-4-10 8-10-3-10 6z" fill="${C1}" fill-opacity=".7"/>`;
+      break;
+    case "radar":
+      body = `<polygon points="32,6 52,20 45,41 19,41 12,20" fill="none" stroke="#cbd5e1"/><polygon points="32,12 46,22 40,36 24,36 18,22" fill="${C1}" fill-opacity=".35" stroke="${C1}" stroke-width="1.6"/>`;
+      break;
+    case "funnel":
+      body = `<rect x="8" y="6" width="48" height="7" fill="${C1}"/><rect x="14" y="16" width="36" height="7" fill="${C2}"/><rect x="20" y="26" width="24" height="7" fill="${C3}"/><rect x="26" y="36" width="12" height="7" fill="${C1}"/>`;
+      break;
+    case "bubble":
+      body = `${axis}<path d="M8 4v36" stroke="#94a3b8"/><circle cx="20" cy="28" r="6" fill="${C1}" fill-opacity=".6"/><circle cx="38" cy="18" r="9" fill="${C2}" fill-opacity=".6"/><circle cx="50" cy="31" r="4" fill="${C3}" fill-opacity=".7"/>`;
+      break;
     case "bar":
       body = `<path d="M8 4v38" stroke="#94a3b8"/><rect x="8" y="7" width="34" height="4" fill="${C1}"/><rect x="8" y="12" width="24" height="4" fill="${C2}"/><rect x="8" y="21" width="44" height="4" fill="${C1}"/><rect x="8" y="26" width="30" height="4" fill="${C2}"/><rect x="8" y="34" width="20" height="4" fill="${C1}"/>`;
       break;
@@ -177,37 +195,43 @@ export function chartThumbSVG(type: ChartType): string {
 
 export const CHART_FAMILIES: Array<{ title: string; types: Array<[ChartType, string]> }> = [
   {
-    title: "Гистограммы и линейчатые",
+    title: "Column & Bar",
     types: [
-      ["column", "С группировкой"],
-      ["columnStacked", "С накоплением"],
-      ["bar", "Линейчатая"],
-      ["barStacked", "Линейчатая с накоплением"]
+      ["column", "Clustered Column"],
+      ["columnStacked", "Stacked Column"],
+      ["bar", "Clustered Bar"],
+      ["barStacked", "Stacked Bar"],
+      ["columnStacked100", "100% Stacked Column"],
+      ["barStacked100", "100% Stacked Bar"]
     ]
   },
   {
-    title: "Графики и области",
+    title: "Line & Area",
     types: [
-      ["line", "График"],
-      ["area", "С областями"],
-      ["scatter", "Точечная"]
+      ["line", "Line"],
+      ["area", "Area"],
+      ["areaStacked", "Stacked Area"],
+      ["scatter", "Scatter (X, Y)"],
+      ["bubble", "Bubble"],
+      ["radar", "Radar"]
     ]
   },
   {
-    title: "Круговые",
+    title: "Pie & Doughnut",
     types: [
-      ["pie", "Круговая"],
-      ["doughnut", "Кольцевая"]
+      ["pie", "Pie"],
+      ["doughnut", "Doughnut"]
     ]
   },
   {
-    title: "Статистические и комбинированные",
+    title: "Statistical & Combo",
     types: [
-      ["combo", "Комбинированная (2 оси)"],
-      ["waterfall", "Каскадная (водопад)"],
-      ["pareto", "Парето"],
-      ["histogram", "Гистограмма распределения"],
-      ["boxWhisker", "Ящик с усами"]
+      ["combo", "Combo (2 axes)"],
+      ["waterfall", "Waterfall"],
+      ["pareto", "Pareto"],
+      ["histogram", "Histogram"],
+      ["boxWhisker", "Box & Whisker"],
+      ["funnel", "Funnel"]
     ]
   }
 ];
@@ -228,7 +252,7 @@ interface ListEntry {
   select: () => Promise<void>;
 }
 
-/** Builds a two-pane picker: entries on the left, live preview on the right, "Вставить" in the footer. */
+/** Builds a two-pane picker: entries on the left, live preview on the right, "Insert" in the footer. */
 function pickerDialog(
   title: string,
   sections: Array<{ title: string; entries: ListEntry[] }>,
@@ -283,7 +307,7 @@ function pickerDialog(
       const pick = (): void => {
         current = en.key;
         for (const r of rows) r.classList.toggle("active", r === row);
-        preview.innerHTML = `<div class="og-picker-loading">Строю превью…</div>`;
+        preview.innerHTML = `<div class="og-picker-loading">Building preview…</div>`;
         en.select().catch((err: unknown) => {
           preview.innerHTML = "";
           const e = document.createElement("div");
@@ -307,8 +331,8 @@ function pickerDialog(
     footer.appendChild(extraFooter);
   }
   footer.append(
-    button("Отмена", "og-btn", close),
-    button("Вставить", "og-btn og-btn-primary", () => {
+    button("Cancel", "og-btn", close),
+    button("Insert", "og-btn og-btn-primary", () => {
       if (!current) return;
       close();
       onInsert(current);
@@ -327,7 +351,7 @@ function setInfo(info: HTMLDivElement, title: string, text: string): void {
   info.append(h, p);
 }
 
-/** "Рекомендуемые диаграммы": the user's data drawn as each suggested chart, plus every other type. */
+/** "Recommended Charts": the user's data drawn as each suggested chart, plus every other type. */
 export function openRecommendedChartsDialog(opts: {
   suggestions: ChartSuggestion[];
   preview: (type: ChartType) => Promise<ChartData>;
@@ -365,14 +389,14 @@ export function openRecommendedChartsDialog(opts: {
   });
   const all = ALL_CHARTS.map(([t, name]) => {
     const key = `all:${t}`;
-    reasons.set(key, "Ваши данные в этом виде. Двойной щелчок — вставить.");
+    reasons.set(key, "Your data rendered in this style. Double-click to insert.");
     return entry(key, t, name, "");
   });
   ui = pickerDialog(
-    "Рекомендуемые диаграммы",
+    "Recommended Charts",
     [
-      { title: "Подходят к вашим данным", entries: rec },
-      { title: "Все диаграммы", entries: all }
+      { title: "Recommended for your data", entries: rec },
+      { title: "All Charts", entries: all }
     ],
     (key) => {
       const t = key.split(":").pop() as ChartType;
@@ -403,7 +427,7 @@ function pivotTableHTML(pv: PivotPreview, maxRows: number, maxCols: number): str
   return `<table class="og-pv-table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
 }
 
-/** "Рекомендуемые сводные таблицы" (and "Сводная диаграмма"): previews of ready pivots built from the selection. */
+/** "Recommended PivotTables" (and "PivotChart"): previews of ready pivots built from the selection. */
 export function openRecommendedPivotsDialog(opts: {
   suggestions: PivotSuggestion[];
   withChart: boolean;
@@ -417,7 +441,7 @@ export function openRecommendedPivotsDialog(opts: {
     let p = cache.get(i);
     if (!p) {
       const s = opts.suggestions[i];
-      p = s ? opts.preview(s) : Promise.reject(new Error("нет варианта"));
+      p = s ? opts.preview(s) : Promise.reject(new Error("no option"));
       cache.set(i, p);
     }
     return p;
@@ -440,7 +464,7 @@ export function openRecommendedPivotsDialog(opts: {
   const entries: ListEntry[] = opts.suggestions.map((s, i) => ({
     key: String(i),
     name: s.title,
-    sub: s.agg === "COUNT" ? "количество строк" : s.dateGroup ? "сумма по периодам" : "сумма",
+    sub: s.agg === "COUNT" ? "row count" : s.dateGroup ? "sum by period" : "sum",
     thumb: async () => {
       const pv = await data(i);
       return opts.withChart ? renderChartSVG(chartOf(pv, s, "")) : pivotTableHTML(pv, 4, 3);
@@ -449,7 +473,7 @@ export function openRecommendedPivotsDialog(opts: {
       const pv = await data(i);
       if (!ui) return;
       const more =
-        pv.totalRows > pv.rows.length ? ` Показаны первые строки из ${String(pv.totalRows)}.` : "";
+        pv.totalRows > pv.rows.length ? ` Showing first rows of ${String(pv.totalRows)}.` : "";
       setInfo(ui.info, s.title, s.reason + more);
       ui.preview.innerHTML =
         (opts.withChart
@@ -457,13 +481,13 @@ export function openRecommendedPivotsDialog(opts: {
           : "") + pivotTableHTML(pv, 14, 8);
     }
   }));
-  const custom = button("Своя сводная таблица…", "og-btn", () => {
+  const custom = button("Blank PivotTable…", "og-btn", () => {
     ui?.close();
     opts.onCustom();
   });
   ui = pickerDialog(
-    opts.withChart ? "Сводная диаграмма" : "Рекомендуемые сводные таблицы",
-    [{ title: "Подходят к вашим данным", entries }],
+    opts.withChart ? "PivotChart" : "Recommended PivotTables",
+    [{ title: "Recommended for your data", entries }],
     (key) => {
       const s = opts.suggestions[Number(key)];
       if (s) opts.onInsert(s);
@@ -479,9 +503,9 @@ export type WordArtPreset =
 
 export const WORDART: Record<WordArtPreset, { label: string; spec: Partial<ShapeSpec> }> = {
   title: {
-    label: "Заголовок отчёта",
+    label: "Report Title",
     spec: {
-      text: "Заголовок отчёта",
+      text: "Report Title",
       fontSize: 28,
       bold: true,
       color: "#1e3a8a",
@@ -492,9 +516,9 @@ export const WORDART: Record<WordArtPreset, { label: string; spec: Partial<Shape
     }
   },
   subtitle: {
-    label: "Подзаголовок",
+    label: "Subtitle",
     spec: {
-      text: "за ноябрь 2026",
+      text: "November 2026",
       fontSize: 16,
       italic: true,
       color: "#475569",
@@ -505,9 +529,9 @@ export const WORDART: Record<WordArtPreset, { label: string; spec: Partial<Shape
     }
   },
   accent: {
-    label: "Акцент",
+    label: "Accent",
     spec: {
-      text: "Итоги месяца",
+      text: "Monthly Totals",
       fontSize: 22,
       bold: true,
       color: "#ffffff",
@@ -519,9 +543,9 @@ export const WORDART: Record<WordArtPreset, { label: string; spec: Partial<Shape
     }
   },
   stamp: {
-    label: "Штамп «Проверено»",
+    label: "Stamp: Reviewed",
     spec: {
-      text: "ПРОВЕРЕНО",
+      text: "REVIEWED",
       fontSize: 20,
       bold: true,
       color: "#b91c1c",
@@ -533,9 +557,9 @@ export const WORDART: Record<WordArtPreset, { label: string; spec: Partial<Shape
     }
   },
   approved: {
-    label: "Штамп «Согласовано»",
+    label: "Stamp: Approved",
     spec: {
-      text: "СОГЛАСОВАНО",
+      text: "APPROVED",
       fontSize: 18,
       bold: true,
       color: "#15803d",
@@ -547,9 +571,9 @@ export const WORDART: Record<WordArtPreset, { label: string; spec: Partial<Shape
     }
   },
   warning: {
-    label: "Внимание",
+    label: "Notice",
     spec: {
-      text: "Внимание: данные предварительные",
+      text: "Notice: preliminary figures",
       fontSize: 13,
       bold: true,
       color: "#ffffff",
@@ -561,9 +585,9 @@ export const WORDART: Record<WordArtPreset, { label: string; spec: Partial<Shape
     }
   },
   note: {
-    label: "Заметка-стикер",
+    label: "Sticky Note",
     spec: {
-      text: "Уточнить у контрагента",
+      text: "Follow up with vendor",
       fontSize: 12,
       color: "#713f12",
       fill: "#fef08a",
@@ -573,9 +597,9 @@ export const WORDART: Record<WordArtPreset, { label: string; spec: Partial<Shape
     }
   },
   draft: {
-    label: "Черновик",
+    label: "Draft",
     spec: {
-      text: "ЧЕРНОВИК",
+      text: "DRAFT",
       fontSize: 36,
       bold: true,
       color: "#cbd5e1",
@@ -590,14 +614,14 @@ export const WORDART: Record<WordArtPreset, { label: string; spec: Partial<Shape
 
 /** Tile picture for a WordArt preset: the preset's own colours and weight on a sample word. */
 const WORDART_SAMPLE: Record<WordArtPreset, string> = {
-  title: "Отчёт",
-  subtitle: "за ноябрь",
-  accent: "Итоги",
-  stamp: "ПРОВЕРЕНО",
-  approved: "СОГЛАСОВАНО",
-  warning: "Внимание",
-  note: "Заметка",
-  draft: "ЧЕРНОВИК"
+  title: "Report",
+  subtitle: "November",
+  accent: "Totals",
+  stamp: "REVIEWED",
+  approved: "APPROVED",
+  warning: "Notice",
+  note: "Note",
+  draft: "DRAFT"
 };
 
 export function wordArtThumb(p: WordArtPreset): string {

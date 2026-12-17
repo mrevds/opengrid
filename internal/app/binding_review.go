@@ -22,7 +22,7 @@ const userDictFileName = "user_dict.txt"
 // checkWorkbookStructureLocked returns an error if the workbook structure is protected.
 func (a *App) checkWorkbookStructureLocked() error {
 	if a.wb.ProtectStructure {
-		return fmt.Errorf("структура книги защищена — снимите защиту книги на вкладке «Рецензирование»")
+		return fmt.Errorf("workbook structure is protected — unprotect workbook on the Review tab")
 	}
 	return nil
 }
@@ -147,7 +147,7 @@ func (a *App) DeleteAllComments(sheetID string) (dto.MutationResponse, error) {
 		cmds = append(cmds, &command.SetCommentCommand{SheetID: sheetID, Ref: ref, Text: ""})
 	}
 	if _, err := a.history.Execute(a.wb, &command.BatchCommand{
-		Name:     "Удалить все примечания",
+		Name:     "Delete All Comments",
 		Commands: cmds,
 	}); err != nil {
 		return dto.MutationResponse{}, err
@@ -155,7 +155,7 @@ func (a *App) DeleteAllComments(sheetID string) (dto.MutationResponse, error) {
 	return a.mutationRespLocked(sheetID, true), nil
 }
 
-// CheckSheetSpelling scans text cells on sheetID for unrecognized Russian/English words (Review → Spelling, F7).
+// CheckSheetSpelling scans text cells on sheetID for unrecognized English words (Review → Spelling, F7).
 func (a *App) CheckSheetSpelling(sheetID string) ([]dto.SpellIssueDTO, error) {
 	a.mu.RLock()
 	sh, err := a.wb.SheetByID(sheetID)
@@ -224,7 +224,7 @@ func (a *App) ReplaceSpellWord(sheetID string, row, col int32, wrongWord, replac
 	}
 	v := sh.ValueAt(ref)
 	if v.Kind != value.KindString {
-		return dto.MutationResponse{}, fmt.Errorf("ячейка %s не содержит текст", ref.String())
+		return dto.MutationResponse{}, fmt.Errorf("cell %s does not contain text", ref.String())
 	}
 	updated := analysis.ReplaceWordInText(v.Str, wrongWord, replacement)
 	if _, err := a.history.Execute(a.wb, &command.SetCellInputCommand{
@@ -252,7 +252,7 @@ func (a *App) AddUserDictionaryWord(word string) error {
 	}
 	dictPath := filepath.Join(dir, userDictFileName)
 	existing := a.loadUserDictSet()
-	norm := strings.ReplaceAll(strings.ToLower(clean), "ё", "е")
+	norm := strings.ToLower(clean)
 	if _, ok := existing[norm]; ok {
 		return nil
 	}
@@ -279,7 +279,7 @@ func (a *App) loadUserDictSet() map[string]struct{} {
 		return out
 	}
 	for _, line := range strings.Split(string(data), "\n") {
-		w := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(line)), "ё", "е")
+		w := strings.ToLower(strings.TrimSpace(line))
 		if w != "" {
 			out[w] = struct{}{}
 		}

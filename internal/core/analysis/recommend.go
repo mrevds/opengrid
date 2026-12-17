@@ -109,7 +109,7 @@ func IsDateCell(wb *workbook.Workbook, sh *workbook.Sheet, ref coord.CellRef) bo
 	return rec.Kind == value.KindNumber && wb != nil && numfmt.IsDateFormat(wb.Styles.Get(rec.StyleID).NumFmt)
 }
 
-// ChartSuggestion is one entry of "Рекомендуемые диаграммы".
+// ChartSuggestion is one entry of "Recommended Charts".
 type ChartSuggestion struct {
 	Type   workbook.ChartType `json:"type"`
 	Title  string             `json:"title"`
@@ -120,7 +120,7 @@ type ChartSuggestion struct {
 func RecommendCharts(wb *workbook.Workbook, sh *workbook.Sheet, rg coord.RangeRef) ([]ChartSuggestion, error) {
 	n := rg.Normalize()
 	if n.End.Row <= n.Start.Row || n.End.Col <= n.Start.Col {
-		return nil, fmt.Errorf("выделите таблицу: подписи в первом столбце, числа в остальных (минимум 2×2)")
+		return nil, fmt.Errorf("select a table with labels in the first column and numbers in the rest (at least 2×2)")
 	}
 	prof := ProfileRange(wb, sh, n)
 	cat := prof[0]
@@ -134,7 +134,7 @@ func RecommendCharts(wb *workbook.Workbook, sh *workbook.Sheet, rg coord.RangeRe
 		negative = negative || s.Negative
 	}
 	if numeric == 0 {
-		return nil, fmt.Errorf("в столбцах справа от подписей нет чисел — диаграмму строить не из чего")
+		return nil, fmt.Errorf("no numeric columns found to the right of labels")
 	}
 	rows := int(n.End.Row - n.Start.Row)
 	var names []string
@@ -160,33 +160,33 @@ func RecommendCharts(wb *workbook.Workbook, sh *workbook.Sheet, rg coord.RangeRe
 
 	switch {
 	case cat.Kind == ColumnNumber && len(series) == 1:
-		add(workbook.ChartScatter, "Точечная: "+name, "Оба столбца числовые — видно, как одно число зависит от другого")
+		add(workbook.ChartScatter, "Scatter: "+name, "Both columns are numeric — shows how one value relates to another")
 	case cat.Kind == ColumnDate:
-		add(workbook.ChartLine, "Динамика: "+name, "Подписи — даты: линия лучше всего показывает тренд во времени")
+		add(workbook.ChartLine, "Trend: "+name, "Labels are dates — a line chart shows trends over time")
 		if !negative {
-			add(workbook.ChartArea, "С областями: "+name, "Тренд во времени с акцентом на объём")
+			add(workbook.ChartArea, "Area: "+name, "Time trend emphasizing total volume")
 		}
 	case len(series) == 1 && !negative && rows >= 2 && rows <= 8:
-		add(workbook.ChartPie, "Доли: "+name, "Одна серия и немного категорий — видно долю каждой в целом")
-		add(workbook.ChartDoughnut, "Кольцевая: "+name, "Те же доли, но компактнее и с местом для итога в центре")
+		add(workbook.ChartPie, "Shares: "+name, "Single series and few categories — shows each part of the whole")
+		add(workbook.ChartDoughnut, "Doughnut: "+name, "Same shares, compact view with room for a center total")
 	}
 	if cat.AvgLen > 12 || rows > 12 {
-		add(workbook.ChartBar, "Линейчатая: "+name, "Длинные подписи или много категорий — горизонтальные полосы читаются легче")
+		add(workbook.ChartBar, "Bar: "+name, "Long labels or many categories — horizontal bars are easier to read")
 	}
 	if len(series) >= 2 {
-		add(workbook.ChartColumn, "Сравнение по сериям", "Несколько серий — столбцы рядом удобно сравнивать")
+		add(workbook.ChartColumn, "Compare series", "Multiple series — side-by-side columns are easy to compare")
 		if !negative {
-			add(workbook.ChartColumnStacked, "С накоплением", "Показывает итог по категории и вклад каждой серии")
+			add(workbook.ChartColumnStacked, "Stacked Column", "Shows category total and each series contribution")
 		}
-		add(workbook.ChartLine, "Динамика серий", "Сравнение трендов нескольких серий")
+		add(workbook.ChartLine, "Series trends", "Compare trends across multiple series")
 	}
-	add(workbook.ChartColumn, "Гистограмма: "+name, "Универсальный вариант для сравнения категорий")
-	add(workbook.ChartBar, "Линейчатая: "+name, "Сравнение категорий горизонтальными полосами")
-	add(workbook.ChartLine, "График: "+name, "Изменение значений по порядку категорий")
+	add(workbook.ChartColumn, "Column: "+name, "Versatile choice for comparing categories")
+	add(workbook.ChartBar, "Bar: "+name, "Compare categories with horizontal bars")
+	add(workbook.ChartLine, "Line: "+name, "Value progression across categories")
 	return out, nil
 }
 
-// PivotSuggestion is one entry of "Рекомендуемые сводные таблицы".
+// PivotSuggestion is one entry of "Recommended PivotTables".
 type PivotSuggestion struct {
 	Title    string `json:"title"`
 	Reason   string `json:"reason"`
@@ -202,7 +202,7 @@ type PivotSuggestion struct {
 func RecommendPivots(wb *workbook.Workbook, sh *workbook.Sheet, rg coord.RangeRef) ([]PivotSuggestion, error) {
 	n := rg.Normalize()
 	if n.End.Row <= n.Start.Row {
-		return nil, fmt.Errorf("выделите таблицу с заголовком и данными (минимум 2 строки)")
+		return nil, fmt.Errorf("select a table with a header and data (at least 2 rows)")
 	}
 	prof := ProfileRange(wb, sh, n)
 	rows := int(n.End.Row - n.Start.Row)
@@ -221,7 +221,7 @@ func RecommendPivots(wb *workbook.Workbook, sh *workbook.Sheet, rg coord.RangeRe
 		}
 	}
 	if len(dims) == 0 {
-		return nil, fmt.Errorf("нет столбца для группировки: нужны повторяющиеся тексты (категории, контрагенты) или даты")
+		return nil, fmt.Errorf("no grouping column found: need repeated text values (categories, vendors) or dates")
 	}
 
 	var out []PivotSuggestion
@@ -232,16 +232,16 @@ func RecommendPivots(wb *workbook.Workbook, sh *workbook.Sheet, rg coord.RangeRe
 	}
 	dimTitle := func(d ColumnProfile) (string, string) {
 		if d.Kind == ColumnDate {
-			return "по месяцам (" + d.Header + ")", "month"
+			return "by month (" + d.Header + ")", "month"
 		}
-		return "по «" + d.Header + "»", ""
+		return "by " + d.Header, ""
 	}
 	for _, m := range measures[:min(2, len(measures))] {
 		for _, d := range dims[:min(3, len(dims))] {
 			t, grp := dimTitle(d)
 			add(PivotSuggestion{
-				Title:    "Сумма «" + m.Header + "» " + t,
-				Reason:   "Итоги по каждой группе и общий итог",
+				Title:    "Sum of " + m.Header + " " + t,
+				Reason:   "Group subtotals and grand total",
 				RowField: d.Offset, ColField: -1, Value: m.Offset, Agg: "SUM", DateGrp: grp,
 			})
 		}
@@ -258,7 +258,7 @@ func RecommendPivots(wb *workbook.Workbook, sh *workbook.Sheet, rg coord.RangeRe
 			t, grp := dimTitle(dims[0])
 			add(PivotSuggestion{
 				Title:    "«" + measures[0].Header + "» " + t + " × «" + across.Header + "»",
-				Reason:   "Перекрёстная таблица: строки и столбцы",
+				Reason:   "Cross-tabulation: rows and columns",
 				RowField: dims[0].Offset, ColField: across.Offset, Value: measures[0].Offset, Agg: "SUM", DateGrp: grp,
 			})
 		}
@@ -266,8 +266,8 @@ func RecommendPivots(wb *workbook.Workbook, sh *workbook.Sheet, rg coord.RangeRe
 	for _, d := range dims[:min(2, len(dims))] {
 		t, grp := dimTitle(d)
 		add(PivotSuggestion{
-			Title:    "Количество строк " + t,
-			Reason:   "Сколько записей в каждой группе",
+			Title:    "Count of rows " + t,
+			Reason:   "Number of records in each group",
 			RowField: d.Offset, ColField: -1, Value: d.Offset, Agg: "COUNT", DateGrp: grp,
 		})
 	}

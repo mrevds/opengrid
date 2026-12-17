@@ -64,6 +64,8 @@ type Engine struct {
 	rangeBuckets  map[chunkBucketKey][]rangeSub
 	volatiles     map[CellKey]struct{}
 	blockedSpills map[CellKey]struct{}
+	deferredBuild bool
+	deferredWB    *workbook.Workbook
 }
 
 // NewEngine creates a formula dependency and recalculation engine.
@@ -97,6 +99,7 @@ func (e *Engine) Registry() *funcs.Registry { return e.evaluator.Registry }
 // OnCellChanged updates dependency edges for (sheetID, ref) and recalculates all affected dependents
 // (unless AutoRecalc is disabled for manual F9 recalculation mode).
 func (e *Engine) OnCellChanged(wb *workbook.Workbook, sheetID string, ref coord.CellRef) []coord.CellRef {
+	e.ensureBuilt(wb)
 	key := CellKey{SheetID: sheetID, Ref: ref}
 
 	// If a previously spilling formula was overwritten or deleted, clear its old spill cells first.
@@ -144,6 +147,7 @@ func (e *Engine) OnCellsChanged(wb *workbook.Workbook, sheetID string, refs []co
 	if len(refs) == 0 {
 		return nil
 	}
+	e.ensureBuilt(wb)
 	dirty := make(map[CellKey]struct{})
 	sh, _ := wb.SheetByID(sheetID)
 
@@ -188,6 +192,7 @@ func (e *Engine) OnCellsChanged(wb *workbook.Workbook, sheetID string, refs []co
 // TraceCell returns same-sheet precedents (cells/range origins this cell reads) and
 // dependents (cells that read this cell) for Excel-style Trace Precedents / Dependents arrows.
 func (e *Engine) TraceCell(sheetID string, ref coord.CellRef) (precedents []coord.CellRef, dependents []coord.CellRef) {
+	e.ensureBuilt(nil)
 	key := CellKey{SheetID: sheetID, Ref: ref}
 	seenP := make(map[coord.CellRef]struct{})
 	if pf, ok := e.formulas[key]; ok {
@@ -270,6 +275,7 @@ func (e *Engine) OnBandShift(wb *workbook.Workbook, targetSheetName string, isCo
 }
 
 func (e *Engine) rewriteOnShift(wb *workbook.Workbook, targetSheetName string, isCol bool, atIndex, delta int32, band ast.ShiftBand) []workbook.FormulaBackup {
+	e.ensureBuilt(wb)
 	axis := ast.AxisRow
 	if isCol {
 		axis = ast.AxisCol
@@ -333,29 +339,233 @@ func (e *Engine) rewriteOnShift(wb *workbook.Workbook, targetSheetName string, i
 	return backups
 }
 
-// RecalcAll rebuilds the entire dependency graph from wb and recalculates every formula in topological order.
-func (e *Engine) RecalcAll(wb *workbook.Workbook) {
+// RecalcOnOpen either performs an immediate RecalcAll or, for large workbooks (>5000 formulas)
+// whose formula cells already carry cached values, defers DAG construction until first edit/query/F9.
+func (e *Engine) RecalcOnOpen(wb *workbook.Workbook) {
+	const lazyThreshold = 5000
+	formulaCount := 0
+	hasUncached := false
+	for _, sh := range wb.Sheets {
+		sh.Grid.ForEach(func(_ coord.CellRef, rec storage.CellRecord) bool {
+			if rec.FormulaID != 0 {
+				formulaCount++
+				if rec.Kind == value.KindEmpty {
+					hasUncached = true
+					return false
+				}
+			}
+			return true
+		})
+		if hasUncached {
+			break
+		}
+	}
+	if formulaCount > lazyThreshold && !hasUncached {
+		e.refreshVolatileCellsOnOpen(wb)
+		e.deferredBuild = true
+		e.deferredWB = wb
+		return
+	}
+	e.RecalcAll(wb)
+}
+
+func (e *Engine) refreshVolatileCellsOnOpen(wb *workbook.Workbook) {
+	type volatileCell struct {
+		sh   *workbook.Sheet
+		ref  coord.CellRef
+		expr ast.Expr
+	}
+	var targets []volatileCell
+	for _, sh := range wb.Sheets {
+		sh.Grid.ForEach(func(ref coord.CellRef, rec storage.CellRecord) bool {
+			if rec.FormulaID == 0 {
+				return true
+			}
+			raw := sh.FormulaByID(rec.FormulaID)
+			if !hasVolatileHint(raw) {
+				return true
+			}
+			expr, err := parser.Parse(raw)
+			if err != nil {
+				return true
+			}
+			if hasVolatileCall(expr, e.evaluator.Registry) {
+				targets = append(targets, volatileCell{sh: sh, ref: ref, expr: expr})
+			}
+			return true
+		})
+	}
+	if len(targets) == 0 {
+		return
+	}
+	endPy := funcs.BeginPythonBatch()
+	defer endPy()
+	for _, t := range targets {
+		res := e.evaluator.EvalResult(wb, t.sh.ID, t.ref, t.expr)
+		e.applyCellResult(t.sh, t.ref, res, false)
+	}
+}
+
+func hasVolatileHint(raw string) bool {
+	up := strings.ToUpper(raw)
+	return strings.Contains(up, "NOW(") ||
+		strings.Contains(up, "TODAY(") ||
+		strings.Contains(up, "RAND(") ||
+		strings.Contains(up, "RANDBETWEEN(") ||
+		strings.Contains(up, "OFFSET(") ||
+		strings.Contains(up, "INDIRECT(")
+}
+
+func hasVolatileCall(expr ast.Expr, reg *funcs.Registry) bool {
+	if expr == nil || reg == nil {
+		return false
+	}
+	switch n := expr.(type) {
+	case *ast.CallExpr:
+		if reg.IsVolatile(n.Name) {
+			return true
+		}
+		for _, a := range n.Args {
+			if hasVolatileCall(a, reg) {
+				return true
+			}
+		}
+	case *ast.ParenExpr:
+		return hasVolatileCall(n.Inner, reg)
+	case *ast.UnaryExpr:
+		return hasVolatileCall(n.Operand, reg)
+	case *ast.BinaryExpr:
+		return hasVolatileCall(n.Left, reg) || hasVolatileCall(n.Right, reg)
+	case *ast.InvokeExpr:
+		if hasVolatileCall(n.Callee, reg) {
+			return true
+		}
+		for _, a := range n.Args {
+			if hasVolatileCall(a, reg) {
+				return true
+			}
+		}
+	case *ast.UnionExpr:
+		for _, p := range n.Parts {
+			if hasVolatileCall(p, reg) {
+				return true
+			}
+		}
+	case *ast.ArrayLitExpr:
+		for _, row := range n.Rows {
+			for _, el := range row {
+				if hasVolatileCall(el, reg) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func (e *Engine) ensureBuilt(wb *workbook.Workbook) {
+	if !e.deferredBuild {
+		return
+	}
+	target := wb
+	if target == nil {
+		target = e.deferredWB
+	}
+	e.deferredBuild = false
+	e.deferredWB = nil
+	if target != nil {
+		e.buildGraph(target, false)
+	}
+}
+
+func (e *Engine) buildGraph(wb *workbook.Workbook, clearSpills bool) map[CellKey]struct{} {
 	clear(e.formulas)
 	clear(e.directRev)
 	clear(e.rangeBuckets)
 	clear(e.volatiles)
 	clear(e.blockedSpills)
 
-	allFormulas := make(map[CellKey]struct{})
+	type buildItem struct {
+		key CellKey
+		raw string
+	}
+	var items []buildItem
 	for _, sh := range wb.Sheets {
-		// Clear old spill projections before full rebuild.
-		for anchor := range sh.Spills {
-			clearSpillCells(sh, anchor)
+		if clearSpills {
+			for anchor := range sh.Spills {
+				clearSpillCells(sh, anchor)
+			}
 		}
 		sh.Grid.ForEach(func(ref coord.CellRef, rec storage.CellRecord) bool {
 			if rec.FormulaID != 0 {
-				k := CellKey{SheetID: sh.ID, Ref: ref}
-				e.syncCellFormula(wb, k)
-				allFormulas[k] = struct{}{}
+				items = append(items, buildItem{
+					key: CellKey{SheetID: sh.ID, Ref: ref},
+					raw: sh.FormulaByID(rec.FormulaID),
+				})
 			}
 			return true
 		})
 	}
+
+	allFormulas := make(map[CellKey]struct{}, len(items))
+	if len(items) == 0 {
+		return allFormulas
+	}
+
+	pfs := make([]*parsedFormula, len(items))
+	parseOne := func(idx int) {
+		it := items[idx]
+		expr, err := parser.Parse(it.raw)
+		pf := &parsedFormula{
+			raw:      it.raw,
+			expr:     expr,
+			parseErr: err != nil,
+		}
+		if err == nil {
+			e.extractDeps(wb, it.key, expr, pf)
+		}
+		pfs[idx] = pf
+	}
+
+	if len(items) >= 1024 {
+		workers := runtime.GOMAXPROCS(0)
+		var wg sync.WaitGroup
+		chunk := (len(items) + workers - 1) / workers
+		for w := 0; w < workers; w++ {
+			lo := w * chunk
+			if lo >= len(items) {
+				break
+			}
+			hi := min(lo+chunk, len(items))
+			wg.Add(1)
+			go func(start, end int) {
+				defer wg.Done()
+				for i := start; i < end; i++ {
+					parseOne(i)
+				}
+			}(lo, hi)
+		}
+		wg.Wait()
+	} else {
+		for i := range items {
+			parseOne(i)
+		}
+	}
+
+	for i, it := range items {
+		pf := pfs[i]
+		e.formulas[it.key] = pf
+		e.addEdges(it.key, pf)
+		allFormulas[it.key] = struct{}{}
+	}
+	return allFormulas
+}
+
+// RecalcAll rebuilds the entire dependency graph from wb and recalculates every formula in topological order.
+func (e *Engine) RecalcAll(wb *workbook.Workbook) {
+	e.deferredBuild = false
+	e.deferredWB = nil
+	allFormulas := e.buildGraph(wb, true)
 	e.recalcDirty(wb, allFormulas, "")
 }
 
@@ -622,6 +832,10 @@ func (e *Engine) recalcDirtyDepth(wb *workbook.Workbook, dirty map[CellKey]struc
 	if len(dirty) == 0 {
 		return nil
 	}
+	if depth == 0 {
+		endPy := funcs.BeginPythonBatch()
+		defer endPy()
+	}
 
 	inDegree := make(map[CellKey]int, len(dirty))
 	adj := make(map[CellKey][]CellKey, len(dirty))
@@ -669,68 +883,13 @@ func (e *Engine) recalcDirtyDepth(wb *workbook.Workbook, dirty map[CellKey]struc
 		if err != nil {
 			return
 		}
-		for _, cr := range clearSpillCells(sh, k.Ref) {
+		changed, touched := e.applyCellResult(sh, k.Ref, res, true)
+		for _, cr := range touched {
 			spillTouched = append(spillTouched, CellKey{SheetID: k.SheetID, Ref: cr})
 		}
-		if !res.IsArray || (res.Array.Rows <= 1 && res.Array.Cols <= 1) {
-			delete(e.blockedSpills, k)
-			sh.Grid.SetValue(k.Ref, res.AsScalar())
-			sh.Touch()
-			if filterSheetID == "" || k.SheetID == filterSheetID {
-				affected = append(affected, k.Ref)
-			}
-			return
+		if filterSheetID == "" || k.SheetID == filterSheetID {
+			affected = append(affected, changed...)
 		}
-
-		// Verify target spill range is in bounds and unblocked by non-empty cells.
-		mat := res.Array
-		endRef := coord.CellRef{
-			Row: k.Ref.Row + int32(mat.Rows) - 1,
-			Col: k.Ref.Col + int32(mat.Cols) - 1,
-		}
-		if !endRef.Valid() {
-			e.blockedSpills[k] = struct{}{}
-			sh.Grid.SetValue(k.Ref, value.Error(value.ErrSpill))
-			sh.Touch()
-			return
-		}
-		for r := 0; r < mat.Rows; r++ {
-			for c := 0; c < mat.Cols; c++ {
-				if r == 0 && c == 0 {
-					continue
-				}
-				target := coord.CellRef{Row: k.Ref.Row + int32(r), Col: k.Ref.Col + int32(c)}
-				rec := sh.Grid.GetRecord(target)
-				if rec.FormulaID != 0 || rec.Kind != value.KindEmpty {
-					e.blockedSpills[k] = struct{}{}
-					sh.Grid.SetValue(k.Ref, value.Error(value.ErrSpill))
-					sh.Touch()
-					if filterSheetID == "" || k.SheetID == filterSheetID {
-						affected = append(affected, k.Ref)
-					}
-					return
-				}
-			}
-		}
-
-		// Commit spilled matrix and record all secondary spill cells for downstream propagation!
-		delete(e.blockedSpills, k)
-		for r := 0; r < mat.Rows; r++ {
-			for c := 0; c < mat.Cols; c++ {
-				target := coord.CellRef{Row: k.Ref.Row + int32(r), Col: k.Ref.Col + int32(c)}
-				if r == 0 && c == 0 {
-					sh.Grid.SetValue(target, mat.At(r, c))
-				} else {
-					sh.Grid.SetSpilledValue(target, mat.At(r, c))
-					spillTouched = append(spillTouched, CellKey{SheetID: k.SheetID, Ref: target})
-				}
-				if filterSheetID == "" || k.SheetID == filterSheetID {
-					affected = append(affected, target)
-				}
-			}
-		}
-		sh.Spills[k.Ref] = coord.RangeRef{Start: k.Ref, End: endRef}
-		sh.Touch()
 	}
 
 	for len(currentLevel) > 0 {
@@ -902,6 +1061,84 @@ func (e *Engine) recalcDirtyDepth(wb *workbook.Workbook, dirty map[CellKey]struc
 	}
 
 	return affected
+}
+
+func (e *Engine) applyCellResult(sh *workbook.Sheet, ref coord.CellRef, res eval.Result, trackSpill bool) (changed []coord.CellRef, spillTouched []coord.CellRef) {
+	spillTouched = clearSpillCells(sh, ref)
+	k := CellKey{SheetID: sh.ID, Ref: ref}
+
+	if !res.IsArray {
+		if trackSpill {
+			delete(e.blockedSpills, k)
+		}
+		delete(sh.DynamicArrays, ref)
+		sh.Grid.SetValue(ref, res.AsScalar())
+		sh.Touch()
+		return []coord.CellRef{ref}, spillTouched
+	}
+
+	sh.DynamicArrays[ref] = true
+	if res.Array.Rows <= 1 && res.Array.Cols <= 1 {
+		if trackSpill {
+			delete(e.blockedSpills, k)
+		}
+		sh.Grid.SetValue(ref, res.AsScalar())
+		sh.Touch()
+		return []coord.CellRef{ref}, spillTouched
+	}
+
+	// Verify target spill range is in bounds and unblocked by non-empty cells.
+	mat := res.Array
+	endRef := coord.CellRef{
+		Row: ref.Row + int32(mat.Rows) - 1,
+		Col: ref.Col + int32(mat.Cols) - 1,
+	}
+	if !endRef.Valid() {
+		if trackSpill {
+			e.blockedSpills[k] = struct{}{}
+		}
+		sh.Grid.SetValue(ref, value.Error(value.ErrSpill))
+		sh.Touch()
+		return nil, spillTouched
+	}
+	for r := 0; r < mat.Rows; r++ {
+		for c := 0; c < mat.Cols; c++ {
+			if r == 0 && c == 0 {
+				continue
+			}
+			target := coord.CellRef{Row: ref.Row + int32(r), Col: ref.Col + int32(c)}
+			rec := sh.Grid.GetRecord(target)
+			if rec.FormulaID != 0 || rec.Kind != value.KindEmpty {
+				if trackSpill {
+					e.blockedSpills[k] = struct{}{}
+				}
+				sh.Grid.SetValue(ref, value.Error(value.ErrSpill))
+				sh.Touch()
+				return []coord.CellRef{ref}, spillTouched
+			}
+		}
+	}
+
+	// Commit spilled matrix and record all secondary spill cells for downstream propagation.
+	if trackSpill {
+		delete(e.blockedSpills, k)
+	}
+	changed = make([]coord.CellRef, 0, mat.Rows*mat.Cols)
+	for r := 0; r < mat.Rows; r++ {
+		for c := 0; c < mat.Cols; c++ {
+			target := coord.CellRef{Row: ref.Row + int32(r), Col: ref.Col + int32(c)}
+			if r == 0 && c == 0 {
+				sh.Grid.SetValue(target, mat.At(r, c))
+			} else {
+				sh.Grid.SetSpilledValue(target, mat.At(r, c))
+				spillTouched = append(spillTouched, target)
+			}
+			changed = append(changed, target)
+		}
+	}
+	sh.Spills[ref] = coord.RangeRef{Start: ref, End: endRef}
+	sh.Touch()
+	return changed, spillTouched
 }
 
 func clearSpillCells(sh *workbook.Sheet, anchor coord.CellRef) []coord.CellRef {

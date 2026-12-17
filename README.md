@@ -34,50 +34,64 @@
 
 ---
 
-Designed with a familiar Microsoft Excel Ribbon interface, native `.xlsx` compatibility, and a pure-Go calculation engine capable of handling `1,048,576 × 16,384` sparse grids at 60 FPS.
+Designed with a familiar spreadsheet Ribbon interface, native `.xlsx` compatibility, and a pure-Go calculation engine capable of handling `1,048,576 × 16,384` sparse grids at 60 FPS (plus 10M+ row columnar Big-Data sheets).
 
 ## Key Features
 
-- **High-Performance Sparse Grid**: `64×64` bitmask-indexed chunk storage + interned string pool + HiDPI Canvas virtualized rendering (~140 kB gzipped frontend bundle, ~16 MB native macOS app).
-- **Excel-Compatible Formula Engine**:
-  - **200+ built-in functions** (`XLOOKUP`, `VLOOKUP`, `INDEX/MATCH`, `SUMIFS`, `FILTER`, `SORT`, `UNIQUE`, `LET`, `LAMBDA`, `MAP`, `REDUCE`, `SCAN`, `VSTACK`, `HSTACK`, `TAKE`, `DROP`, `TOCOL`, `CHOOSECOLS`, `REGEXTEST/EXTRACT/REPLACE`, financial `PMT/NPV/IRR/XIRR`, etc.) + **160+ Russian Excel aliases** (`СУММ`, `ВПР`, `ЕСЛИ`, `ФИЛЬТР`, `ПРОСМОТРХ`, ...).
-  - Dynamic array spilling (`#SPILL!`), Structured Table references (`Table1[@Price]*Table1[@Qty]`, `SUM(Table1[Amount])`), 3D cross-sheet references (`Jan:Dec!B5`), automatic formula rewriting on row/column inserts, deletes, and sheet renames.
+- **High-Performance Sparse Grid & Fast Open**:
+  - `64×64` bitmask-indexed chunk storage + interned string pool + HiDPI Canvas virtualized rendering (~140 kB gzipped frontend bundle, ~16 MB native macOS app).
+  - Streaming zip + byte-level `.xlsx` reader with lazy `RecalcOnOpen` opens a 50 MB workbook in under 2 seconds.
+- **Spreadsheet Formula Engine**:
+  - **200+ built-in functions** (`XLOOKUP`, `VLOOKUP`, `INDEX/MATCH`, `SUMIFS`, `FILTER`, `SORT`, `UNIQUE`, `LET`, `LAMBDA`, `MAP`, `REDUCE`, `SCAN`, `VSTACK`, `HSTACK`, `TAKE`, `DROP`, `TOCOL`, `CHOOSECOLS`, `REGEXTEST/EXTRACT/REPLACE`, financial `PMT/NPV/IRR/XIRR`, `ODDFPRICE/ODDFYIELD/ODDLPRICE/ODDLYIELD`, `ALLOCATE`, etc.).
+  - Dynamic array spilling without `#SPILL!` (`cm="1"` + `xl/metadata.xml` `XLDAPR` `.xlsx` roundtrip), Structured Table references (`Table1[@Price]*Table1[@Qty]`, `SUM(Table1[Amount])`), 3D cross-sheet references (`Jan:Dec!B5`), **R1C1 reference style**, plain-language error explanations (`#N/A`, `#VALUE!`, `#REF!`, `#DIV/0!`, `#NAME?`, `#SPILL!`), formula autocorrect prompts, and automatic formula rewriting on row/column inserts, deletes, and sheet renames.
   - Level-parallel topological DAG recalculation, cycle detection (`#CYCLE!`), and optional **Iterative Calculation** mode for circular financial models.
-- **Native `.xlsx`, `.csv`, `.tsv`, and Print/PDF**:
-  - Atomic `.xlsx` read/write (formulas, Office Theme & indexed colors, styles, borders, text rotation, merges, freeze panes, comments, hyperlinks, Defined Names, AutoFilter, Data Validation, Conditional Formatting, Structured Tables, embedded Charts & Pictures, hidden sheets/rows/cols, and password-encrypted `.xlsx`).
-  - Fast `StreamWriter` export for large sheets (`>50,000` cells) and live progress reporting when opening heavy workbooks.
-  - Automatic CSV delimiter & UTF-8 / Windows-1251 (CP1251) encoding detection.
-- **Analytics & Office Data Tools**:
-  - **Pivot Tables v2**: visual column picker, 2-level row grouping with subtotals, report filters, `% of Grand/Row/Column`, date grouping (Year/Quarter/Month), and one-click refresh.
-  - **Live Charts & Sparklines**: draggable/resizable Column, Line, Pie, and Scatter SVG charts + in-cell mini sparklines.
-  - **Conditional Formatting**: 3-Color Scales, Data Bars, Icon Sets (`↑/→/↓`), Duplicates, and custom formula rules with a Rules Manager.
-  - **Data & ETL**: multi-column AutoFilter (AND), multi-level sorting, Data Validation dropdowns, Goal Seek, Remove Duplicates, Text-to-Columns, Unpivot, Sheet JOIN (`INNER`/`LEFT`), Sheet Diff, in-memory SQL Console, and undoable Macro Sandbox.
-- **For accountants**: 1C bank statements (`1CClientBankExchange`), EDO XML (UPD, invoices, acts), «1C report → table» (finds the header and totals, numbers from text), reconciliation report, templates with live formulas, «print like 1C».
-- **For analysts**: import JSON / JSON Lines / XML and from a URL or a Google Sheets link, one-click column profile, fix numbers and dates stored as text, split by regular expression, descriptive statistics and linear regression (Analysis ToolPak), Solver, Forecast Sheet, What-If tables and scenarios.
-- **Comfort**: command palette (`Ctrl/Cmd+Shift+P`), find & replace across the workbook with regex, rich paste from Excel and Google Sheets, file version history with diff, pinned recent files, status bar aggregates, first-run tour, in-app update check.
-- **Excel-Style Desktop UX**:
-  - Fluent Excel Ribbon (`File` Backstage, `Home`, `Insert`, `Formulas`, `Data`, `Review`, `View`), 10×6 Theme Color Palette, Borders menu, Format Cells (`Cmd/Ctrl+1`), Drag & Drop range moving, Fill Handle, live formula argument highlighting, Sheet Protection, Outline Row/Column Groups (`+/-`), Light/Dark themes, and automatic crash-recovery snapshots.
+- **Native `.xlsx`, `.xlsm`, `.xls`, `.ods`, `.csv`, `.tsv`, `.parquet`, and Print/PDF**:
+  - Atomic `.xlsx` read/write (formulas, Document Themes & indexed colors, exact Accounting format alignment and zero-dash padding, cell styles gallery & custom `<cellStyles>`, threaded comments + legacy notes, borders, text rotation, merges, freeze panes, hyperlinks, Defined Names, AutoFilter, Data Validation, Conditional Formatting with Top/Bottom N & rule priority, Structured Tables, embedded Charts & Pictures, hidden sheets/rows/cols, pass-through preservation of VBA/customXml, and password-encrypted `.xlsx`).
+  - Fast `StreamWriter` / `BulkWriter` for large sheets (`>50,000` cells) and live progress reporting when opening heavy workbooks.
+  - Automatic CSV delimiter & UTF-8 / Windows-1251 / CP866 encoding detection.
+- **Analyst & BI Suite**:
+  - **Pivot Tables v3 + OOXML Roundtrip**: multiple value fields, multi-level rows & columns, calculated fields, value sorting, double-click drill-down sheets, slicers, timelines, and `pivotTableDefinition`/`pivotCacheDefinition` roundtrip.
+  - **SQLite SQL Console**: pure-Go in-memory `modernc.org/sqlite` supporting `JOIN`, `WITH` CTEs, subqueries, `OR`/`IN`/`LIKE`/`BETWEEN`/`IS NULL`, `HAVING`, multi-key `ORDER BY`, strict unknown-column errors, and Big-Data sheets.
+  - **Step-Based Power Query & Database Connections**: recorded transformation pipelines (`source → filter → join → group → column types / unpivot / computed_col / dedup / sort`) saved in `customXml`, live connections to **PostgreSQL, MySQL, SQLite, ClickHouse, and MSSQL** (passwords kept in session memory only) with one-click Refresh.
+  - **Parquet & 10M+ Row Big-Data Sheets**: direct **Parquet** import (`Data → From Parquet`) and read-only `BigDataTable` columnar sheets for 10M+ row CSV/Parquet files beyond the 1,048,576-row limit with virtualized viewport streaming, filtering, pivots, and SQL.
+  - **Dashboards & KPI Cards**: dedicated canvas dashboard sheets (`IsDashboard`) with pinned charts, KPI cards (value, delta vs. previous period, sparkline), 1-page print layout, and `.xlsx` roundtrip.
+  - **Equations, SmartArt, Screenshots & Embedded Objects**: LaTeX-to-`m:oMath` Equation editor & `.xlsx` roundtrip, 9-layout SmartArt gallery with `xl/diagrams/*` export and read-only cache fallback, region/window Screenshot capture (`Insert → Screenshot`), and embedded file objects (`xl/embeddings/*`) with OS open & edit sync.
+  - **Charts, Analysis & ETL**: combo/waterfall/Pareto/histogram/box-whisker/bar/line/pie/scatter charts, sparklines, JSON/JSONL/XML & URL/Google Sheets import, column profiling, Solver (simplex & Nelder-Mead), Forecast Sheet (`FORECAST.ETS`), What-If Data Tables & Scenario Manager (with Scenario PivotTable reports), Analysis ToolPak, fuzzy deduplication & fuzzy JOIN.
+- **Automation & Extensibility**:
+  - **Starlark Sandboxed Macros & Macro Recorder**: `go.starlark.net` sandbox (200k step & 5 s limits, 1 run = 1 undo step) plus interactive recording of cell edits, clears, style patches, and new sheets into runnable Starlark scripts.
+  - **Headless CLI (`opengrid-cli`) & Public Go SDK (`pkg/opengrid`)**: scriptable conversions, recalculations, and SQL queries with zero GUI dependencies, plus an embeddable pure-Go library.
+  - **Opt-In Local Python (`PY()`)**: disabled by default; executes isolated local `python3 -I -S` formulas when explicitly enabled in Settings.
+- **Accounting & 1C Interoperability**:
+  - `1CClientBankExchange` bank statement import, 1C report → normalized table (multi-level headers, totals removal, number/date parsing), two-table reconciliation, and page subtotals / "Page N of M" printing.
+- **Desktop Spreadsheet UX & Multi-Workbook Productivity**:
+  - Single-window **multi-workbook tabs** with isolated per-tab undo and engine state, **Excel-like mode** & JSON/XML settings/shortcut import (`F4` repeat/ref toggle), and AutoFill series (months, weekdays, quarters, step by working days).
+  - Tab-based Ribbon (`File` Backstage, `Home`, `Insert`, `Page Layout`, `Formulas`, `Data`, `Review`, `View`), 10×6 Theme Color Palette, Live Cell Styles Gallery, Command Palette (`Ctrl/Cmd+Shift+P`), regex Find & Replace, rich HTML clipboard paste from desktop spreadsheets and Google Sheets, file version history with cell diff, crash recovery snapshots, opt-in crash & "Report File Issue" diagnostics (with path redaction and zero workbook data), Light/Dark themes, and in-app update check.
 
 ## Architecture
 
 ```text
-cmd/opengrid/           Desktop entrypoint (Wails v2, Linux & macOS native options)
+cmd/opengrid/           Desktop entrypoint (Wails v2, Linux, macOS, and Windows)
+cmd/opengrid-cli/       Headless CLI (`convert`, `calc`, `sql`; zero GUI dependencies)
+pkg/opengrid/           Public Go SDK wrapping the pure-Go spreadsheet engine
 internal/core/          Pure-Go spreadsheet engine (zero OS/UI dependencies)
-  ├── coord/            A1/range/absolute coordinates (1M x 16K)
+  ├── coord/            A1/R1C1/range/absolute coordinates (1M x 16K)
   ├── value/            Tagged cell values, errors, localized parser
   ├── style/            Deduplicated immutable styles (fonts, borders, rotation, indent)
-  ├── storage/          64x64 chunked SparseGrid + StringPool
-  ├── workbook/         Workbook, Sheet, Named Ranges, Tables, Charts, Images
+  ├── storage/          64x64 chunked SparseGrid + BulkWriter + StringPool
+  ├── workbook/         Workbook, Sheet, Named Ranges, Tables, Charts, Images, Dashboards
   ├── command/          Bounded Undo/Redo history & structural edit commands
   ├── formula/          Lexer, Parser (+Fuzz), AST rewriter, 200+ Funcs, Eval, Parallel DAG
-  ├── numfmt/           4-section Excel number/currency/date/duration formatter
-  ├── query/            Multi-level sort, AutoFilter, Find/Replace
-  ├── analysis/         Pivot v2, CF, Validation, Charts, SQL, ETL, Macros, Goal Seek
-  └── io/               .xlsx (excelize), .csv/.tsv (UTF-8/CP1251), Clipboard, Print HTML
-internal/platform/      OS isolation layer (Linux XDG/Wayland/X11, macOS Cocoa)
-internal/app/           Thread-safe Wails bindings, DTOs, and crash-recovery autosave
-frontend/src/           Zero-framework TypeScript + HTML5 Canvas grid & Excel Ribbon UI
-packaging/              Linux (.desktop, MIME, nfpm .deb) & macOS (.app Info.plist + build script)
+  ├── numfmt/           4-section number/currency/accounting/date/duration formatter
+  ├── query/            Multi-level sort, AutoFilter, Advanced Filter, Find/Replace
+  ├── solver/           Simplex & Nelder-Mead optimization solver
+  ├── bigdata/          10M+ row columnar CSV/Parquet sheet engine
+  ├── analysis/         Pivot v3, CF, Validation, Charts, SQLite SQL, Power Query, ETL, Starlark Macros, Goal Seek
+  └── io/               .xlsx (fast streaming reader & OOXML roundtrip), .xls, .ods, .csv/.tsv, Parquet, DBs, Clipboard, Print HTML/PDF
+internal/platform/      OS isolation layer (Linux XDG/Wayland/X11, macOS Cocoa, Windows)
+internal/app/           Thread-safe Wails bindings, multi-tab state, DTOs, diagnostics, and crash-recovery autosave
+frontend/src/           Zero-framework TypeScript + HTML5 Canvas grid & Spreadsheet Ribbon UI
+packaging/              macOS (.app/.dmg), Linux (.deb/.rpm/.tar.gz/Flatpak), Windows (.zip/.msi WiX)
+site/                   Static compatibility matrix & comparison landing page
 ```
 
 ## Install
@@ -93,9 +107,9 @@ curl -fsSL https://raw.githubusercontent.com/mrevds/opengrid/main/scripts/instal
 Options go after `bash -s --`, for example `... | bash -s -- --system --deps`:
 `--version 0.2.0` (a specific release), `--system` (Linux: for all users, into `/opt`), `--deps` (Linux: install GTK 3 and WebKitGTK 4.1).
 
-- Update: `opengrid-update` (`--check` only tells whether there is a new version). The app also checks it: File → «Проверить обновления».
+- Update: `opengrid-update` (`--check` only tells whether there is a new version). The app also checks it: File → Check for Updates.
 - Uninstall: `opengrid-uninstall` (settings and version history are kept; `--purge` removes them too).
-- Linux needs the system libraries `libgtk-3-0` and `libwebkit2gtk-4.1-0`; `.deb` and `.rpm` packages are on the releases page as well.
+- Linux needs the system libraries `libgtk-3-0` and `libwebkit2gtk-4.1-0`; `.deb`, `.rpm`, `.tar.gz`, and Flatpak (`.flatpak`) packages are on the releases page as well.
 
 **Windows 10/11** (PowerShell)
 
@@ -103,24 +117,24 @@ Options go after `bash -s --`, for example `... | bash -s -- --system --deps`:
 irm https://raw.githubusercontent.com/mrevds/opengrid/main/scripts/install.ps1 | iex
 ```
 
-Run it again to update. Uninstall: Settings → Apps → OpenGrid.
+Run it again to update, or download the `.msi` (WiX) installer / `.zip` archive from the releases page. Uninstall: Settings → Apps → OpenGrid.
 
-Every download is checked against `SHA256SUMS` from the release. The macOS build is ad-hoc signed (not notarized), so the installer clears the quarantine flag of `OpenGrid.app` only.
+Every download is checked against `SHA256SUMS` from the release. When Apple signing credentials are configured in CI, macOS builds are Developer ID signed and notarized; otherwise the build is ad-hoc signed and the installer clears the quarantine flag on `OpenGrid.app` only.
 
 ### Manual download
 
 | System | File | |
 |---|---|---|
-| macOS 12+ (Apple Silicon and Intel) | `opengrid_<version>_macos_universal.dmg` / `.zip` | [latest release](https://github.com/mrevds/opengrid/releases/latest) |
-| Linux x86_64 | `opengrid_<version>_linux_amd64.tar.gz`, `.deb`, `.rpm` | [latest release](https://github.com/mrevds/opengrid/releases/latest) |
+| macOS 12+ (Apple Silicon and Intel) | `opengrid_<version>_macos_universal.dmg`, `.zip` | [latest release](https://github.com/mrevds/opengrid/releases/latest) |
+| Linux x86_64 | `opengrid_<version>_linux_amd64.tar.gz`, `.deb`, `.rpm`, `.flatpak` | [latest release](https://github.com/mrevds/opengrid/releases/latest) |
 | Linux ARM64 | `opengrid_<version>_linux_arm64.tar.gz`, `.deb`, `.rpm` | [latest release](https://github.com/mrevds/opengrid/releases/latest) |
-| Windows 10/11 x64 | `opengrid_<version>_windows_amd64.zip` | [latest release](https://github.com/mrevds/opengrid/releases/latest) |
+| Windows 10/11 x64 | `opengrid_<version>_windows_amd64.zip`, `.msi` | [latest release](https://github.com/mrevds/opengrid/releases/latest) |
 
 Check a file against `SHA256SUMS` from the same release: `shasum -a 256 -c SHA256SUMS --ignore-missing`.
 
 ### Making a release
 
-Push a tag: `git tag v0.2.0 && git push origin v0.2.0`. The `Release` workflow builds a universal macOS app (`.zip`, `.dmg`), Linux `amd64`/`arm64` (`.tar.gz`, `.deb`, `.rpm`) and Windows (`.zip`), writes `SHA256SUMS` and publishes the GitHub release. Locally: `make release VERSION=0.2.0` builds the archives for the current OS into `dist/`.
+Push a tag: `git tag v0.2.0 && git push origin v0.2.0`. The `Release` workflow builds a universal macOS app (`.zip`, `.dmg`, with optional Developer ID signing & notarization), Linux `amd64`/`arm64` (`.tar.gz`, `.deb`, `.rpm`, plus `amd64` `.flatpak`), and Windows `amd64` (`.zip`, WiX `.msi`), writes `SHA256SUMS`, and publishes the GitHub release. Locally: `make release VERSION=0.2.0` builds the archives for the current OS into `dist/`.
 
 ## Building & Running
 
@@ -154,10 +168,67 @@ make dev
 make build
 ```
 
+For Ubuntu 22.04/24.04 LTS desktop QA verification (Wayland/X11, fractional scaling, clipboard interoperability, `.deb`/`.flatpak` install, and Nautilus `.xlsx` file association), see [`packaging/linux/UBUNTU_QA_CHECKLIST.md`](packaging/linux/UBUNTU_QA_CHECKLIST.md).
+
 ### Tests & Linters
 ```bash
 make test
 make lint
+```
+
+## CLI Mode
+
+Run headless spreadsheet conversions, formula recalculations, and SQL queries from scripts or CI pipelines with `opengrid-cli`:
+
+```bash
+go build -o opengrid-cli ./cmd/opengrid-cli
+
+# Convert between .xlsx, .csv, .ods, and .parquet
+opengrid-cli convert input.csv output.xlsx
+
+# Recalculate all formulas and save the result
+opengrid-cli calc model.xlsx --out calculated.xlsx
+
+# Query workbook sheets with SQL
+opengrid-cli sql sales.xlsx "SELECT Region, SUM(Amount) AS Total FROM Sheet1 GROUP BY Region"
+```
+
+## Go Library
+
+Embed OpenGrid's pure-Go spreadsheet engine directly in your Go applications via `pkg/opengrid`:
+
+```bash
+go get opengrid/pkg/opengrid
+```
+
+```go
+package main
+
+import (
+	"fmt"
+	"log"
+
+	"opengrid/pkg/opengrid"
+)
+
+func main() {
+	wb := opengrid.New()
+	sh := wb.ActiveSheet()
+	_ = sh.Set("A1", "10")
+	_ = sh.Set("A2", "20")
+	_ = sh.Set("A3", "=SUM(A1:A2)")
+	wb.Recalc()
+
+	total, err := sh.Float("A3")
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("Total:", total)
+
+	if err := wb.SaveXLSX("out.xlsx"); err != nil {
+		log.Fatal(err)
+	}
+}
 ```
 
 ## Project stats

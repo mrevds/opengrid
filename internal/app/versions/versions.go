@@ -1,5 +1,5 @@
 // Package versions keeps copies of saved files in the config directory so earlier
-// versions can be opened, compared and restored ("История версий").
+// versions can be opened, compared and restored (Version History).
 package versions
 
 import (
@@ -174,7 +174,7 @@ func (s Store) List(path string) ([]Version, error) {
 // PathOf returns the stored file of version id for path, checking id is a plain file name.
 func (s Store) PathOf(path, id string) (string, error) {
 	if id == "" || id != filepath.Base(id) || strings.HasPrefix(id, ".") || id == "meta.json" {
-		return "", fmt.Errorf("неверная версия %q", id)
+		return "", fmt.Errorf("invalid version %q", id)
 	}
 	dir, err := s.dirOf(path)
 	if err != nil {
@@ -182,7 +182,7 @@ func (s Store) PathOf(path, id string) (string, error) {
 	}
 	p := filepath.Join(dir, id)
 	if _, err := os.Stat(p); err != nil {
-		return "", fmt.Errorf("версия не найдена: %s", id)
+		return "", fmt.Errorf("version not found: %s", id)
 	}
 	return p, nil
 }

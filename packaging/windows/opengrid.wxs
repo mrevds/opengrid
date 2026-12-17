@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+    Name="OpenGrid"
+    Manufacturer="mrevds"
+    Version="$(var.Version)"
+    UpgradeCode="e4a7c8b1-9d2f-4b6e-a3c1-7f5d2e8a4b90"
+    Scope="perMachine"
+    InstallerVersion="500">
+
+    <SummaryInformation
+      Description="OpenGrid Desktop Spreadsheet Editor"
+      Manufacturer="mrevds" />
+
+    <MajorUpgrade
+      DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="ProgramFiles6432Folder">
+      <Directory Id="INSTALLFOLDER" Name="OpenGrid" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <ComponentGroup Id="AppComponents" Directory="INSTALLFOLDER">
+      <Component Id="OpenGridExecutable" Guid="7c1e9b4a-3d8f-42a6-b5c0-9e8d7f6a5b4c">
+        <File Id="OpenGridExe" Source="build/bin/opengrid.exe" KeyPath="yes" />
+
+        <Shortcut
+          Id="StartMenuShortcut"
+          Name="OpenGrid"
+          Description="OpenGrid Spreadsheet Editor"
+          Directory="ProgramMenuFolder"
+          WorkingDirectory="INSTALLFOLDER"
+          Target="[#OpenGridExe]" />
+
+        <ProgId Id="OpenGrid.xlsx" Description="OpenGrid Workbook (.xlsx)">
+          <Extension Id="xlsx" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+            <Verb Id="open" Command="Open" TargetFile="OpenGridExe" Argument="&quot;%1&quot;" />
+          </Extension>
+        </ProgId>
+
+        <ProgId Id="OpenGrid.xlsm" Description="OpenGrid Macro-Enabled Workbook (.xlsm)">
+          <Extension Id="xlsm" ContentType="application/vnd.ms-excel.sheet.macroEnabled.12">
+            <Verb Id="open" Command="Open" TargetFile="OpenGridExe" Argument="&quot;%1&quot;" />
+          </Extension>
+        </ProgId>
+
+        <ProgId Id="OpenGrid.ods" Description="OpenDocument Spreadsheet (.ods)">
+          <Extension Id="ods" ContentType="application/vnd.oasis.opendocument.spreadsheet">
+            <Verb Id="open" Command="Open" TargetFile="OpenGridExe" Argument="&quot;%1&quot;" />
+          </Extension>
+        </ProgId>
+
+        <ProgId Id="OpenGrid.csv" Description="Comma-Separated Values (.csv)">
+          <Extension Id="csv" ContentType="text/csv">
+            <Verb Id="open" Command="Open" TargetFile="OpenGridExe" Argument="&quot;%1&quot;" />
+          </Extension>
+        </ProgId>
+      </Component>
+
+      <Component Id="LicenseDocument" Guid="4f8b2e1d-6c9a-47e3-8b2f-1a3c5e7d9b0f">
+        <File Id="LicenseTxt" Source="LICENSE" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <Feature Id="MainFeature" Title="OpenGrid" Level="1">
+      <ComponentGroupRef Id="AppComponents" />
+    </Feature>
+  </Package>
+</Wix>

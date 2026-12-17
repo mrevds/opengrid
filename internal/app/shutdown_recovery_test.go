@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// After the user answers "Не сохранять" on close, the next launch must not offer to restore those edits.
+// After the user answers "Don't Save" on close, the next launch must not offer to restore those edits.
 func TestShutdownDropsSnapshotAfterConfirmedClose(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -18,7 +18,7 @@ func TestShutdownDropsSnapshotAfterConfirmedClose(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			a := New(testEnv{dir: t.TempDir()}, nil, "")
 			sid := a.GetWorkbookMeta().ActiveSheetID
-			if _, err := a.SetCellInput(sid, 0, 0, "Альфа"); err != nil {
+			if _, err := a.SetCellInput(sid, 0, 0, "Alpha"); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := a.autosave.SaveSnapshot("", a.wb); err != nil {

@@ -37,7 +37,7 @@ export function openColorPalettePopup(
   const clearBtn = document.createElement("button");
   clearBtn.type = "button";
   clearBtn.className = "og-ep-action";
-  clearBtn.textContent = mode === "fill" ? "⊘ Нет заливки" : "Автоцвет (чёрный)";
+  clearBtn.textContent = mode === "fill" ? "⊘ No Fill" : "Automatic (black)";
   clearBtn.addEventListener("click", () => {
     closeExcelPopups();
     onSelect("");
@@ -46,7 +46,7 @@ export function openColorPalettePopup(
 
   const lbl1 = document.createElement("div");
   lbl1.className = "og-ep-caption";
-  lbl1.textContent = "Цвета темы";
+  lbl1.textContent = "Theme Colors";
   pop.appendChild(lbl1);
 
   const grid = document.createElement("div");
@@ -69,7 +69,7 @@ export function openColorPalettePopup(
 
   const lbl2 = document.createElement("div");
   lbl2.className = "og-ep-caption";
-  lbl2.textContent = "Стандартные цвета";
+  lbl2.textContent = "Standard Colors";
   pop.appendChild(lbl2);
 
   const stdRow = document.createElement("div");
@@ -113,16 +113,16 @@ export function openBordersPopup(
   pop.style.top = `${String(rect.bottom + 4)}px`;
 
   const items: Array<[string, string]> = [
-    ["all", "⊞ Все границы"],
-    ["outer", "□ Внешние границы"],
-    ["outer_thick", "▢ Толстые внешние границы"],
-    ["bottom", "▁ Нижняя граница"],
-    ["bottom_double", "═ Нижняя двойная граница"],
-    ["top", "▔ Верхняя граница"],
-    ["left", "▏ Левая граница"],
-    ["right", "▕ Правая граница"],
-    ["dashed", "┄ Пунктирные границы"],
-    ["none", "⊘ Нет границ"]
+    ["all", "⊞ All Borders"],
+    ["outer", "□ Outside Borders"],
+    ["outer_thick", "▢ Thick Box Border"],
+    ["bottom", "▁ Bottom Border"],
+    ["bottom_double", "═ Bottom Double Border"],
+    ["top", "▔ Top Border"],
+    ["left", "▏ Left Border"],
+    ["right", "▕ Right Border"],
+    ["dashed", "┄ Dashed Borders"],
+    ["none", "⊘ No Border"]
   ];
   for (const [mode, label] of items) {
     const btn = document.createElement("button");

@@ -1,7 +1,7 @@
 package app
 
 import (
-	"path/filepath"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -63,9 +63,9 @@ func TestWave7_Import1CBankStatementAndUndo(t *testing.T) {
 		t.Fatalf("unexpected bank import result: %+v", res)
 	}
 	sh, _ := a.wb.SheetByID(res.SheetID)
-	// Row 4 is first transaction (headerRow=3), col 4 is INN — leading zeros preserved!
+	// Row 4 is first transaction (headerRow=3), col 4 is Tax ID — leading zeros preserved!
 	if got := sh.ValueAt(coord.CellRef{Row: 4, Col: 4}).DisplayString(); got != "0077083893" {
-		t.Fatalf("expected leading-zero INN 0077083893, got %q", got)
+		t.Fatalf("expected leading-zero Tax ID 0077083893, got %q", got)
 	}
 	// Row 6 is totals row (=SUM(...))
 	if got := sh.ValueAt(coord.CellRef{Row: 6, Col: 9}).Num; got != 120000 {
@@ -84,53 +84,30 @@ func TestWave7_Import1CBankStatementAndUndo(t *testing.T) {
 	}
 }
 
-func TestWave7_ImportEDOXMLAndReconcile(t *testing.T) {
+func TestWave7_ReconcileSheets(t *testing.T) {
 	a := newTestApp(t)
-	upd := `<?xml version="1.0" encoding="UTF-8"?>
-<Файл ВерсФорм="5.01">
-  <Документ КНД="1115131" Функция="СЧФДОП">
-    <СвСчФакт НомерСчФ="УПД-99" ДатаСчФ="12.11.2026" КодОКВ="643">
-      <СвПрод><ИдСв><СвЮЛУч НаимОрг="ООО Поставщик" ИННЮЛ="7701112233" КПП="770101001"/></ИдСв></СвПрод>
-      <СвПокуп><ИдСв><СвЮЛУч НаимОрг="ООО Покупатель" ИННЮЛ="7704445566" КПП="770401001"/></ИдСв></СвПокуп>
-    </СвСчФакт>
-    <ТаблСчФакт>
-      <СведТов НомСтр="1" НаимТов="Монитор 27" ОКЕИ_Тов="796" КолТов="2" ЦенаТов="15000" СтТовБезНДС="30000" НалСт="20%" СтТовУчНал="36000">
-        <СумНал><СумНал>6000</СумНал></СумНал>
-      </СведТов>
-    </ТаблСчФакт>
-  </Документ>
-</Файл>`
-
-	edoRes, err := a.ImportEDOXMLBytes([]byte(upd))
-	if err != nil {
-		t.Fatalf("ImportEDOXMLBytes: %v", err)
-	}
-	if edoRes.ItemCount != 1 || edoRes.Total != 36000 || !strings.Contains(edoRes.DocKind, "УПД") {
-		t.Fatalf("unexpected EDO import: %+v", edoRes)
-	}
-
 	// Reconciliation across two sheets
 	leftSID := a.GetWorkbookMeta().Sheets[0].ID
-	addResp, err := a.AddSheet("Контрагент")
+	addResp, err := a.AddSheet("Partner")
 	if err != nil {
 		t.Fatalf("AddSheet: %v", err)
 	}
 	rightSID := addResp.Meta.ActiveSheetID
 
 	for r, row := range [][]string{
-		{"ИНН", "Документ", "Контрагент", "Сумма"},
-		{"7701112233", "УПД-1", `ООО "Ромашка"`, "10000"},
-		{"7702223344", "УПД-2", `АО "Вектор"`, "5000"},
+		{"Key", "Document", "Name", "Amount"},
+		{"ID-101", "INV-1", "Acme LLC", "10000"},
+		{"ID-202", "INV-2", "Alpha Corp", "5000"},
 	} {
 		for c, v := range row {
 			_, _ = a.SetCellInput(leftSID, int32(r), int32(c), v)
 		}
 	}
 	for r, row := range [][]string{
-		{"ИНН", "Документ", "Контрагент", "Сумма"},
-		{"7701112233", "УПД-1", "Ромашка ООО", "10000"},
-		{"7702223344", "УПД-2", "Вектор АО", "4500"},
-		{"7709998877", "УПД-3", "ООО Новичок", "1200"},
+		{"Key", "Document", "Name", "Amount"},
+		{"ID-101", "INV-1", "LLC Acme", "10000"},
+		{"ID-202", "INV-2", "Corp Alpha", "4500"},
+		{"ID-999", "INV-3", "Gamma Inc", "1200"},
 	} {
 		for c, v := range row {
 			_, _ = a.SetCellInput(rightSID, int32(r), int32(c), v)
@@ -159,53 +136,30 @@ func TestWave7_ImportEDOXMLAndReconcile(t *testing.T) {
 	}
 }
 
-func TestWave7_AccountingTemplatesAndPrint1C(t *testing.T) {
+func TestWave7_PrintPageSubtotalsAndPageNumbers(t *testing.T) {
 	a := newTestApp(t)
-	list := a.ListAccountingTemplates()
-	if len(list) != 6 {
-		t.Fatalf("expected 6 templates, got %d", len(list))
-	}
-	for _, tpl := range list {
-		if _, err := a.InsertAccountingTemplate(tpl.ID); err != nil {
-			t.Fatalf("InsertAccountingTemplate(%s): %v", tpl.ID, err)
-		}
-	}
-
-	// Verify ОСВ control formula evaluated to "Баланс сходится"
-	osvSh, err := a.wb.SheetByName("ОСВ")
-	if err != nil {
-		t.Fatalf("ОСВ sheet not found: %v", err)
-	}
-	if got := osvSh.ValueAt(coord.CellRef{Row: 17, Col: 2}).DisplayString(); got != "Баланс сходится" {
-		t.Fatalf("expected ОСВ control check 'Баланс сходится', got %q", got)
+	sid := a.GetWorkbookMeta().ActiveSheetID
+	_, _ = a.SetCellInput(sid, 0, 0, "No")
+	_, _ = a.SetCellInput(sid, 0, 1, "Item")
+	_, _ = a.SetCellInput(sid, 0, 2, "Amount")
+	for r := int32(1); r <= 60; r++ {
+		_, _ = a.SetCellInput(sid, r, 0, fmt.Sprintf("%d", r))
+		_, _ = a.SetCellInput(sid, r, 1, "Item")
+		_, _ = a.SetCellInput(sid, r, 2, "100")
 	}
 
-	// Verify 1C print HTML on ОСВ
-	html, err := a.ExportPrintHTMLWithOptions(osvSh.ID, printio.PrintOptions{
+	html, err := a.ExportPrintHTMLWithOptions(sid, printio.PrintOptions{
 		Landscape:       true,
 		FitToPageWidth:  true,
 		ShowGridlines:   true,
 		RepeatHeaderRow: true,
 		PageSubtotals:   true,
-		OneCPageNumbers: true,
+		PageNumbers:     true,
 	})
 	if err != nil {
 		t.Fatalf("ExportPrintHTMLWithOptions: %v", err)
 	}
-	if !strings.Contains(html, "Итого по странице") || !strings.Contains(html, "Лист 1 из ") {
-		t.Fatalf("expected 1C subtotal & page numbering in print HTML")
-	}
-
-	// Verify all 6 template sheets round-trip through .xlsx cleanly
-	p := filepath.Join(t.TempDir(), "wave7_templates.xlsx")
-	if _, err := a.SaveFile(p); err != nil {
-		t.Fatalf("SaveFile: %v", err)
-	}
-	b := newTestApp(t)
-	if _, err := b.OpenFile(p); err != nil {
-		t.Fatalf("OpenFile: %v", err)
-	}
-	if len(b.GetWorkbookMeta().Sheets) != 7 {
-		t.Fatalf("expected 7 sheets (Sheet1 + 6 templates) after reopen, got %d", len(b.GetWorkbookMeta().Sheets))
+	if !strings.Contains(html, "Subtotal per page") || !strings.Contains(html, "Page 1 of ") {
+		t.Fatalf("expected subtotal & page numbering in print HTML")
 	}
 }

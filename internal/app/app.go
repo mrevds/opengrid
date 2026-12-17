@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"opengrid/internal/core/command"
 	"opengrid/internal/core/coord"
 	"opengrid/internal/core/formula/dag"
+	"opengrid/internal/core/formula/funcs"
 	"opengrid/internal/core/io/xlsxio"
 	"opengrid/internal/core/workbook"
 	"opengrid/internal/platform"
@@ -42,9 +44,14 @@ type App struct {
 	initialFile  string
 	stopAutosave chan struct{}
 	nextID       int
+	tabs         []*workbookTab
+	activeTabID  string
+	tabSeq       int
 	// closeConfirmed is set when the user answered the unsaved-changes prompt on window close, so the
 	// recovery snapshot of edits they chose to throw away is not offered again on the next launch.
 	closeConfirmed bool
+	macroRecording bool
+	macroSteps     []string
 }
 
 // New constructs an App ready for Wails binding or headless unit testing.
@@ -58,6 +65,7 @@ func New(env platform.Environment, logger *slog.Logger, initialFile string) *App
 	wb := workbook.New()
 	eng := dag.NewEngine(nil)
 	wb.Recalc = eng
+	hist := command.NewHistory(300)
 
 	st := settings.NewStore(env)
 	prefs, err := st.Load()
@@ -68,15 +76,26 @@ func New(env platform.Environment, logger *slog.Logger, initialFile string) *App
 		env:         env,
 		logger:      logger,
 		wb:          wb,
-		history:     command.NewHistory(300),
+		history:     hist,
 		engine:      eng,
 		autosave:    autosave.NewManager(env),
 		settings:    prefs,
 		settingsSt:  st,
 		recent:      settings.NewRecent(env),
 		initialFile: initialFile,
+		tabSeq:      1,
 	}
+	initialTab := &workbookTab{
+		id:      "tab-1",
+		title:   "Book 1",
+		wb:      wb,
+		history: hist,
+		engine:  eng,
+	}
+	a.tabs = []*workbookTab{initialTab}
+	a.activeTabID = initialTab.id
 	a.applyNewWorkbookSettingsLocked()
+	funcs.SetAllowLocalPython(prefs.AllowLocalPython)
 	return a
 }
 
@@ -115,7 +134,7 @@ func (a *App) HandleOSFileOpen(path string) {
 		return
 	}
 	if dirty {
-		if !a.confirmUnsavedChangesDialog(ctx, "Открыть другой файл") {
+		if !a.confirmUnsavedChangesDialog(ctx, "open another file") {
 			return
 		}
 	}
@@ -127,22 +146,48 @@ func (a *App) HandleOSFileOpen(path string) {
 	wailsruntime.EventsEmit(ctx, "opengrid:file-opened", resp)
 }
 
+// activeWorkbookTitleLocked returns the display name of the active workbook for user prompts.
+func (a *App) activeWorkbookTitleLocked() string {
+	if a.wb != nil && a.wb.FilePath != "" {
+		return filepath.Base(a.wb.FilePath)
+	}
+	for _, tab := range a.tabs {
+		if tab.id == a.activeTabID && strings.TrimSpace(tab.title) != "" {
+			return tab.title
+		}
+	}
+	return "Untitled"
+}
+
+func unsavedChangesMessage(title, action string) string {
+	if strings.TrimSpace(title) == "" {
+		title = "Untitled"
+	}
+	if action == "close" || action == "close the window" {
+		return fmt.Sprintf("Save changes to %q before closing?", title)
+	}
+	return fmt.Sprintf("Save changes to %q before %s?", title, action)
+}
+
 // confirmUnsavedChangesDialog offers Save / Don't Save / Cancel when the workbook has unsaved edits.
 // Returns true if the caller may proceed (either saved cleanly or user chose Don't Save).
 func (a *App) confirmUnsavedChangesDialog(ctx context.Context, action string) bool {
+	a.mu.RLock()
+	title := a.activeWorkbookTitleLocked()
+	a.mu.RUnlock()
 	choice, err := wailsruntime.MessageDialog(ctx, wailsruntime.MessageDialogOptions{
 		Type:          wailsruntime.QuestionDialog,
-		Title:         "Несохранённые изменения",
-		Message:       "В текущей книге есть несохранённые изменения. Сохранить перед тем как «" + action + "»?",
-		Buttons:       []string{"Сохранить", "Не сохранять", "Отмена"},
-		DefaultButton: "Сохранить",
-		CancelButton:  "Отмена",
+		Title:         "Unsaved Changes",
+		Message:       unsavedChangesMessage(title, action),
+		Buttons:       []string{"Save", "Don't Save", "Cancel"},
+		DefaultButton: "Save",
+		CancelButton:  "Cancel",
 	})
 	if err != nil {
 		return false
 	}
 	switch choice {
-	case "Сохранить":
+	case "Save":
 		a.mu.RLock()
 		fp := a.wb.FilePath
 		a.mu.RUnlock()
@@ -159,7 +204,7 @@ func (a *App) confirmUnsavedChangesDialog(ctx context.Context, action string) bo
 		stillDirty := a.history.Dirty()
 		a.mu.RUnlock()
 		return !stillDirty
-	case "Не сохранять", "No":
+	case "Don't Save", "No":
 		return true
 	default:
 		return false
@@ -198,17 +243,45 @@ func (a *App) emitProgress(active bool, title, detail string, percent int) {
 	}
 }
 
-// BeforeClose prompts the user before closing the window when there are unsaved changes.
+// BeforeClose prompts the user before closing the window when any open workbook tab has unsaved changes.
+// Every dirty tab is offered Save / Don't Save / Cancel in turn; Cancel keeps the window open and
+// restores the tab that was active before the prompts.
 func (a *App) BeforeClose(ctx context.Context) (prevent bool) {
-	a.mu.RLock()
-	dirty := a.history.Dirty()
-	a.mu.RUnlock()
-	if !dirty {
+	a.mu.Lock()
+	a.syncActiveTabLocked()
+	origID := a.activeTabID
+	var dirtyIDs []string
+	for _, tab := range a.tabs {
+		if tab.history != nil && tab.history.Dirty() {
+			dirtyIDs = append(dirtyIDs, tab.id)
+		}
+	}
+	a.mu.Unlock()
+	if len(dirtyIDs) == 0 {
 		return false
 	}
-	if !a.confirmUnsavedChangesDialog(ctx, "закрыть окно") {
-		return true
+	restore := func() {
+		a.mu.Lock()
+		if idx := a.findTabIndexLocked(origID); idx >= 0 {
+			a.activateTabLocked(a.tabs[idx])
+		}
+		a.mu.Unlock()
 	}
+	for _, id := range dirtyIDs {
+		a.mu.Lock()
+		idx := a.findTabIndexLocked(id)
+		if idx < 0 {
+			a.mu.Unlock()
+			continue
+		}
+		a.activateTabLocked(a.tabs[idx])
+		a.mu.Unlock()
+		if !a.confirmUnsavedChangesDialog(ctx, "close the window") {
+			restore()
+			return true
+		}
+	}
+	restore()
 	a.mu.Lock()
 	a.closeConfirmed = true
 	a.mu.Unlock()
@@ -222,24 +295,42 @@ func (a *App) Shutdown(_ context.Context) {
 		close(a.stopAutosave)
 		a.stopAutosave = nil
 	}
-	clean := !a.history.Dirty() || a.closeConfirmed
-	key := a.wb.FilePath
+	a.syncActiveTabLocked()
+	var keys []string
+	for _, tab := range a.tabs {
+		if tab.history != nil && tab.history.Dirty() && !a.closeConfirmed {
+			continue
+		}
+		keys = append(keys, a.tabSnapshotKeyLocked(tab))
+	}
 	a.mu.Unlock()
 
-	if clean {
+	for _, key := range keys {
 		_ = a.autosave.ClearSnapshot(key)
-		if key != "" {
+		if key != "" && !strings.HasPrefix(key, "untitled-") {
 			_ = a.autosave.ClearSnapshot("")
 		}
 	}
 }
 
-func (a *App) workbookRevisionLocked() uint64 {
+// tabSnapshotKeyLocked returns the recovery-snapshot key of tab: its file path, "" for the first
+// untitled workbook (kept for compatibility), or a per-tab key so untitled tabs never overwrite each other.
+func (a *App) tabSnapshotKeyLocked(tab *workbookTab) string {
+	if tab.wb != nil && tab.wb.FilePath != "" {
+		return tab.wb.FilePath
+	}
+	if tab.id == "tab-1" {
+		return ""
+	}
+	return "untitled-" + tab.id
+}
+
+func workbookRevision(wb *workbook.Workbook) uint64 {
 	h := fnv.New64a()
 	var buf [8]byte
-	binary.LittleEndian.PutUint64(buf[:], uint64(len(a.wb.Sheets)))
+	binary.LittleEndian.PutUint64(buf[:], uint64(len(wb.Sheets)))
 	_, _ = h.Write(buf[:])
-	for _, sh := range a.wb.Sheets {
+	for _, sh := range wb.Sheets {
 		_, _ = h.Write([]byte(sh.ID))
 		_, _ = h.Write([]byte{0})
 		_, _ = h.Write([]byte(sh.Name))
@@ -265,11 +356,11 @@ func (a *App) autosaveLoop(stopCh <-chan struct{}) {
 	timer := time.NewTimer(idleCheck)
 	defer timer.Stop()
 
-	var (
-		lastSaved    bool
-		lastRev      uint64
-		lastFilePath string
-	)
+	type snapState struct {
+		rev uint64
+		key string
+	}
+	lastSaved := map[string]snapState{} // by tab ID
 	for {
 		select {
 		case <-stopCh:
@@ -281,36 +372,52 @@ func (a *App) autosaveLoop(stopCh <-chan struct{}) {
 				continue
 			}
 			timer.Reset(interval)
-			var (
-				buf     bytes.Buffer
-				docKey  string
-				curRev  uint64
-				writeOK bool
-			)
+
+			type pending struct {
+				tabID string
+				key   string
+				rev   uint64
+				data  []byte
+			}
+			var todo []pending
+
 			a.mu.RLock()
-			if a.history.Dirty() {
-				curRev = a.workbookRevisionLocked()
-				docKey = a.wb.FilePath
-				if !lastSaved || curRev != lastRev || docKey != lastFilePath {
-					if err := xlsxio.Write(&buf, a.wb); err != nil {
-						a.logger.Warn("autosave serialize failed", "err", err)
-					} else {
-						writeOK = true
-					}
+			live := make(map[string]bool, len(a.tabs))
+			for _, tab := range a.tabs {
+				live[tab.id] = true
+				wb, hist := tab.wb, tab.history
+				if tab.id == a.activeTabID {
+					wb, hist = a.wb, a.history
 				}
-			} else {
-				lastSaved = false
+				if wb == nil || hist == nil || !hist.Dirty() {
+					delete(lastSaved, tab.id)
+					continue
+				}
+				rev := workbookRevision(wb)
+				key := a.tabSnapshotKeyLocked(&workbookTab{id: tab.id, wb: wb})
+				if prev, ok := lastSaved[tab.id]; ok && prev.rev == rev && prev.key == key {
+					continue
+				}
+				var buf bytes.Buffer
+				if err := xlsxio.Write(&buf, wb); err != nil {
+					a.logger.Warn("autosave serialize failed", "err", err)
+					continue
+				}
+				todo = append(todo, pending{tab.id, key, rev, buf.Bytes()})
+			}
+			for id := range lastSaved {
+				if !live[id] {
+					delete(lastSaved, id)
+				}
 			}
 			a.mu.RUnlock()
 
-			// Perform atomic disk write + fsync completely outside the mutex.
-			if writeOK {
-				if _, err := a.autosave.SaveSnapshotBytes(docKey, buf.Bytes()); err != nil {
+			// Perform atomic disk writes + fsync completely outside the mutex.
+			for _, p := range todo {
+				if _, err := a.autosave.SaveSnapshotBytes(p.key, p.data); err != nil {
 					a.logger.Warn("autosave failed", "err", err)
 				} else {
-					lastSaved = true
-					lastRev = curRev
-					lastFilePath = docKey
+					lastSaved[p.tabID] = snapState{rev: p.rev, key: p.key}
 				}
 			}
 		}
@@ -340,7 +447,14 @@ func (a *App) GetFontFamilies() []string {
 // GetFunctionNames returns all registered built-in Excel function names sorted alphabetically.
 func (a *App) GetFunctionNames() []string {
 	names := a.engine.Registry().Names()
-	names = append(names, "IF", "IFS", "IFERROR", "IFNA", "SWITCH", "ISFORMULA", "FORMULATEXT", "SHEET", "SHEETS", "LET", "LAMBDA", "MAP", "REDUCE", "SCAN", "OFFSET", "INDIRECT", "SUBTOTAL")
+	names = append(names,
+		"IF", "IFS", "IFERROR", "IFNA", "SWITCH",
+		"ISFORMULA", "FORMULATEXT", "SHEET", "SHEETS",
+		"LET", "LAMBDA", "MAP", "REDUCE", "SCAN",
+		"BYROW", "BYCOL", "MAKEARRAY", "ISOMITTED", "TRIMRANGE", "GROUPBY", "PIVOTBY",
+		"OFFSET", "INDIRECT", "SUBTOTAL",
+		"CELL", "INFO", "ISREF", "AREAS", "GETPIVOTDATA",
+	)
 	slices.Sort(names)
 	return slices.Compact(names)
 }
@@ -352,7 +466,20 @@ func (a *App) checkSheetEditableLocked(sheetID string) error {
 		return err
 	}
 	if sh.Protected {
-		return fmt.Errorf("лист «%s» защищён от изменений", sh.Name)
+		return fmt.Errorf("sheet %q is protected", sh.Name)
+	}
+	return nil
+}
+
+// checkSheetActionLocked rejects a structural action (insertRows, sort, autoFilter, ...) on a
+// protected sheet unless the Protect Sheet options allow it.
+func (a *App) checkSheetActionLocked(sheetID, action string) error {
+	sh, err := a.wb.SheetByID(sheetID)
+	if err != nil {
+		return err
+	}
+	if sh.Protected && !sh.Protection.Allows(action) {
+		return fmt.Errorf("sheet %q is protected", sh.Name)
 	}
 	return nil
 }
@@ -368,13 +495,13 @@ func (a *App) checkRangeEditableLocked(sheetID string, rg coord.RangeRef) error 
 	}
 	n := rg.Normalize()
 	if (n.End.Row-n.Start.Row+1)*(n.End.Col-n.Start.Col+1) > 10_000 {
-		return fmt.Errorf("лист «%s» защищён от изменений", sh.Name)
+		return fmt.Errorf("sheet %q is protected", sh.Name)
 	}
 	for r := n.Start.Row; r <= n.End.Row; r++ {
 		for c := n.Start.Col; c <= n.End.Col; c++ {
 			ref := coord.CellRef{Row: r, Col: c}
 			if !sh.UnlockedCells[ref] {
-				return fmt.Errorf("лист «%s» защищён: ячейка %s заблокирована", sh.Name, ref)
+				return fmt.Errorf("sheet %q is protected: cell %s is locked", sh.Name, ref)
 			}
 		}
 	}
@@ -385,11 +512,12 @@ func (a *App) workbookMetaLocked() dto.WorkbookMeta {
 	tabs := make([]dto.SheetTab, len(a.wb.Sheets))
 	for i, s := range a.wb.Sheets {
 		tabs[i] = dto.SheetTab{
-			ID:       s.ID,
-			Name:     s.Name,
-			TabColor: s.TabColor,
-			IsPivot:  s.Pivot != nil,
-			Hidden:   s.Hidden,
+			ID:        s.ID,
+			Name:      s.Name,
+			TabColor:  s.TabColor,
+			IsPivot:   s.Pivot != nil,
+			IsBigData: s.BigData != nil,
+			Hidden:    s.Hidden,
 		}
 	}
 	fileName := "Untitled.xlsx"
@@ -410,6 +538,7 @@ func (a *App) workbookMetaLocked() dto.WorkbookMeta {
 		AutoRecalc:        a.engine.AutoRecalc,
 		IterativeCalc:     a.engine.Iterative,
 		WorkbookProtected: a.wb.ProtectStructure,
+		PythonBlocked:     a.settings.AllowLocalPython && pythonBlocked(a.wb),
 		Theme:             &th,
 
 		DefaultFontFamily: a.wb.DefaultFont.Family,

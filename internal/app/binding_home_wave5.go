@@ -10,6 +10,7 @@ import (
 	"opengrid/internal/app/dto"
 	"opengrid/internal/core/command"
 	"opengrid/internal/core/coord"
+	"opengrid/internal/core/formula/ast"
 	"opengrid/internal/core/formula/dag"
 	"opengrid/internal/core/formula/funcs"
 	"opengrid/internal/core/numfmt"
@@ -72,18 +73,21 @@ func (a *App) SetMultiSelectionInput(sheetID string, anchorRow, anchorCol int32,
 					continue
 				}
 				if sh.DataTableAt(ref) >= 0 {
-					return dto.MutationResponse{}, fmt.Errorf("ячейка %s входит в таблицу данных", ref.String())
+					return dto.MutationResponse{}, fmt.Errorf("cell %s belongs to a data table", ref.String())
 				}
 				seen[ref] = struct{}{}
 				targets = append(targets, ref)
 				if len(targets) > maxMultiInputCells {
-					return dto.MutationResponse{}, fmt.Errorf("слишком много ячеек для одновременного ввода (не больше %d)", maxMultiInputCells)
+					return dto.MutationResponse{}, fmt.Errorf("too many cells to fill at once (max %d)", maxMultiInputCells)
 				}
 			}
 		}
 	}
 
 	isFormula := strings.HasPrefix(strings.TrimSpace(raw), "=")
+	if a.settings.R1C1 && isFormula {
+		raw = ast.FormulaR1C1ToA1(raw, coord.CellRef{Row: anchorRow, Col: anchorCol})
+	}
 	cmds := make([]command.Command, 0, len(targets))
 	for _, ref := range targets {
 		cellRaw := raw
@@ -100,7 +104,7 @@ func (a *App) SetMultiSelectionInput(sheetID string, anchorRow, anchorCol int32,
 		return a.mutationRespLocked(sheetID, false), nil
 	}
 	if _, err := a.history.Execute(a.wb, &command.BatchCommand{
-		Name:     "Ввод в выделение",
+		Name:     "Fill Selection",
 		Commands: cmds,
 	}); err != nil {
 		return dto.MutationResponse{}, err
@@ -108,7 +112,7 @@ func (a *App) SetMultiSelectionInput(sheetID string, anchorRow, anchorCol int32,
 	return a.mutationRespLocked(sheetID, true), nil
 }
 
-// FillSeries implements Home → Fill → Series ("Заполнить → Прогрессия"): linear, geometric growth,
+// FillSeries implements Home -> Fill -> Series: linear, geometric growth,
 // calendar date progressions (day, weekday, month, year), optional stop value, and linear/growth trend.
 func (a *App) FillSeries(sheetID string, req dto.FillSeriesRequest) (dto.MutationResponse, error) {
 	rg := rangeOf(req.R1, req.C1, req.R2, req.C2)
@@ -129,7 +133,7 @@ func (a *App) FillSeries(sheetID string, req dto.FillSeriesRequest) (dto.Mutatio
 			src.End.Col = src.Start.Col
 		}
 		if src == rg {
-			return dto.MutationResponse{}, fmt.Errorf("выделите диапазон больше одной ячейки для автозаполнения")
+			return dto.MutationResponse{}, fmt.Errorf("select more than one cell for AutoFill")
 		}
 		return a.AutoFill(sheetID, src.Start.Row, src.Start.Col, src.End.Row, src.End.Col, rg.Start.Row, rg.Start.Col, rg.End.Row, rg.End.Col)
 	}
@@ -145,7 +149,7 @@ func (a *App) FillSeries(sheetID string, req dto.FillSeriesRequest) (dto.Mutatio
 	switch sType {
 	case "linear", "growth", "date":
 	default:
-		return dto.MutationResponse{}, fmt.Errorf("неизвестный тип прогрессии %q", req.SeriesType)
+		return dto.MutationResponse{}, fmt.Errorf("unknown series type %q", req.SeriesType)
 	}
 	dateUnit := strings.ToLower(strings.TrimSpace(req.DateUnit))
 	if dateUnit == "" {
@@ -155,14 +159,14 @@ func (a *App) FillSeries(sheetID string, req dto.FillSeriesRequest) (dto.Mutatio
 		switch dateUnit {
 		case "day", "weekday", "month", "year":
 		default:
-			return dto.MutationResponse{}, fmt.Errorf("неизвестная единица дат %q", req.DateUnit)
+			return dto.MutationResponse{}, fmt.Errorf("unknown date unit %q", req.DateUnit)
 		}
 	}
 
 	// Determine number of parallel lanes (columns when filling down, rows when filling right) and lane length.
 	singleCellExpand := rg.Start == rg.End && req.HasStop
 	if rg.Start == rg.End && !req.HasStop {
-		return dto.MutationResponse{}, fmt.Errorf("выделите диапазон для заполнения или укажите предельное значение")
+		return dto.MutationResponse{}, fmt.Errorf("select a range to fill or specify a stop value")
 	}
 
 	var lanes, span int32
@@ -203,14 +207,14 @@ func (a *App) FillSeries(sheetID string, req dto.FillSeriesRequest) (dto.Mutatio
 		startRec := sh.Grid.GetRecord(startRef)
 		startVal := sh.Grid.RecordToValue(startRec)
 		if startVal.Kind != value.KindNumber {
-			return dto.MutationResponse{}, fmt.Errorf("начальная ячейка %s должна содержать число или дату", startRef.String())
+			return dto.MutationResponse{}, fmt.Errorf("starting cell %s must contain a number or date", startRef.String())
 		}
 		v0 := startVal.Num
 		step := req.Step
 
 		if req.Trend {
 			if span < 2 {
-				return dto.MutationResponse{}, fmt.Errorf("для приближения выделите минимум 2 ячейки")
+				return dto.MutationResponse{}, fmt.Errorf("select at least 2 cells for Trend")
 			}
 			// Find the last numeric cell in the lane.
 			lastIdx := int32(0)
@@ -224,11 +228,11 @@ func (a *App) FillSeries(sheetID string, req dto.FillSeriesRequest) (dto.Mutatio
 				}
 			}
 			if lastIdx == 0 {
-				return dto.MutationResponse{}, fmt.Errorf("для приближения укажите хотя бы два числа в диапазоне")
+				return dto.MutationResponse{}, fmt.Errorf("include at least two numeric values in the range for Trend")
 			}
 			if sType == "growth" {
 				if v0 <= 0 || lastVal <= 0 {
-					return dto.MutationResponse{}, fmt.Errorf("геометрическое приближение требует положительные значения")
+					return dto.MutationResponse{}, fmt.Errorf("geometric growth trend requires positive values")
 				}
 				step = math.Pow(lastVal/v0, 1.0/float64(lastIdx))
 			} else {
@@ -241,14 +245,14 @@ func (a *App) FillSeries(sheetID string, req dto.FillSeriesRequest) (dto.Mutatio
 			switch sType {
 			case "linear", "date":
 				if step == 0 || (step > 0 && req.StopValue < v0) || (step < 0 && req.StopValue > v0) {
-					return dto.MutationResponse{}, fmt.Errorf("шаг и предельное значение несовместимы с начальным значением")
+					return dto.MutationResponse{}, fmt.Errorf("step and stop values are incompatible with the start value")
 				}
 			case "growth":
 				if step <= 0 || math.Abs(step-1) < 1e-12 {
-					return dto.MutationResponse{}, fmt.Errorf("для геометрической прогрессии шаг должен быть положительным и не равен 1")
+					return dto.MutationResponse{}, fmt.Errorf("growth step must be positive and not equal to 1")
 				}
 				if v0 == 0 || (v0 > 0 && ((step > 1 && req.StopValue < v0) || (step < 1 && req.StopValue > v0))) {
-					return dto.MutationResponse{}, fmt.Errorf("шаг и предельное значение несовместимы с начальным значением")
+					return dto.MutationResponse{}, fmt.Errorf("step and stop values are incompatible with the start value")
 				}
 			}
 		}
@@ -318,7 +322,7 @@ func (a *App) FillSeries(sheetID string, req dto.FillSeriesRequest) (dto.Mutatio
 		return a.mutationRespLocked(sheetID, false), nil
 	}
 	if _, err := a.history.Execute(a.wb, &command.BatchCommand{
-		Name:     "Прогрессия",
+		Name:     "Series",
 		Commands: cmds,
 	}); err != nil {
 		return dto.MutationResponse{}, err

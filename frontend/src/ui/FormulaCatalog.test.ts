@@ -16,9 +16,10 @@ describe("FormulaCatalog integrity", () => {
     expect(missing).toEqual([]);
   });
 
-  it("provides Russian descriptions for catalog entries and parses parameters", () => {
-    expect(getFormulaDescription("SUM")).toContain("Сумма");
-    expect(getFormulaDescription("СУММАПРОПИСЬЮ")).toContain("Сумма прописью");
+  it("provides descriptions for catalog entries and parses parameters", () => {
+    expect(getFormulaDescription("SUM")).toContain("Sum");
+    expect(getFormulaDescription("ALLOCATE")).toContain("Allocate");
+    expect(getFormulaDescription("СУММАПРОПИСЬЮ")).toBe("");
     expect(parseSignatureParams("PMT(rate, nper, pv, [fv], [type])")).toEqual([
       "rate",
       "nper",

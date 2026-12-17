@@ -49,7 +49,7 @@ type ColumnStats struct {
 	MaxLen        int          `json:"maxLen"`
 	Top           []ValueCount `json:"top"`
 	Histogram     []HistBin    `json:"histogram"`
-	Kind          string       `json:"kind"` // Числа | Текст | Логические | Смешанный | Пусто
+	Kind          string       `json:"kind"` // Numbers | Text | Booleans | Mixed | Empty
 }
 
 // ProfileColumnStats computes a ColumnStats. Outliers use Tukey's fences (1.5 × IQR).
@@ -106,15 +106,15 @@ func ProfileColumnStats(vals []value.Value) ColumnStats {
 
 	switch {
 	case filled == 0:
-		p.Kind = "Пусто"
+		p.Kind = "Empty"
 	case p.Numbers == filled:
-		p.Kind = "Числа"
+		p.Kind = "Numbers"
 	case p.Text == filled:
-		p.Kind = "Текст"
+		p.Kind = "Text"
 	case p.Bools == filled:
-		p.Kind = "Логические"
+		p.Kind = "Booleans"
 	default:
-		p.Kind = "Смешанный"
+		p.Kind = "Mixed"
 	}
 
 	if len(nums) == 0 {
@@ -195,11 +195,11 @@ const (
 // RegexSplit splits every text into parts. It returns the parts per input and the widest row.
 func RegexSplit(texts []string, pattern, mode string) ([][]string, int, error) {
 	if pattern == "" {
-		return nil, 0, fmt.Errorf("введите шаблон")
+		return nil, 0, fmt.Errorf("enter a pattern")
 	}
 	re, err := regexp.Compile(pattern)
 	if err != nil {
-		return nil, 0, fmt.Errorf("неверное регулярное выражение: %w", err)
+		return nil, 0, fmt.Errorf("invalid regular expression: %w", err)
 	}
 	out := make([][]string, len(texts))
 	widest := 0
@@ -230,7 +230,7 @@ func RegexSplit(texts []string, pattern, mode string) ([][]string, int, error) {
 		widest = max(widest, len(parts))
 	}
 	if widest > 64 {
-		return nil, 0, fmt.Errorf("получается больше 64 столбцов — уточните шаблон")
+		return nil, 0, fmt.Errorf("more than 64 output columns — refine the pattern")
 	}
 	return out, widest, nil
 }
@@ -257,14 +257,14 @@ type Regression struct {
 // LinearRegression fits y on the columns of xs (xs[i] is the i-th observation).
 func LinearRegression(y []value.Value, xs [][]value.Value) (Regression, error) {
 	if len(y) != len(xs) {
-		return Regression{}, fmt.Errorf("в диапазонах Y и X разное число строк")
+		return Regression{}, fmt.Errorf("ranges Y and X must have the same number of rows")
 	}
 	if len(xs) == 0 || len(xs[0]) == 0 {
-		return Regression{}, fmt.Errorf("нет данных")
+		return Regression{}, fmt.Errorf("no data")
 	}
 	k := len(xs[0])
 	if k > 16 {
-		return Regression{}, fmt.Errorf("не больше 16 столбцов X")
+		return Regression{}, fmt.Errorf("at most 16 X columns supported")
 	}
 	var ys []float64
 	var rows [][]float64
@@ -293,7 +293,7 @@ func LinearRegression(y []value.Value, xs [][]value.Value) (Regression, error) {
 	}
 	n, p := len(ys), k+1
 	if n <= p {
-		return Regression{}, fmt.Errorf("мало наблюдений: нужно больше %d числовых строк", p)
+		return Regression{}, fmt.Errorf("too few observations: need more than %d numeric rows", p)
 	}
 	// Normal equations: (XᵀX) b = Xᵀy.
 	xtx := make([][]float64, p)
@@ -309,7 +309,7 @@ func LinearRegression(y []value.Value, xs [][]value.Value) (Regression, error) {
 	}
 	inv, ok := invert(xtx)
 	if !ok {
-		return Regression{}, fmt.Errorf("столбцы X линейно зависимы — уберите повторяющийся столбец")
+		return Regression{}, fmt.Errorf("columns of X are linearly dependent — remove duplicate columns")
 	}
 	r := Regression{N: n, K: k, Skipped: skipped, Coef: make([]float64, p)}
 	for a := range p {

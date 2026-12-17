@@ -209,7 +209,7 @@ func NewMatcher(opts FindOptions) (*Matcher, error) {
 		}
 		re, err := regexp.Compile(pat)
 		if err != nil {
-			return nil, fmt.Errorf("неверное регулярное выражение: %w", err)
+			return nil, fmt.Errorf("invalid regular expression: %w", err)
 		}
 		m.re = re
 		return m, nil

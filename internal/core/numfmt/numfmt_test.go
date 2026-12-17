@@ -47,3 +47,36 @@ func TestFormatNumbersAndDates(t *testing.T) {
 		})
 	}
 }
+
+func TestFormatTextAtPlaceholders(t *testing.T) {
+	tests := []struct {
+		name string
+		val  value.Value
+		code string
+		want string
+	}{
+		{"single placeholder", value.String("abc"), "@", "abc"},
+		{"repeated @@", value.String("abc"), "@@", "abcabc"},
+		{"repeated triple @@@", value.String("x"), "@@@", "xxx"},
+		{"wrapped (@)-(@)", value.String("x"), "(@)-(@)", "(x)-(x)"},
+		{"quoted literal @ and placeholder", value.String("x"), `"@"@`, "@x"},
+		{"escaped literal @ and placeholder", value.String("x"), `\@ @`, "@ x"},
+		{"escaped backslash before placeholder", value.String("x"), `"@"-@-\\@-@`, `@-x-\x-x`},
+		{"mixed quoted escaped single backslash", value.String("x"), `"@"-\@-@-@`, "@-@-x-x"},
+		{"value containing @ not double-replaced", value.String("a@b"), `\@ @@`, "@ a@ba@b"},
+		{"four-section text with repeated @", value.String("hi"), `0;-0;"-";(@)-(@)`, "(hi)-(hi)"},
+		{"four-section literal @ only quoted", value.String("hi"), `0;0;0;"@"`, "@"},
+		{"four-section literal @ only escaped", value.String("hi"), `0;0;0;\@`, "@"},
+		{"numeric format ignores string", value.String("abc"), "0.00", "abc"},
+		{"number with @@ stays general", value.Number(42), "@@", "42"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Format(tc.val, tc.code)
+			if got != tc.want {
+				t.Errorf("Format(%v, %q) = %q, want %q", tc.val, tc.code, got, tc.want)
+			}
+		})
+	}
+}

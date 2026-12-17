@@ -14,6 +14,7 @@ import (
 	"opengrid/internal/core/command"
 	"opengrid/internal/core/coord"
 	"opengrid/internal/core/io/clipio"
+	"opengrid/internal/core/io/xlsxio"
 	"opengrid/internal/core/query"
 	"opengrid/internal/core/storage"
 	"opengrid/internal/core/style"
@@ -36,6 +37,9 @@ func (a *App) FindEdgeCell(sheetID string, row, col, dRow, dCol int32) (coord.Ce
 func (a *App) AutoFitCol(sheetID string, col int32) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if err := a.checkSheetActionLocked(sheetID, "formatColumns"); err != nil {
+		return dto.MutationResponse{}, err
+	}
 	sh, err := a.wb.SheetByID(sheetID)
 	if err != nil {
 		return dto.MutationResponse{}, err
@@ -67,7 +71,7 @@ func (a *App) AutoFitCol(sheetID string, col int32) (dto.MutationResponse, error
 func (a *App) InsertCols(sheetID string, atCol, count int32) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if err := a.checkSheetEditableLocked(sheetID); err != nil {
+	if err := a.checkSheetActionLocked(sheetID, "insertColumns"); err != nil {
 		return dto.MutationResponse{}, err
 	}
 	cs, err := a.history.Execute(a.wb, &command.InsertColsCommand{SheetID: sheetID, AtCol: atCol, Count: count})
@@ -81,7 +85,7 @@ func (a *App) InsertCols(sheetID string, atCol, count int32) (dto.MutationRespon
 func (a *App) DeleteCols(sheetID string, atCol, count int32) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if err := a.checkSheetEditableLocked(sheetID); err != nil {
+	if err := a.checkSheetActionLocked(sheetID, "deleteColumns"); err != nil {
 		return dto.MutationResponse{}, err
 	}
 	cs, err := a.history.Execute(a.wb, &command.DeleteColsCommand{SheetID: sheetID, AtCol: atCol, Count: count})
@@ -95,6 +99,9 @@ func (a *App) DeleteCols(sheetID string, atCol, count int32) (dto.MutationRespon
 func (a *App) SetRowHidden(sheetID string, row int32, hidden bool) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if err := a.checkSheetActionLocked(sheetID, "formatRows"); err != nil {
+		return dto.MutationResponse{}, err
+	}
 	cs, err := a.history.Execute(a.wb, &command.SetRowHiddenCommand{SheetID: sheetID, Row: row, Hidden: hidden})
 	if err != nil {
 		return dto.MutationResponse{}, err
@@ -106,6 +113,9 @@ func (a *App) SetRowHidden(sheetID string, row int32, hidden bool) (dto.Mutation
 func (a *App) SetColHidden(sheetID string, col int32, hidden bool) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if err := a.checkSheetActionLocked(sheetID, "formatColumns"); err != nil {
+		return dto.MutationResponse{}, err
+	}
 	cs, err := a.history.Execute(a.wb, &command.SetColHiddenCommand{SheetID: sheetID, Col: col, Hidden: hidden})
 	if err != nil {
 		return dto.MutationResponse{}, err
@@ -161,7 +171,8 @@ func (a *App) CopyFormatRange(sheetID string, srcR, srcC, r1, c1, r2, c2 int32) 
 // PasteSpecial pastes TSV data. mode is a "+"-joined list of: "values" (formulas pasted as text),
 // "transpose" (swap rows/cols), "skipblanks" (empty source cells keep the target), and one of
 // "add" / "subtract" / "multiply" / "divide" (combine numbers with the existing target values).
-func (a *App) PasteSpecial(sheetID string, startRow, startCol int32, tsv, mode string) (dto.MutationResponse, error) {
+func (a *App) PasteSpecial(sheetID string, startRow, startCol int32, tsv, mode string) (resp dto.MutationResponse, err error) {
+	defer a.recoverBinding("PasteSpecial", &err)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -184,7 +195,7 @@ func (a *App) PasteSpecial(sheetID string, startRow, startCol int32, tsv, mode s
 			op = part
 		case "", "all":
 		default:
-			return dto.MutationResponse{}, fmt.Errorf("неизвестный режим специальной вставки %q", part)
+			return dto.MutationResponse{}, fmt.Errorf("unknown paste special mode %q", part)
 		}
 	}
 	if transpose {
@@ -219,7 +230,7 @@ func (a *App) PasteSpecial(sheetID string, startRow, startCol int32, tsv, mode s
 				continue
 			}
 			if sh.Protected && !sh.UnlockedCells[ref] {
-				return dto.MutationResponse{}, fmt.Errorf("лист «%s» защищён: ячейка %s заблокирована", sh.Name, ref)
+				return dto.MutationResponse{}, fmt.Errorf("sheet %q is protected: cell %s is locked", sh.Name, ref)
 			}
 			if skipBlanks && strings.TrimSpace(raw) == "" {
 				continue
@@ -245,7 +256,8 @@ func (a *App) PasteSpecial(sheetID string, startRow, startCol int32, tsv, mode s
 }
 
 // ReplaceInSheet replaces matching cell text in one atomic undoable BatchCommand.
-func (a *App) ReplaceInSheet(sheetID, findText, replaceText string, matchCase, wholeCell bool) (dto.MutationResponse, error) {
+func (a *App) ReplaceInSheet(sheetID, findText, replaceText string, matchCase, wholeCell bool) (resp dto.MutationResponse, err error) {
+	defer a.recoverBinding("ReplaceInSheet", &err)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	sh, err := a.wb.SheetByID(sheetID)
@@ -264,7 +276,7 @@ func (a *App) ReplaceInSheet(sheetID, findText, replaceText string, matchCase, w
 	cmds := make([]command.Command, 0, len(hits))
 	for _, h := range hits {
 		if sh.Protected && !sh.UnlockedCells[h.Ref] {
-			return dto.MutationResponse{}, fmt.Errorf("лист «%s» защищён: ячейка %s заблокирована", sh.Name, h.Ref)
+			return dto.MutationResponse{}, fmt.Errorf("sheet %q is protected: cell %s is locked", sh.Name, h.Ref)
 		}
 		orig := sh.RawInputAt(h.Ref)
 		var next string
@@ -292,6 +304,9 @@ func (a *App) ReplaceInSheet(sheetID, findText, replaceText string, matchCase, w
 func (a *App) ToggleAutoFilter(sheetID string, r1, c1, r2, c2 int32) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if err := a.checkSheetActionLocked(sheetID, "autoFilter"); err != nil {
+		return dto.MutationResponse{}, err
+	}
 	sh, err := a.wb.SheetByID(sheetID)
 	if err != nil {
 		return dto.MutationResponse{}, err
@@ -304,9 +319,8 @@ func (a *App) ToggleAutoFilter(sheetID string, r1, c1, r2, c2 int32) (dto.Mutati
 	}
 	rg := coord.RangeRef{Start: coord.CellRef{Row: r1, Col: c1}, End: coord.CellRef{Row: r2, Col: c2}}.Normalize()
 	if rg.Start == rg.End {
-		if b, ok := sh.Grid.UsedBounds(); ok {
-			rg = b
-		}
+		reg := currentRegionOf(sh, rg.Start.Row, rg.Start.Col)
+		rg = coord.RangeRef{Start: coord.CellRef{Row: reg.R1, Col: reg.C1}, End: coord.CellRef{Row: reg.R2, Col: reg.C2}}
 	}
 	sh.AutoFilterRange = &rg
 	sh.Touch()
@@ -347,6 +361,9 @@ func (a *App) GetColumnUniqueValues(sheetID string, col int32) ([]string, error)
 func (a *App) ApplyColumnValuesFilter(sheetID string, col int32, allowedValues []string) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if err := a.checkSheetActionLocked(sheetID, "autoFilter"); err != nil {
+		return dto.MutationResponse{}, err
+	}
 	sh, err := a.wb.SheetByID(sheetID)
 	if err != nil {
 		return dto.MutationResponse{}, err
@@ -401,6 +418,9 @@ func (a *App) reapplyColumnFiltersLocked(sh *workbook.Sheet) {
 func (a *App) AddCFRule(sheetID string, rule analysis.CFRule) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if err := a.checkSheetEditableLocked(sheetID); err != nil {
+		return dto.MutationResponse{}, err
+	}
 	sh, err := a.wb.SheetByID(sheetID)
 	if err != nil {
 		return dto.MutationResponse{}, err
@@ -409,22 +429,52 @@ func (a *App) AddCFRule(sheetID string, rule analysis.CFRule) (dto.MutationRespo
 		a.nextID++
 		rule.ID = fmt.Sprintf("cf-%d", a.nextID)
 	}
-	sh.CFRules = append(sh.CFRules, rule)
-	sh.Touch()
-	return a.mutationRespLocked(sheetID, true), nil
+	if rule.Priority <= 0 {
+		maxPrio := len(sh.CFRules)
+		for _, r := range sh.CFRules {
+			if r.Priority > maxPrio {
+				maxPrio = r.Priority
+			}
+		}
+		rule.Priority = maxPrio + 1
+	}
+	next := make([]workbook.CFRule, len(sh.CFRules)+1)
+	copy(next, sh.CFRules)
+	next[len(sh.CFRules)] = rule
+	cs, err := a.history.Execute(a.wb, &command.ReplaceCFRulesCommand{
+		SheetID: sheetID,
+		Desc:    "Add Conditional Formatting",
+		Next:    next,
+	})
+	if err != nil {
+		return dto.MutationResponse{}, err
+	}
+	return a.mutationRespLocked(cs.SheetID, true), nil
 }
 
 // ClearCFRules removes all conditional formatting rules on sheetID.
 func (a *App) ClearCFRules(sheetID string) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if err := a.checkSheetEditableLocked(sheetID); err != nil {
+		return dto.MutationResponse{}, err
+	}
 	sh, err := a.wb.SheetByID(sheetID)
 	if err != nil {
 		return dto.MutationResponse{}, err
 	}
-	sh.CFRules = nil
-	sh.Touch()
-	return a.mutationRespLocked(sheetID, true), nil
+	if len(sh.CFRules) == 0 {
+		return a.mutationRespLocked(sheetID, false), nil
+	}
+	cs, err := a.history.Execute(a.wb, &command.ReplaceCFRulesCommand{
+		SheetID: sheetID,
+		Desc:    "Clear Conditional Formatting",
+		Next:    nil,
+	})
+	if err != nil {
+		return dto.MutationResponse{}, err
+	}
+	return a.mutationRespLocked(cs.SheetID, true), nil
 }
 
 // --- Data Validation ---
@@ -441,7 +491,70 @@ func (a *App) AddValidationRule(sheetID string, rule analysis.ValidationRule) (d
 		a.nextID++
 		rule.ID = fmt.Sprintf("val-%d", a.nextID)
 	}
-	sh.Validations = append(sh.Validations, rule)
+	if rule.Kind == analysis.ValList && strings.HasPrefix(strings.TrimSpace(rule.Formula1), "=") {
+		if err := a.resolveListSourceLocked(sh, &rule); err != nil {
+			return dto.MutationResponse{}, err
+		}
+	}
+	// Like Excel, setting validation on a range replaces any rule already on exactly that range.
+	kept := sh.Validations[:0]
+	for _, v := range sh.Validations {
+		if v.Range.Normalize() != rule.Range.Normalize() {
+			kept = append(kept, v)
+		}
+	}
+	kept = append(kept, rule)
+	sh.Validations = kept
+	sh.Touch()
+	return a.mutationRespLocked(sheetID, true), nil
+}
+
+// GetValidationAt returns the Data Validation rule covering (row, col), or nil.
+func (a *App) GetValidationAt(sheetID string, row, col int32) (*analysis.ValidationRule, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	sh, err := a.wb.SheetByID(sheetID)
+	if err != nil {
+		return nil, err
+	}
+	ref := coord.CellRef{Row: row, Col: col}
+	for i := len(sh.Validations) - 1; i >= 0; i-- {
+		if sh.Validations[i].Range.Normalize().Contains(ref) {
+			v := sh.Validations[i]
+			if v.Kind == analysis.ValRange && v.SourceRange != nil {
+				ref := v.SourceRange.Normalize().String()
+				if v.SourceSheetID != "" {
+					if src, e := a.wb.SheetByID(v.SourceSheetID); e == nil {
+						ref = coord.QuoteSheetName(src.Name) + "!" + ref
+					}
+				}
+				v.Formula1 = "=" + ref
+			}
+			return &v, nil
+		}
+	}
+	return nil, nil
+}
+
+// ClearValidation removes every rule that touches the range ("Clear All" in the Data Validation dialog).
+func (a *App) ClearValidation(sheetID string, r1, c1, r2, c2 int32) (dto.MutationResponse, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	sh, err := a.wb.SheetByID(sheetID)
+	if err != nil {
+		return dto.MutationResponse{}, err
+	}
+	target := coord.RangeRef{Start: coord.CellRef{Row: r1, Col: c1}, End: coord.CellRef{Row: r2, Col: c2}}.Normalize()
+	kept := sh.Validations[:0]
+	for _, v := range sh.Validations {
+		rg := v.Range.Normalize()
+		overlap := rg.Start.Row <= target.End.Row && rg.End.Row >= target.Start.Row &&
+			rg.Start.Col <= target.End.Col && rg.End.Col >= target.Start.Col
+		if !overlap {
+			kept = append(kept, v)
+		}
+	}
+	sh.Validations = kept
 	sh.Touch()
 	return a.mutationRespLocked(sheetID, true), nil
 }
@@ -464,7 +577,8 @@ func (a *App) GetDropdownOptions(sheetID string, row, col int32) []string {
 // --- Charts ---
 
 // AddChart creates an embedded live chart bound to spec.DataRange (persisted on workbook.Sheet, undoable).
-func (a *App) AddChart(spec analysis.ChartSpec) (analysis.ChartData, error) {
+func (a *App) AddChart(spec analysis.ChartSpec) (resp analysis.ChartData, err error) {
+	defer a.recoverBinding("AddChart", &err)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.addChartLocked(spec)
@@ -478,7 +592,7 @@ func (a *App) addChartLocked(spec analysis.ChartSpec) (analysis.ChartData, error
 		spec.Type = analysis.ChartColumn
 	}
 	if !workbook.ValidChartType(spec.Type) {
-		return analysis.ChartData{}, fmt.Errorf("неизвестный тип диаграммы %q", spec.Type)
+		return analysis.ChartData{}, fmt.Errorf("unknown chart type %q", spec.Type)
 	}
 	if spec.ID == "" {
 		a.nextID++
@@ -489,6 +603,9 @@ func (a *App) addChartLocked(spec analysis.ChartSpec) (analysis.ChartData, error
 	}
 	if spec.Height <= 0 {
 		spec.Height = 270
+	}
+	if !spec.FirstRowData && !spec.FirstColData {
+		spec.FirstRowData, spec.FirstColData = analysis.ChartLayout(a.wb, spec.SheetID, spec.DataRange)
 	}
 	data, err := analysis.BuildChartData(a.wb, spec)
 	if err != nil {
@@ -571,7 +688,7 @@ func (a *App) ListNames() []dto.DefinedNameDTO {
 	defer a.mu.RUnlock()
 	out := make([]dto.DefinedNameDTO, 0, len(a.wb.Names))
 	for k, v := range a.wb.Names {
-		out = append(out, dto.DefinedNameDTO{Name: k, RefersTo: v})
+		out = append(out, dto.DefinedNameDTO{Name: a.wb.DisplayName(k), RefersTo: v})
 	}
 	slices.SortFunc(out, func(x, y dto.DefinedNameDTO) int { return strings.Compare(x.Name, y.Name) })
 	return out
@@ -580,7 +697,8 @@ func (a *App) ListNames() []dto.DefinedNameDTO {
 // --- SQL Console & Macro Sandbox ---
 
 // RunSQL executes an in-memory SQL query against workbook sheets and optionally writes the result to a new sheet.
-func (a *App) RunSQL(sqlText string, materialize bool) (dto.SQLQueryResponse, error) {
+func (a *App) RunSQL(sqlText string, materialize bool) (resp dto.SQLQueryResponse, err error) {
+	defer a.recoverBinding("RunSQL", &err)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -623,7 +741,8 @@ func (a *App) RunSQL(sqlText string, materialize bool) (dto.SQLQueryResponse, er
 }
 
 // RunMacro executes a safe, sandboxed automation script as one undoable BatchCommand.
-func (a *App) RunMacro(sheetID, source string) (dto.MacroResponse, error) {
+func (a *App) RunMacro(sheetID, source string) (resp dto.MacroResponse, err error) {
+	defer a.recoverBinding("RunMacro", &err)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if err := a.checkSheetEditableLocked(sheetID); err != nil {
@@ -652,7 +771,8 @@ func (a *App) ListRecoverySnapshots() ([]string, error) {
 }
 
 // RecoverSnapshot opens an autosave recovery snapshot as an untitled dirty workbook.
-func (a *App) RecoverSnapshot(path string) (dto.MutationResponse, error) {
+func (a *App) RecoverSnapshot(path string) (res dto.MutationResponse, err error) {
+	defer a.recoverBinding("RecoverSnapshot", &err)
 	resp, err := a.OpenFile(path)
 	if err != nil {
 		return dto.MutationResponse{}, err
@@ -729,4 +849,39 @@ func pasteOperation(sh *workbook.Sheet, ref coord.CellRef, raw, op string) strin
 		res = base / src
 	}
 	return value.Number(res).DisplayString()
+}
+
+// resolveListSourceLocked turns a list Source such as "=$A$1:$A$10" or "=Lists!$B$2:$B$9" into a range rule.
+func (a *App) resolveListSourceLocked(cur *workbook.Sheet, rule *analysis.ValidationRule) error {
+	ref := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(rule.Formula1), "="))
+	src := cur
+	if i := strings.LastIndex(ref, "!"); i >= 0 {
+		name := strings.Trim(strings.TrimSpace(ref[:i]), "'")
+		sh, err := a.wb.SheetByName(name)
+		if err != nil {
+			return fmt.Errorf("list source: sheet %q not found", name)
+		}
+		src, ref = sh, ref[i+1:]
+	}
+	rg, err := coord.ParseRangeA1(strings.ReplaceAll(ref, "$", ""))
+	if err != nil {
+		return fmt.Errorf("list source must be a comma-separated list or a range such as =$A$1:$A$10")
+	}
+	n := rg.Normalize()
+	rule.Kind = analysis.ValRange
+	rule.SourceRange = &n
+	rule.SourceSheetID = ""
+	if src.ID != cur.ID {
+		rule.SourceSheetID = src.ID
+	}
+	rule.Formula1 = ""
+	return nil
+}
+
+// ListImportedQueries returns the Power Query (M) queries stored in the open Excel file. They are
+// shown read-only and kept untouched on save.
+func (a *App) ListImportedQueries() []xlsxio.ImportedQuery {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return xlsxio.ExtractMashupQueries(a.wb.PreservedParts)
 }

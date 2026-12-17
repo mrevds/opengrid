@@ -32,10 +32,10 @@ const (
 	ThemeSystem = "system"
 )
 
-// Number display locales.
+// Keymap presets.
 const (
-	LocaleEN = "en"
-	LocaleRU = "ru"
+	KeymapDefault = "default"
+	KeymapExcel   = "excel"
 )
 
 // Palettes are the accent colours defined in the frontend stylesheet.
@@ -72,11 +72,14 @@ type Settings struct {
 	MaxIterations       int     `json:"maxIterations"`
 	MaxChange           float64 `json:"maxChange"`
 	FormulaAutocomplete bool    `json:"formulaAutocomplete"`
+	R1C1                bool    `json:"r1c1"`
+	AllowLocalPython    bool    `json:"allowLocalPython"`
 
 	// Editing.
-	EnterMove string `json:"enterMove"`
-	// NumberLocale is how numbers and dates are shown: "en" (1,234.56) or "ru" (1 234,56).
-	NumberLocale string `json:"numberLocale"`
+	EnterMove       string            `json:"enterMove"`
+	ExcelLikeMode   bool              `json:"excelLikeMode"`
+	KeymapPreset    string            `json:"keymapPreset"`
+	CustomShortcuts map[string]string `json:"customShortcuts,omitempty"`
 
 	// View.
 	ShowFormulaBar bool `json:"showFormulaBar"`
@@ -107,7 +110,7 @@ func Defaults() Settings {
 		MaxChange:           0.001,
 		FormulaAutocomplete: true,
 		EnterMove:           EnterDown,
-		NumberLocale:        LocaleEN,
+		KeymapPreset:        KeymapDefault,
 		ShowFormulaBar:      true,
 		ShowStatusBar:       true,
 		ShowGridlines:       true,
@@ -129,6 +132,10 @@ func validEnter(m string) bool {
 
 func validTheme(t string) bool { return t == ThemeLight || t == ThemeDark || t == ThemeSystem }
 
+func validKeymapPreset(k string) bool {
+	return k == "" || k == KeymapDefault || k == KeymapExcel
+}
+
 func validPalette(p string) bool {
 	for _, x := range Palettes {
 		if x == p {
@@ -138,42 +145,42 @@ func validPalette(p string) bool {
 	return false
 }
 
-// Validate checks values typed by the user and returns a short Russian error for the dialog.
+// Validate checks values typed by the user and returns a short error for the dialog.
 func (s Settings) Validate() error {
 	switch {
 	case utf8.RuneCountInString(strings.TrimSpace(s.UserName)) > MaxUserNameLen:
-		return fmt.Errorf("имя пользователя длиннее %d символов", MaxUserNameLen)
+		return fmt.Errorf("user name cannot exceed %d characters", MaxUserNameLen)
 	case !validTheme(s.Theme):
-		return fmt.Errorf("неизвестная тема: %q", s.Theme)
+		return fmt.Errorf("unknown theme: %q", s.Theme)
 	case !validPalette(s.Palette):
-		return fmt.Errorf("неизвестный цвет оформления: %q", s.Palette)
+		return fmt.Errorf("unknown accent palette: %q", s.Palette)
 	case strings.TrimSpace(s.FontFamily) == "":
-		return fmt.Errorf("не выбран шрифт")
+		return fmt.Errorf("font family is required")
 	case s.FontSize < MinFontSize || s.FontSize > MaxFontSize:
-		return fmt.Errorf("размер шрифта должен быть от %d до %d", MinFontSize, MaxFontSize)
+		return fmt.Errorf("font size must be between %d and %d", MinFontSize, MaxFontSize)
 	case s.NewSheetCount < 1 || s.NewSheetCount > MaxNewSheets:
-		return fmt.Errorf("число листов должно быть от 1 до %d", MaxNewSheets)
+		return fmt.Errorf("new sheet count must be between 1 and %d", MaxNewSheets)
 	case s.MaxIterations < 1 || s.MaxIterations > MaxIterations:
-		return fmt.Errorf("число итераций должно быть от 1 до %d", MaxIterations)
+		return fmt.Errorf("iterations must be between 1 and %d", MaxIterations)
 	case !(s.MaxChange > 0 && s.MaxChange <= 1):
-		return fmt.Errorf("относительная погрешность должна быть больше 0 и не больше 1")
+		return fmt.Errorf("maximum change must be > 0 and <= 1")
 	case !validEnter(s.EnterMove):
-		return fmt.Errorf("неизвестное направление после Enter: %q", s.EnterMove)
-	case s.NumberLocale != LocaleEN && s.NumberLocale != LocaleRU:
-		return fmt.Errorf("неизвестный формат чисел: %q", s.NumberLocale)
+		return fmt.Errorf("unknown Enter direction: %q", s.EnterMove)
+	case !validKeymapPreset(s.KeymapPreset):
+		return fmt.Errorf("unknown keymap preset: %q", s.KeymapPreset)
 	case s.DefaultZoom < MinZoom || s.DefaultZoom > MaxZoom:
-		return fmt.Errorf("масштаб должен быть от %d до %d%%", MinZoom, MaxZoom)
+		return fmt.Errorf("zoom must be between %d%% and %d%%", MinZoom, MaxZoom)
 	case s.AutoSaveMinutes < MinAutoSaveMins || s.AutoSaveMinutes > MaxAutoSaveMins:
-		return fmt.Errorf("интервал автосохранения должен быть от %d до %d мин", MinAutoSaveMins, MaxAutoSaveMins)
+		return fmt.Errorf("autosave interval must be between %d and %d min", MinAutoSaveMins, MaxAutoSaveMins)
 	case s.RecentLimit < 0 || s.RecentLimit > MaxRecentFiles:
-		return fmt.Errorf("число последних файлов должно быть от 0 до %d", MaxRecentFiles)
+		return fmt.Errorf("recent files limit must be between 0 and %d", MaxRecentFiles)
 	case s.KeepVersions < 0 || s.KeepVersions > MaxVersions:
-		return fmt.Errorf("число версий должно быть от 0 до %d", MaxVersions)
+		return fmt.Errorf("versions limit must be between 0 and %d", MaxVersions)
 	}
 	if s.DefaultFolder != "" {
 		info, err := os.Stat(s.DefaultFolder)
 		if err != nil || !info.IsDir() {
-			return fmt.Errorf("папка не найдена: %s", s.DefaultFolder)
+			return fmt.Errorf("folder not found: %s", s.DefaultFolder)
 		}
 	}
 	return nil
@@ -208,11 +215,11 @@ func (s Settings) normalized() Settings {
 	if !(s.MaxChange > 0 && s.MaxChange <= 1) {
 		s.MaxChange = d.MaxChange
 	}
-	if s.NumberLocale != LocaleEN && s.NumberLocale != LocaleRU {
-		s.NumberLocale = d.NumberLocale
-	}
 	if !validEnter(s.EnterMove) {
 		s.EnterMove = d.EnterMove
+	}
+	if s.KeymapPreset == "" || (s.KeymapPreset != KeymapDefault && s.KeymapPreset != KeymapExcel) {
+		s.KeymapPreset = d.KeymapPreset
 	}
 	if s.DefaultZoom < MinZoom || s.DefaultZoom > MaxZoom {
 		s.DefaultZoom = d.DefaultZoom
@@ -276,6 +283,9 @@ func (st *Store) Save(s Settings) (Settings, error) {
 	s.UserName = strings.TrimSpace(s.UserName)
 	s.FontFamily = strings.TrimSpace(s.FontFamily)
 	s.DefaultFolder = strings.TrimSpace(s.DefaultFolder)
+	if s.KeymapPreset == "" {
+		s.KeymapPreset = KeymapDefault
+	}
 	if err := s.Validate(); err != nil {
 		return s, err
 	}

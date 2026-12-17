@@ -59,10 +59,10 @@ func Consolidate(sources [][][]AdvFilterCell, opt ConsolidateOptions) (Consolida
 		known = known || f == fn
 	}
 	if !known {
-		return ConsolidateResult{}, fmt.Errorf("неизвестная функция консолидации %q", opt.Func)
+		return ConsolidateResult{}, fmt.Errorf("unknown consolidate function %q", opt.Func)
 	}
 	if len(sources) == 0 {
-		return ConsolidateResult{}, fmt.Errorf("добавьте хотя бы один диапазон")
+		return ConsolidateResult{}, fmt.Errorf("add at least one reference")
 	}
 	rows := &labelIndex{keys: map[string]int{}}
 	cols := &labelIndex{keys: map[string]int{}}
@@ -79,7 +79,7 @@ func Consolidate(sources [][][]AdvFilterCell, opt ConsolidateOptions) (Consolida
 	}
 	for si, src := range sources {
 		if len(src) <= r0 || len(src[0]) <= c0 {
-			return ConsolidateResult{}, fmt.Errorf("диапазон %d слишком мал: нет данных кроме подписей", si+1)
+			return ConsolidateResult{}, fmt.Errorf("reference %d is too small: no data besides labels", si+1)
 		}
 		colID := make([]int, len(src[0]))
 		for c := c0; c < len(src[0]); c++ {

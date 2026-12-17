@@ -51,9 +51,9 @@ func registerLookupDateInfo(r *Registry) {
 	r.Register("YEAR", fnDatePart(func(t time.Time) int { return t.Year() }))
 	r.Register("MONTH", fnDatePart(func(t time.Time) int { return int(t.Month()) }))
 	r.Register("DAY", fnDatePart(func(t time.Time) int { return t.Day() }))
-	r.Register("HOUR", fnDatePart(func(t time.Time) int { return t.Hour() }))
-	r.Register("MINUTE", fnDatePart(func(t time.Time) int { return t.Minute() }))
-	r.Register("SECOND", fnDatePart(func(t time.Time) int { return t.Second() }))
+	r.Register("HOUR", fnTimePart(func(s int64) int { return int(s / 3600) }))
+	r.Register("MINUTE", fnTimePart(func(s int64) int { return int((s % 3600) / 60) }))
+	r.Register("SECOND", fnTimePart(func(s int64) int { return int(s % 60) }))
 	r.Register("WEEKDAY", fnWeekday)
 	r.Register("EDATE", fnEDate)
 	r.Register("EOMONTH", fnEOMonth)
@@ -230,6 +230,73 @@ func fnXor(_ Context, args []Arg) value.Value {
 	return value.Bool(trueCount%2 == 1)
 }
 
+// lookupComparable compares a lookup cell against needle, rejecting empty cells, errors, and type mismatches.
+func lookupComparable(cell, needle value.Value) (int, bool) {
+	if cell.Kind == value.KindEmpty || needle.Kind == value.KindEmpty || cell.Kind != needle.Kind || cell.IsError() {
+		return 0, false
+	}
+	return Compare(cell, needle), true
+}
+
+// excelBinarySearch mirrors Excel's binary search (including its unsorted-range behavior
+// and skipping non-comparable elements by probing outward within [lo, hi]).
+func excelBinarySearch(n int, cmpAt func(i int) (cmp int, comparable bool), ascending bool) int {
+	lo, hi := 0, n-1
+	best := -1
+	for lo <= hi {
+		mid := lo + (hi-lo)/2
+		idx := -1
+		cmp := 0
+		if c, ok := cmpAt(mid); ok {
+			idx, cmp = mid, c
+		} else {
+			for d := 1; mid-d >= lo || mid+d <= hi; d++ {
+				if mid-d >= lo {
+					if c, ok := cmpAt(mid - d); ok {
+						idx, cmp = mid-d, c
+						break
+					}
+				}
+				if mid+d <= hi {
+					if c, ok := cmpAt(mid + d); ok {
+						idx, cmp = mid+d, c
+						break
+					}
+				}
+			}
+		}
+		if idx < 0 {
+			break
+		}
+		if cmp == 0 {
+			for idx+1 < n {
+				c, ok := cmpAt(idx + 1)
+				if !ok || c != 0 {
+					break
+				}
+				idx++
+			}
+			return idx
+		}
+		if ascending {
+			if cmp < 0 {
+				best = idx
+				lo = idx + 1
+			} else {
+				hi = idx - 1
+			}
+		} else {
+			if cmp > 0 {
+				best = idx
+				lo = idx + 1
+			} else {
+				hi = idx - 1
+			}
+		}
+	}
+	return best
+}
+
 func fnVLookup(_ Context, args []Arg) value.Value {
 	if len(args) < 3 || len(args) > 4 || !args[1].IsRange {
 		return value.Error(value.ErrValue)
@@ -274,13 +341,9 @@ func fnVLookup(_ Context, args []Arg) value.Value {
 		return value.Error(value.ErrNA)
 	}
 
-	bestRow := -1
-	for r := 0; r < mat.Rows; r++ {
-		cell := mat.At(r, 0)
-		if cell.Kind == needle.Kind && Compare(cell, needle) <= 0 {
-			bestRow = r
-		}
-	}
+	bestRow := excelBinarySearch(mat.Rows, func(i int) (int, bool) {
+		return lookupComparable(mat.At(i, 0), needle)
+	}, true)
 	if bestRow < 0 {
 		return value.Error(value.ErrNA)
 	}
@@ -329,17 +392,52 @@ func fnHLookup(_ Context, args []Arg) value.Value {
 		}
 		return value.Error(value.ErrNA)
 	}
-	bestCol := -1
-	for c := 0; c < mat.Cols; c++ {
-		cell := mat.At(0, c)
-		if cell.Kind == needle.Kind && Compare(cell, needle) <= 0 {
-			bestCol = c
-		}
-	}
+	bestCol := excelBinarySearch(mat.Cols, func(i int) (int, bool) {
+		return lookupComparable(mat.At(0, i), needle)
+	}, true)
 	if bestCol < 0 {
 		return value.Error(value.ErrNA)
 	}
 	return mat.At(rowIdx-1, bestCol)
+}
+
+// IndexSlice answers INDEX(array, 0, c) / INDEX(array, r, 0): the whole column or row as an array.
+// ok=false means the call is an ordinary single-cell INDEX.
+func IndexSlice(args []Arg) (Matrix, bool) {
+	if len(args) < 2 || len(args) > 3 || !args[0].IsRange || args[1].Omitted {
+		return Matrix{}, false
+	}
+	mat := args[0].Matrix
+	rf, e := ToNumber(args[1].AsScalar())
+	if e != value.ErrNone {
+		return Matrix{}, false
+	}
+	row := int(math.Trunc(rf))
+	col := 1
+	if len(args) == 3 && !args[2].Omitted {
+		cf, e2 := ToNumber(args[2].AsScalar())
+		if e2 != value.ErrNone {
+			return Matrix{}, false
+		}
+		col = int(math.Trunc(cf))
+	} else if mat.Rows == 1 {
+		return Matrix{}, false
+	}
+	switch {
+	case row == 0 && col >= 1 && col <= mat.Cols:
+		out := Matrix{Rows: mat.Rows, Cols: 1, Data: make([]value.Value, mat.Rows)}
+		for r := 0; r < mat.Rows; r++ {
+			out.Data[r] = mat.At(r, col-1)
+		}
+		return out, mat.Rows > 1
+	case col == 0 && row >= 1 && row <= mat.Rows && len(args) == 3:
+		out := Matrix{Rows: 1, Cols: mat.Cols, Data: make([]value.Value, mat.Cols)}
+		for c := 0; c < mat.Cols; c++ {
+			out.Data[c] = mat.At(row-1, c)
+		}
+		return out, mat.Cols > 1
+	}
+	return Matrix{}, false
 }
 
 func fnIndex(_ Context, args []Arg) value.Value {
@@ -412,23 +510,17 @@ func fnMatch(_ Context, args []Arg) value.Value {
 		}
 		return value.Error(value.ErrNA)
 	case 1:
-		best := -1
-		for i, v := range mat.Data {
-			if v.Kind == needle.Kind && Compare(v, needle) <= 0 {
-				best = i
-			}
-		}
+		best := excelBinarySearch(len(mat.Data), func(i int) (int, bool) {
+			return lookupComparable(mat.Data[i], needle)
+		}, true)
 		if best < 0 {
 			return value.Error(value.ErrNA)
 		}
 		return value.Number(float64(best + 1))
 	case -1:
-		best := -1
-		for i, v := range mat.Data {
-			if v.Kind == needle.Kind && Compare(v, needle) >= 0 {
-				best = i
-			}
-		}
+		best := excelBinarySearch(len(mat.Data), func(i int) (int, bool) {
+			return lookupComparable(mat.Data[i], needle)
+		}, false)
 		if best < 0 {
 			return value.Error(value.ErrNA)
 		}
@@ -625,8 +717,18 @@ func fnDate(_ Context, args []Arg) value.Value {
 	if y >= 0 && y < 1900 {
 		y += 1900
 	}
+	if y < 0 || y > 9999 {
+		return value.Error(value.ErrNum)
+	}
+	if y == 1900 && int(math.Trunc(mf)) == 2 && int(math.Trunc(df)) == 29 {
+		return value.Number(60) // Excel's historical "February 29, 1900"
+	}
 	t := time.Date(y, time.Month(int(math.Trunc(mf))), int(math.Trunc(df)), 0, 0, 0, 0, time.UTC)
-	return value.Number(math.Floor(DateToSerial(t)))
+	serial := math.Floor(DateToSerial(t))
+	if serial < 0 || t.Year() > 9999 {
+		return value.Error(value.ErrNum)
+	}
+	return value.Number(serial)
 }
 
 func fnTime(_ Context, args []Arg) value.Value {
@@ -676,6 +778,23 @@ func fnDatePart(extract func(time.Time) int) Fn {
 			return value.Error(value.ErrNum)
 		}
 		return value.Number(float64(extract(SerialToDate(serial))))
+	}
+}
+
+func fnTimePart(extract func(totalSecs int64) int) Fn {
+	return func(_ Context, args []Arg) value.Value {
+		if len(args) != 1 {
+			return value.Error(value.ErrValue)
+		}
+		serial, e := ToNumber(args[0].AsScalar())
+		if e != value.ErrNone {
+			return value.Error(e)
+		}
+		if serial < 0 {
+			return value.Error(value.ErrNum)
+		}
+		totalSecs := int64(math.Round((serial-math.Floor(serial))*86400)) % 86400
+		return value.Number(float64(extract(totalSecs)))
 	}
 }
 

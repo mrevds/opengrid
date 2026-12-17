@@ -11,7 +11,7 @@ import (
 )
 
 // RemoveDuplicatesFuzzy deduplicates rows inside req's range using Levenshtein similarity
-// and Russian/international organization normalization (ООО, АО, ИП, quotes, ё→е).
+// and organization normalization (legal forms, quotes, whitespace, typos).
 // Reversible as one Undo step and respects sheet protection.
 func (a *App) RemoveDuplicatesFuzzy(sheetID string, req dto.FuzzyDedupRequest) (dto.FuzzyDedupResponse, error) {
 	a.mu.Lock()
@@ -35,7 +35,7 @@ func (a *App) RemoveDuplicatesFuzzy(sheetID string, req dto.FuzzyDedupRequest) (
 }
 
 // JoinSheetsFuzzyToNew performs a fuzzy INNER or LEFT JOIN between leftSheetID and req.RightSheetID
-// and writes the result (including a "Совпадение" % column) onto a new sheet in one Undo step.
+// and writes the result (including a "Match" % column) onto a new sheet in one Undo step.
 func (a *App) JoinSheetsFuzzyToNew(leftSheetID string, req dto.FuzzyJoinRequest) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -56,9 +56,9 @@ func (a *App) JoinSheetsFuzzyToNew(leftSheetID string, req dto.FuzzyJoinRequest)
 		return dto.MutationResponse{}, err
 	}
 
-	sheetName := a.uniqueSheetNameLocked("Нечёткий JOIN")
+	sheetName := a.uniqueSheetNameLocked("Fuzzy JOIN")
 	cs, err := a.history.Execute(a.wb, &command.CreateSheetCommand{
-		LabelText: "Нечёткий JOIN",
+		LabelText: "Fuzzy JOIN",
 		SheetName: sheetName,
 		Populate: func(dst *workbook.Sheet) error {
 			baseSt := a.wb.Styles.Get(style.DefaultStyleID)

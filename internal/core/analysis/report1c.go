@@ -38,10 +38,10 @@ const report1CMaxRows = 200_000
 func Normalize1CReport(sh *workbook.Sheet, opts Report1COptions) (Report1CTable, error) {
 	bounds, ok := sh.Grid.UsedBounds()
 	if !ok {
-		return Report1CTable{}, fmt.Errorf("лист пустой")
+		return Report1CTable{}, fmt.Errorf("sheet is empty")
 	}
 	if bounds.End.Row-bounds.Start.Row+1 > report1CMaxRows {
-		return Report1CTable{}, fmt.Errorf("слишком большой отчёт: больше %d строк", report1CMaxRows)
+		return Report1CTable{}, fmt.Errorf("report is too large: more than %d rows", report1CMaxRows)
 	}
 	c0, c1 := bounds.Start.Col, bounds.End.Col
 	width := int(c1 - c0 + 1)
@@ -85,7 +85,7 @@ func Normalize1CReport(sh *workbook.Sheet, opts Report1COptions) (Report1CTable,
 		}
 	}
 	if header < 0 {
-		return Report1CTable{}, fmt.Errorf("не найдена строка заголовков: нужна строка хотя бы с двумя подписями столбцов")
+		return Report1CTable{}, fmt.Errorf("header row not found: need a row with at least two column labels")
 	}
 
 	// Multi-line header: the next text-only line joins while the line above has merged
@@ -187,7 +187,7 @@ func Normalize1CReport(sh *workbook.Sheet, opts Report1COptions) (Report1CTable,
 		data = append(data, row)
 	}
 	if len(data) == 0 {
-		return Report1CTable{}, fmt.Errorf("под заголовком нет строк с данными")
+		return Report1CTable{}, fmt.Errorf("no data rows found below the header")
 	}
 
 	// Columns to keep.
@@ -210,7 +210,7 @@ func Normalize1CReport(sh *workbook.Sheet, opts Report1COptions) (Report1CTable,
 	for i, c := range keep {
 		n := names[c]
 		if n == "" {
-			n = fmt.Sprintf("Столбец %d", i+1)
+			n = fmt.Sprintf("Column %d", i+1)
 		}
 		used[n]++
 		if k := used[n]; k > 1 {

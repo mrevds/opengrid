@@ -33,11 +33,11 @@ func TestWorkbookSheetLifecycle(t *testing.T) {
 	}
 
 	// Rename & lookup by name.
-	old, err := wb.RenameSheet(sh2.ID, "Бюджет 2026")
+	old, err := wb.RenameSheet(sh2.ID, "Budget 2026")
 	if err != nil || old != "Sheet2" {
 		t.Fatalf("RenameSheet err=%v old=%q", err, old)
 	}
-	found, err := wb.SheetByName("бюджет 2026")
+	found, err := wb.SheetByName("budget 2026")
 	if err != nil || found.ID != sh2.ID {
 		t.Errorf("SheetByName failed: found=%v err=%v", found, err)
 	}

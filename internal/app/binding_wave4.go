@@ -59,7 +59,7 @@ func (a *App) CreateTable(sheetID, name string, r1, c1, r2, c2 int32, hasTotalRo
 // createTableLocked registers a structured table over rg (header in the first row) and returns its name.
 func (a *App) createTableLocked(sh *workbook.Sheet, name string, rg coord.RangeRef, hasTotalRow bool) (string, error) {
 	if rg.End.Row <= rg.Start.Row {
-		return "", fmt.Errorf("выделите минимум 2 строки (заголовок и данные) для создания таблицы")
+		return "", fmt.Errorf("select at least 2 rows (header and data) to create a table")
 	}
 	clean := strings.TrimSpace(name)
 	if clean == "" {
@@ -77,7 +77,7 @@ func (a *App) createTableLocked(sh *workbook.Sheet, name string, rg coord.RangeR
 		}
 		for _, t := range other.Tables {
 			if strings.EqualFold(t.Name, clean) {
-				return "", fmt.Errorf("имя «%s» уже занято таблицей на листе «%s» — имена таблиц должны быть уникальны во всей книге", clean, other.Name)
+				return "", fmt.Errorf("name %q is already used by a table on sheet %q — table names must be unique across the workbook", clean, other.Name)
 			}
 		}
 	}
@@ -205,6 +205,9 @@ func (a *App) ToggleColGroup(sheetID, groupID string) (dto.MutationResponse, err
 func (a *App) SetHyperlink(sheetID string, row, col int32, url string) (dto.MutationResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if err := a.checkSheetActionLocked(sheetID, "insertHyperlinks"); err != nil {
+		return dto.MutationResponse{}, err
+	}
 	sh, err := a.wb.SheetByID(sheetID)
 	if err != nil {
 		return dto.MutationResponse{}, err
@@ -412,7 +415,7 @@ func (a *App) SaveEncryptedDialog(password string) (dto.MutationResponse, error)
 		Title:            "Save Encrypted Workbook",
 		DefaultFilename:  "protected.xlsx",
 		Filters: []wailsruntime.FileFilter{
-			{DisplayName: "Книга Excel (*.xlsx)", Pattern: "*.xlsx"},
+			{DisplayName: "Workbook (*.xlsx)", Pattern: "*.xlsx"},
 		},
 	})
 	if err != nil || path == "" {
@@ -442,21 +445,21 @@ func (a *App) OpenEncryptedDialog(password string) (dto.MutationResponse, error)
 		DefaultDirectory: a.dialogDir(),
 		Title:            "Open Encrypted Workbook",
 		Filters: []wailsruntime.FileFilter{
-			{DisplayName: "Книга Excel (*.xlsx)", Pattern: "*.xlsx"},
+			{DisplayName: "Workbook (*.xlsx)", Pattern: "*.xlsx"},
 		},
 	})
 	if err != nil || path == "" {
 		return a.GetWorkbookMetaAsMutation(), err
 	}
-	a.emitProgress(true, "Открытие зашифрованной книги...", "Расшифровка и чтение листов...", 20)
+	a.emitProgress(true, "Opening encrypted workbook...", "Decrypting and reading sheets...", 20)
 	defer a.emitProgress(false, "", "", 100)
 	loaded, err := xlsxio.ReadFileWithProgress(path, password, func(stage string, pct int) {
-		a.emitProgress(true, "Открытие зашифрованной книги...", stage, pct)
+		a.emitProgress(true, "Opening encrypted workbook...", stage, pct)
 	})
 	if err != nil {
 		return dto.MutationResponse{}, err
 	}
-	a.emitProgress(true, "Открытие зашифрованной книги...", "Пересчёт формул...", 88)
+	a.emitProgress(true, "Opening encrypted workbook...", "Recalculating formulas...", 88)
 	eng := dag.NewEngine(nil)
 	loaded.Recalc = eng
 	eng.RecalcAll(loaded)

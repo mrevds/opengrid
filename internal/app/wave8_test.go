@@ -12,13 +12,13 @@ func TestWave8_AppOpenSaveODSAndXLSM(t *testing.T) {
 	a := newTestApp(t)
 	sid := a.GetWorkbookMeta().ActiveSheetID
 
-	_, _ = a.SetCellInput(sid, 0, 0, "Наименование")
-	_, _ = a.SetCellInput(sid, 0, 1, "Сумма")
-	_, _ = a.SetCellInput(sid, 1, 0, "Услуга 1")
+	_, _ = a.SetCellInput(sid, 0, 0, "Item")
+	_, _ = a.SetCellInput(sid, 0, 1, "Amount")
+	_, _ = a.SetCellInput(sid, 1, 0, "Service 1")
 	_, _ = a.SetCellInput(sid, 1, 1, "1200")
-	_, _ = a.SetCellInput(sid, 2, 0, "Услуга 2")
+	_, _ = a.SetCellInput(sid, 2, 0, "Service 2")
 	_, _ = a.SetCellInput(sid, 2, 1, "800")
-	_, _ = a.SetCellInput(sid, 3, 0, "Итого")
+	_, _ = a.SetCellInput(sid, 3, 0, "Total")
 	_, _ = a.SetCellInput(sid, 3, 1, "=SUM(B2:B3)")
 
 	// 1. Save as .ods and reopen in a fresh App

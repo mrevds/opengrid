@@ -6,7 +6,7 @@ $ErrorActionPreference = 'Stop'
 
 $Dir = Join-Path $env:LOCALAPPDATA 'Programs\OpenGrid'
 if (Get-Process -Name opengrid -ErrorAction SilentlyContinue) {
-    throw 'OpenGrid запущен. Закройте программу и повторите.'
+    throw 'OpenGrid is running. Close the application and try again.'
 }
 Remove-Item -Force (Join-Path ([Environment]::GetFolderPath('Programs')) 'OpenGrid.lnk') -ErrorAction SilentlyContinue
 Remove-Item -Recurse -Force 'HKCU:\Software\Classes\Applications\opengrid.exe' -ErrorAction SilentlyContinue
@@ -22,10 +22,10 @@ if ($userPath) {
 if ($Purge) {
     Remove-Item -Recurse -Force (Join-Path $env:APPDATA 'opengrid') -ErrorAction SilentlyContinue
     Remove-Item -Recurse -Force (Join-Path $env:LOCALAPPDATA 'opengrid') -ErrorAction SilentlyContinue
-    Write-Host '==> Настройки и история версий удалены'
+    Write-Host '==> Settings and version history removed'
 } else {
-    Write-Host '==> Настройки и история версий оставлены (удалить: uninstall.ps1 -Purge)'
+    Write-Host '==> Settings and version history kept (to remove: uninstall.ps1 -Purge)'
 }
 # The script lives in $Dir: remove the folder after this process exits.
 Start-Process -WindowStyle Hidden -FilePath cmd.exe -ArgumentList '/c', "timeout /t 2 >nul & rmdir /s /q `"$Dir`""
-Write-Host '==> OpenGrid удалён. Ваши таблицы не тронуты.'
+Write-Host '==> OpenGrid uninstalled. Your spreadsheets were not touched.'

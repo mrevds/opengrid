@@ -1,5 +1,5 @@
 // Package odsio reads and writes OpenDocument Spreadsheet (.ods, ODF 1.2/1.3) files
-// compatible with LibreOffice Calc, МойОфис, Р7-Офис, and Microsoft Excel.
+// Package odsio reads and writes OpenDocument Spreadsheets (.ods) XML-compatible with LibreOffice Calc and Excel.
 package odsio
 
 import (
@@ -375,7 +375,7 @@ func buildContentXML(wb *workbook.Workbook) []byte {
 func ReadBytes(raw []byte) (*workbook.Workbook, error) {
 	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	if err != nil {
-		return nil, fmt.Errorf("odsio: ошибка чтения архива .ods: %w", err)
+		return nil, fmt.Errorf("odsio: failed to read .ods archive: %w", err)
 	}
 	var contentBytes, metaBytes []byte
 	for _, f := range zr.File {
@@ -396,7 +396,7 @@ func ReadBytes(raw []byte) (*workbook.Workbook, error) {
 		}
 	}
 	if len(contentBytes) == 0 {
-		return nil, fmt.Errorf("odsio: в файле .ods отсутствует content.xml")
+		return nil, fmt.Errorf("odsio: content.xml missing from .ods file")
 	}
 
 	wb := &workbook.Workbook{
@@ -790,7 +790,7 @@ func parseODFDateToSerial(s string) (float64, bool) {
 
 var (
 	reOFRef    = regexp.MustCompile(`\[([^\[\]]+)\]`)
-	reExcelRef = regexp.MustCompile(`(?:'([^']+)'!|([A-Za-zА-Яа-яЁё0-9_]+)!)?(\$?[A-Z]{1,3}\$?[1-9]\d*(?::\$?[A-Z]{1,3}\$?[1-9]\d*)?)`)
+	reExcelRef = regexp.MustCompile(`(?:'([^']+)'!|([\p{L}0-9_]+)!)?(\$?[A-Z]{1,3}\$?[1-9]\d*(?::\$?[A-Z]{1,3}\$?[1-9]\d*)?)`)
 )
 
 // openFormulaToExcel converts ODF OpenFormula syntax ("of:=SUM([.A1:.A5];[.B1])") to Excel ("=SUM(A1:A5,B1)").

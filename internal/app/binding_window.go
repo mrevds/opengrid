@@ -16,7 +16,7 @@ import (
 func (a *App) OpenInNewWindow(path string) error {
 	if path != "" {
 		if _, err := os.Stat(path); err != nil {
-			return fmt.Errorf("файл не найден: %s", path)
+			return fmt.Errorf("file not found: %s", path)
 		}
 	}
 	exe, err := os.Executable()
@@ -25,7 +25,7 @@ func (a *App) OpenInNewWindow(path string) error {
 	}
 	cmd := newWindowCommand(exe, path)
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("не удалось открыть новое окно: %w", err)
+		return fmt.Errorf("failed to open new window: %w", err)
 	}
 	go func() { _ = cmd.Wait() }()
 	return nil

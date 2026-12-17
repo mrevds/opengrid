@@ -66,7 +66,7 @@ func solveNonlinear(p Problem) Result {
 		return Result{
 			Status:     StatusError,
 			MethodUsed: MethodNonlinear,
-			Message:    "не удалось вычислить целевую ячейку в начальной точке",
+			Message:    "failed to evaluate objective cell at starting point",
 		}
 	}
 
@@ -243,7 +243,7 @@ func solveNonlinear(p Problem) Result {
 			Status:     StatusError,
 			MethodUsed: MethodNonlinear,
 			Iterations: totalIters,
-			Message:    "ошибка вычисления модели в найденной точке",
+			Message:    "model evaluation error at candidate point",
 		}
 	}
 	if !feasible {
@@ -258,7 +258,7 @@ func solveNonlinear(p Problem) Result {
 			Objective:   obj,
 			Constraints: cRes,
 			Iterations:  totalIters,
-			Message:     "не удалось найти допустимое решение, удовлетворяющее всем ограничениям",
+			Message:     "could not find a feasible solution satisfying all constraints",
 		}
 	}
 	if p.Goal == GoalValue && math.Abs(obj-p.TargetValue) > max(tol*10, 1e-4)*(1+math.Abs(p.TargetValue)) {
@@ -269,7 +269,7 @@ func solveNonlinear(p Problem) Result {
 			Objective:   obj,
 			Constraints: cRes,
 			Iterations:  totalIters,
-			Message:     "найдено допустимое решение, но целевое значение достигнуто приближённо",
+			Message:     "feasible solution found, objective reached approximately",
 		}
 	}
 	return Result{
@@ -279,7 +279,7 @@ func solveNonlinear(p Problem) Result {
 		Objective:   obj,
 		Constraints: cRes,
 		Iterations:  totalIters,
-		Message:     "Решение найдено (нелинейный метод)",
+		Message:     "Solution found (Nonlinear)",
 	}
 }
 

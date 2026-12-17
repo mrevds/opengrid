@@ -56,7 +56,7 @@ export function openOptionsModal(opts: {
     const cancel = document.createElement("button");
     cancel.type = "button";
     cancel.className = "og-btn";
-    cancel.textContent = "Отмена";
+    cancel.textContent = "Cancel";
     const ok = document.createElement("button");
     ok.type = "button";
     ok.className = "og-btn og-btn-primary";

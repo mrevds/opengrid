@@ -102,7 +102,7 @@ func ParseHTMLTable(s string) (HTMLTable, bool, error) {
 	}
 	rowsOf(table)
 	if total > maxHTMLCells {
-		return HTMLTable{}, true, fmt.Errorf("слишком большая таблица для вставки (больше %d ячеек)", maxHTMLCells)
+		return HTMLTable{}, true, fmt.Errorf("table too large to paste (more than %d cells)", maxHTMLCells)
 	}
 	return out, true, nil
 }

@@ -1,4 +1,4 @@
-import type { CellDTO, CellStyle, PageSetup, SparklineDTO, TraceResult } from "../bridge/types";
+import type { CellDTO, CellStyle, FontStyle, PageSetup, SparklineDTO, TraceResult } from "../bridge/types";
 import { resolveCanvasFontStack } from "../ui/fonts";
 import { type CellPos, type CellRange, colToName, MAX_COLS, MAX_ROWS, normalizeRange } from "./coords";
 import { computePageBreakLayout } from "./PageBreakPreview";
@@ -53,6 +53,7 @@ export interface RenderState {
   showFormulas: boolean;
   showGridlines: boolean;
   showHeaders: boolean;
+  r1c1?: boolean;
   showAllComments?: boolean;
   pageBreakMode?: boolean;
   pageSetup?: PageSetup | null;
@@ -440,14 +441,14 @@ export class CanvasRenderer {
       ctx.stroke();
     }
 
-    // 5b. Page Break Preview overlay (dimmed non-print cells, blue breaks, "Стр. N" watermarks)
+    // 5b. Page Break Preview overlay (dimmed non-print cells, blue breaks, "Page N" watermarks)
     if (state.pageBreakMode) {
       this.drawPageBreakPreview(ctx, cache, state, layout, headerW, headerH, theme);
     }
 
     // 6. Sticky Headers (including Outline Row Group +/- buttons)
     if (state.showHeaders) {
-      this.drawHeaders(ctx, cache, layout, sel, width, height, theme);
+      this.drawHeaders(ctx, cache, layout, sel, width, height, theme, Boolean(state.r1c1));
     }
 
     // 6a. Split window divider bars (drawn across grid & headers for clear dragging)
@@ -604,13 +605,25 @@ export class CanvasRenderer {
       ctx.restore();
     }
 
-    // Red corner triangle for cell comments (Excel convention)
+    // Purple corner triangle for Excel 365 threaded comments
+    if (cell?.th) {
+      ctx.fillStyle = cell.thr ? "#C4B5FD" : "#7C3AED";
+      ctx.beginPath();
+      ctx.moveTo(x + w - 8, y);
+      ctx.lineTo(x + w, y);
+      ctx.lineTo(x + w, y + 8);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Red corner triangle for legacy cell notes
     if (cell?.cm) {
+      const sz = cell.th ? 4 : 7;
       ctx.fillStyle = "#ef4444";
       ctx.beginPath();
-      ctx.moveTo(x + w - 7, y);
+      ctx.moveTo(x + w - sz, y);
       ctx.lineTo(x + w, y);
-      ctx.lineTo(x + w, y + 7);
+      ctx.lineTo(x + w, y + sz);
       ctx.closePath();
       ctx.fill();
     }
@@ -699,15 +712,7 @@ export class CanvasRenderer {
       return;
     }
 
-    // Numeric overflow -> "###" (Excel behavior when number does not fit column width)
-    let displayStr = showFormulas && cell.raw ? cell.raw : cell.d;
-    if (!showFormulas && cell.k === 1 && ctx.measureText(displayStr).width > w - 10) {
-      const hashCount = Math.max(1, Math.floor((w - 10) / Math.max(6, ctx.measureText("#").width)));
-      displayStr = "#".repeat(hashCount);
-    }
-
     const vAlign = st?.align?.v ?? 0;
-    ctx.textAlign = textAlign;
     let textY = y + h / 2 + 0.5;
     if (vAlign === 1) {
       ctx.textBaseline = "top";
@@ -718,6 +723,93 @@ export class CanvasRenderer {
     } else {
       ctx.textBaseline = "middle";
     }
+
+    const padLeftPx = !showFormulas && cell.pl ? ctx.measureText(cell.pl).width : 0;
+    const padRightPx = !showFormulas && cell.pr ? ctx.measureText(cell.pr).width : 0;
+
+    // Excel Accounting split layout: left token pinned to left edge, numeric/dash pinned to right edge.
+    if (!showFormulas && (cell.al !== undefined || cell.ar !== undefined)) {
+      const leftStr = cell.al ?? "";
+      const rightStr = cell.ar ?? "";
+      const leftW = leftStr ? ctx.measureText(leftStr).width : 0;
+      const rightW = rightStr ? ctx.measureText(rightStr).width : 0;
+      const minGap = leftStr && rightStr ? 4 : 0;
+
+      if (cell.k === 1 && padLeftPx + leftW + rightW + padRightPx + minGap > effW - 10) {
+        const hashCount = Math.max(1, Math.floor((effW - 10) / Math.max(6, ctx.measureText("#").width)));
+        ctx.textAlign = "right";
+        ctx.fillText("#".repeat(hashCount), x + effW - 6, textY);
+      } else {
+        const leftX = x + 6 + indentPx + padLeftPx;
+        const rightX = x + effW - 6 - padRightPx;
+        if (leftStr) {
+          ctx.textAlign = "left";
+          ctx.fillText(leftStr, leftX, textY);
+        }
+        if (rightStr) {
+          ctx.textAlign = "right";
+          ctx.fillText(rightStr, rightX, textY);
+        }
+        if (cell.af && cell.af !== " ") {
+          const gapStart = leftX + leftW + 1;
+          const gapEnd = rightX - rightW - 1;
+          const chW = ctx.measureText(cell.af).width;
+          if (chW > 0 && gapEnd - gapStart >= chW) {
+            const count = Math.floor((gapEnd - gapStart) / chW);
+            if (count > 0) {
+              ctx.textAlign = "left";
+              ctx.fillText(cell.af.repeat(count), gapStart, textY);
+            }
+          }
+        }
+      }
+
+      const uStyle = st?.font?.underlineStyle || (st?.font?.underline ? "single" : "");
+      if (uStyle || cell.hl) {
+        const effU = uStyle || (cell.hl ? "single" : "");
+        ctx.strokeStyle = ctx.fillStyle;
+        ctx.lineWidth = 1;
+        if (effU === "singleAccounting") {
+          const uy = y + h - 3.5;
+          ctx.beginPath();
+          ctx.moveTo(x + 3, uy);
+          ctx.lineTo(x + w - 3, uy);
+          ctx.stroke();
+        } else if (effU === "doubleAccounting") {
+          const uy = y + h - 5.5;
+          ctx.beginPath();
+          ctx.moveTo(x + 3, uy);
+          ctx.lineTo(x + w - 3, uy);
+          ctx.moveTo(x + 3, uy + 2.5);
+          ctx.lineTo(x + w - 3, uy + 2.5);
+          ctx.stroke();
+        } else if (effU === "single" || effU === "double") {
+          const uy = effU === "single" ? textY + fontSize * 0.45 : textY + fontSize * 0.38;
+          ctx.beginPath();
+          ctx.moveTo(x + 6 + indentPx + padLeftPx, uy);
+          ctx.lineTo(x + effW - 6 - padRightPx, uy);
+          if (effU === "double") {
+            ctx.moveTo(x + 6 + indentPx + padLeftPx, uy + 2.5);
+            ctx.lineTo(x + effW - 6 - padRightPx, uy + 2.5);
+          }
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+      return;
+    }
+
+    if (textAlign === "left") textX += padLeftPx;
+    else if (textAlign === "right") textX -= padRightPx;
+
+    // Numeric overflow -> "###" (Excel behavior when number does not fit column width)
+    let displayStr = showFormulas && cell.raw ? cell.raw : cell.d;
+    if (!showFormulas && cell.k === 1 && ctx.measureText(displayStr).width + padLeftPx + padRightPx > w - 10) {
+      const hashCount = Math.max(1, Math.floor((w - 10) / Math.max(6, ctx.measureText("#").width)));
+      displayStr = "#".repeat(hashCount);
+    }
+
+    ctx.textAlign = textAlign;
     // Hide vertical gridlines underneath overflowing text into empty right neighbors (Excel behavior).
     if (!isAutoFilterHeader && overflowW > w && textAlign === "left") {
       const measuredW = ctx.measureText(displayStr).width;
@@ -731,7 +823,60 @@ export class CanvasRenderer {
       }
     }
 
-    ctx.fillText(displayStr, textX, textY);
+    // Rich text: draw each formatted run with its own font and colour.
+    if (!showFormulas && cell.k === 2 && cell.rt && cell.rt.length > 0) {
+      const runFont = (rf?: FontStyle): string => {
+        const fs = Math.round((rf?.size || st?.font?.size || this.defaultFontSize) * 1.2);
+        const fw = rf?.bold || isTableHeader || isTableTotal ? "700" : "400";
+        const fi = rf?.italic ? "italic " : "";
+        const ff = resolveCanvasFontStack(rf?.family || st?.font?.family || this.defaultFontFamily || undefined, theme.fontFamily);
+        return `${fi}${fw} ${String(fs)}px ${ff}`;
+      };
+      const baseFont = ctx.font;
+      const totalW = cell.rt.reduce((sum, run) => {
+        ctx.font = runFont(run.f);
+        return sum + ctx.measureText(run.t).width;
+      }, 0);
+      let rx = textX;
+      if (textAlign === "right") rx = textX - totalW;
+      else if (textAlign === "center") rx = textX - totalW / 2;
+      const baseAlign = ctx.textAlign;
+      ctx.textAlign = "left";
+      for (const run of cell.rt) {
+        ctx.font = runFont(run.f);
+        ctx.fillStyle = run.f?.color || textColor;
+        ctx.fillText(run.t, rx, textY);
+        const runW = ctx.measureText(run.t).width;
+        const uStyle = run.f?.underlineStyle || (run.f?.underline ? "single" : "");
+        if (uStyle === "single" || uStyle === "double") {
+          ctx.strokeStyle = ctx.fillStyle;
+          ctx.lineWidth = 1;
+          const uy = uStyle === "single" ? textY + fontSize * 0.45 : textY + fontSize * 0.38;
+          ctx.beginPath();
+          ctx.moveTo(rx, uy);
+          ctx.lineTo(rx + runW, uy);
+          if (uStyle === "double") {
+            ctx.moveTo(rx, uy + 2.5);
+            ctx.lineTo(rx + runW, uy + 2.5);
+          }
+          ctx.stroke();
+        }
+        if (run.f?.strikethrough) {
+          ctx.strokeStyle = ctx.fillStyle;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(rx, textY);
+          ctx.lineTo(rx + runW, textY);
+          ctx.stroke();
+        }
+        rx += runW;
+      }
+      ctx.textAlign = baseAlign;
+      ctx.font = baseFont;
+      ctx.fillStyle = textColor;
+    } else {
+      ctx.fillText(displayStr, textX, textY);
+    }
 
     const uStyle = st?.font?.underlineStyle || (st?.font?.underline ? "single" : "");
     if (uStyle || st?.font?.strikethrough || cell.hl) {
@@ -896,7 +1041,8 @@ export class CanvasRenderer {
     sel: CellRange,
     width: number,
     height: number,
-    theme: GridTheme
+    theme: GridTheme,
+    r1c1 = false
   ): void {
     ctx.fillStyle = theme.headerBg;
     ctx.fillRect(ROW_HEADER_WIDTH, 0, width - ROW_HEADER_WIDTH, COL_HEADER_HEIGHT);
@@ -913,7 +1059,7 @@ export class CanvasRenderer {
       }
       ctx.font = `${active ? "700" : "500"} 12px ${theme.fontFamily}`;
       ctx.fillStyle = active ? theme.accent : theme.headerText;
-      ctx.fillText(colToName(col.index), col.pos + col.size / 2, COL_HEADER_HEIGHT / 2 + 0.5);
+      ctx.fillText(r1c1 ? String(col.index + 1) : colToName(col.index), col.pos + col.size / 2, COL_HEADER_HEIGHT / 2 + 0.5);
       if (active) {
         ctx.fillStyle = theme.accent;
         ctx.fillRect(col.pos, COL_HEADER_HEIGHT - 2.5, col.size, 2.5);
@@ -1110,7 +1256,7 @@ export class CanvasRenderer {
       return { x1, y1, x2, y2 };
     };
 
-    // 2. Centered translucent "Стр. N" watermark inside each visible page box
+    // 2. Centered translucent "Page N" watermark inside each visible page box
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     for (const pg of pages) {
@@ -1122,7 +1268,7 @@ export class CanvasRenderer {
       const fontSize = Math.max(14, Math.min(32, Math.floor(Math.min(pw / 4.2, ph / 2.2))));
       ctx.font = `700 ${String(fontSize)}px ${theme.fontFamily}`;
       ctx.fillStyle = "rgba(37, 99, 235, 0.16)";
-      ctx.fillText(`Стр. ${String(pg.pageNumber)}`, rect.x1 + pw / 2, rect.y1 + ph / 2);
+      ctx.fillText(`Page ${String(pg.pageNumber)}`, rect.x1 + pw / 2, rect.y1 + ph / 2);
     }
 
     // 3. Outer solid blue border around print area

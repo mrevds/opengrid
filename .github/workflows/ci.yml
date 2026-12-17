@@ -5,9 +5,14 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, labeled]
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
 
 jobs:
   build-ubuntu:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -62,6 +67,7 @@ jobs:
         run: go build -tags webkit2_41 -o build/bin/opengrid ./cmd/opengrid
 
   build-macos:
+    if: github.event_name != 'schedule'
     runs-on: macos-15
     steps:
       - name: Checkout
@@ -95,3 +101,92 @@ jobs:
 
       - name: Build macOS app bundle
         run: make build-mac
+
+  benchmark:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'benchmark'))
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+
+      - name: Install benchstat
+        run: go install golang.org/x/perf/cmd/benchstat@latest
+
+      - name: Run head benchmarks
+        run: |
+          go test -run=^$ -bench='Benchmark(OpenCI|Open50MB|RecalcCI|SaveCI)' -benchmem -count=3 ./internal/bench | tee bench-head.txt
+
+      - name: Compare against main with benchstat
+        run: |
+          BASE_SHA=$(git merge-base origin/main HEAD 2>/dev/null || git rev-parse origin/main)
+          if git worktree add /tmp/opengrid-main "$BASE_SHA" && [ -d /tmp/opengrid-main/internal/bench ]; then
+            (cd /tmp/opengrid-main && go test -run=^$ -bench='Benchmark(OpenCI|Open50MB|RecalcCI|SaveCI)' -benchmem -count=3 ./internal/bench | tee "$GITHUB_WORKSPACE/bench-base.txt") || true
+            git worktree remove --force /tmp/opengrid-main || true
+          fi
+          if [ -s bench-base.txt ]; then
+            "$(go env GOPATH)/bin/benchstat" bench-base.txt bench-head.txt | tee benchstat.txt
+            {
+              echo "## Go Benchmark Comparison vs \`main\`"
+              echo '```'
+              cat benchstat.txt
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            {
+              echo "## Go Benchmark Results (no baseline in main yet)"
+              echo '```'
+              cat bench-head.txt
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -s bench-head.txt ]; then
+            {
+              echo ""
+              echo "### Peak Memory Summary"
+              echo ""
+              echo "| Benchmark | MB/s | alloc-MB/op | heap-inuse-MB | peak-heap-MB |"
+              echo "| --- | ---: | ---: | ---: | ---: |"
+              awk '
+                /^BenchmarkOpen(CI|50MB)(-[0-9]+)?[[:space:]]/ {
+                  name = $1
+                  sub(/-[0-9]+$/, "", name)
+                  if (!(name in seen)) {
+                    seen[name] = 1
+                    order[++n] = name
+                  }
+                  count[name]++
+                  for (i = 2; i <= NF; i++) {
+                    if ($i == "MB/s") mbs[name] += $(i-1)
+                    else if ($i == "alloc-MB/op") alloc[name] += $(i-1)
+                    else if ($i == "heap-inuse-MB") inuse[name] += $(i-1)
+                    else if ($i == "peak-heap-MB") peak[name] += $(i-1)
+                  }
+                }
+                END {
+                  for (k = 1; k <= n; k++) {
+                    name = order[k]
+                    c = count[name]
+                    printf "| %s | %.2f | %.2f | %.2f | %.2f |\n", name, mbs[name]/c, alloc[name]/c, inuse[name]/c, peak[name]/c
+                  }
+                }
+              ' bench-head.txt
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload benchmark results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-results
+          path: |
+            bench-head.txt
+            bench-base.txt
+            benchstat.txt
+          if-no-files-found: ignore
