@@ -1,25 +1,74 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
   <defs>
     <linearGradient id="og-bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#fbbf24"/>
-      <stop offset="55%" stop-color="#d97706"/>
-      <stop offset="100%" stop-color="#92400e"/>
+      <stop offset="0%" stop-color="#293b5f"/>
+      <stop offset="52%" stop-color="#18223d"/>
+      <stop offset="100%" stop-color="#12142b"/>
     </linearGradient>
-    <linearGradient id="og-tile" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#b45309"/>
-      <stop offset="100%" stop-color="#78350f"/>
+    <linearGradient id="og-rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.24"/>
+      <stop offset="35%" stop-color="#93c5fd" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.22"/>
     </linearGradient>
+    <linearGradient id="og-tile-muted" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#92a3ba"/>
+      <stop offset="100%" stop-color="#687992"/>
+    </linearGradient>
+    <linearGradient id="og-tile-coral" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffb347"/>
+      <stop offset="50%" stop-color="#f97316"/>
+      <stop offset="100%" stop-color="#ea580c"/>
+    </linearGradient>
+    <linearGradient id="og-tile-amber" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fde047"/>
+      <stop offset="52%" stop-color="#fb923c"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+    <linearGradient id="og-tile-gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fef08a"/>
+      <stop offset="52%" stop-color="#fbbf24"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+    <radialGradient id="og-glow-coral" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#f97316" stop-opacity="0.52"/>
+      <stop offset="55%" stop-color="#ea580c" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#ea580c" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="og-glow-amber" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#fb923c" stop-opacity="0.56"/>
+      <stop offset="55%" stop-color="#f59e0b" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="og-glow-gold" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#fbbf24" stop-opacity="0.60"/>
+      <stop offset="55%" stop-color="#f59e0b" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/>
+    </radialGradient>
   </defs>
-  <!-- Back layered sheet -->
-  <rect x="34" y="14" width="84" height="100" rx="16" fill="url(#og-bg)"/>
-  <rect x="34" y="48" width="84" height="33" fill="#b45309" fill-opacity="0.45"/>
-  <rect x="34" y="81" width="84" height="33" rx="16" fill="#78350f" fill-opacity="0.65"/>
-  <rect x="76" y="14" width="42" height="100" rx="16" fill="#000000" fill-opacity="0.1"/>
-  <!-- Front elevated Copper Tile with crisp grid -->
-  <rect x="10" y="32" width="64" height="64" rx="15" fill="url(#og-tile)" stroke="#fef3c7" stroke-opacity="0.28" stroke-width="2.5"/>
-  <g stroke="#ffffff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round">
-    <rect x="25" y="47" width="34" height="34" rx="5"/>
-    <line x1="25" y1="64" x2="59" y2="64"/>
-    <line x1="42" y1="47" x2="42" y2="81"/>
+
+  <!-- Deep midnight-navy squircle backdrop -->
+  <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#og-bg)"/>
+  <rect x="6.75" y="6.75" width="114.5" height="114.5" rx="27.25" fill="none" stroke="url(#og-rim)" stroke-width="1.5"/>
+
+  <!-- Warm radial halos behind ascending diagonal tiles -->
+  <circle cx="32" cy="96" r="24" fill="url(#og-glow-coral)"/>
+  <circle cx="64" cy="64" r="26" fill="url(#og-glow-amber)"/>
+  <circle cx="96" cy="32" r="24" fill="url(#og-glow-gold)"/>
+
+  <!-- Inactive frosted silver-blue grid tiles -->
+  <g fill="url(#og-tile-muted)" stroke="#dbeafe" stroke-opacity="0.32" stroke-width="1">
+    <rect x="20" y="20" width="24" height="24" rx="5.5"/>
+    <rect x="52" y="20" width="24" height="24" rx="5.5"/>
+    <rect x="20" y="52" width="24" height="24" rx="5.5"/>
+    <rect x="84" y="52" width="24" height="24" rx="5.5"/>
+    <rect x="52" y="84" width="24" height="24" rx="5.5"/>
+    <rect x="84" y="84" width="24" height="24" rx="5.5"/>
+  </g>
+
+  <!-- Active ascending diagonal tiles: coral -> amber -> solar gold -->
+  <g stroke="#fef3c7" stroke-opacity="0.58" stroke-width="1.2">
+    <rect x="20" y="84" width="24" height="24" rx="5.5" fill="url(#og-tile-coral)"/>
+    <rect x="52" y="52" width="24" height="24" rx="5.5" fill="url(#og-tile-amber)"/>
+    <rect x="84" y="20" width="24" height="24" rx="5.5" fill="url(#og-tile-gold)"/>
   </g>
 </svg>

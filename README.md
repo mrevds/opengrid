@@ -1,5 +1,7 @@
 <p align="center">
-  <img src="packaging/linux/icons/opengrid.svg" width="92" height="92" alt="OpenGrid Logo" />
+  <img src="packaging/linux/icons/opengrid.svg" width="120" height="120" alt="OpenGrid logo" />
+  &nbsp;&nbsp;&nbsp;
+  <a href="https://github.com/mrevds"><img src=".github/assets/mrevds-higanbana.svg" width="120" height="120" alt="mrevds — higanbana logo" title="by mrevds" /></a>
 </p>
 
 <h1 align="center">OpenGrid</h1>
@@ -10,15 +12,15 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/mrevds/opengrid/releases/latest"><img src="https://img.shields.io/github/v/release/mrevds/opengrid?label=release&color=b45309" alt="Latest release" /></a>
-  <a href="https://github.com/mrevds/opengrid/releases"><img src="https://img.shields.io/github/downloads/mrevds/opengrid/total?label=downloads&color=2563eb" alt="Total downloads" /></a>
+  <a href="https://github.com/mrevds/opengrid/releases/latest"><img src="https://img.shields.io/github/v/release/mrevds/opengrid?label=release&color=f97316" alt="Latest release" /></a>
+  <a href="https://github.com/mrevds/opengrid/releases"><img src="https://img.shields.io/github/downloads/mrevds/opengrid/total?label=downloads&color=f59e0b" alt="Total downloads" /></a>
   <a href="https://github.com/mrevds/opengrid/releases/latest"><img src="https://img.shields.io/github/downloads/mrevds/opengrid/latest/total?label=latest%20release%20downloads&color=0ea5e9" alt="Latest release downloads" /></a>
   <a href="https://github.com/mrevds/opengrid/stargazers"><img src="https://img.shields.io/github/stars/mrevds/opengrid?style=flat&color=eab308" alt="Stars" /></a>
 </p>
 <p align="center">
   <a href="https://github.com/mrevds/opengrid/actions/workflows/ci.yml"><img src="https://github.com/mrevds/opengrid/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://github.com/mrevds/opengrid/actions/workflows/release.yml"><img src="https://github.com/mrevds/opengrid/actions/workflows/release.yml/badge.svg" alt="Release build" /></a>
-  <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-475569" alt="Platforms" />
+  <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-18223d" alt="Platforms" />
   <img src="https://img.shields.io/github/go-mod/go-version/mrevds/opengrid?color=00add8" alt="Go version" />
   <a href="https://github.com/mrevds/opengrid/commits/main"><img src="https://img.shields.io/github/last-commit/mrevds/opengrid?color=64748b" alt="Last commit" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/mrevds/opengrid?color=16a34a" alt="License" /></a>
@@ -161,10 +163,10 @@ make lint
 ## Project stats
 
 <p align="center">
-  <img src="https://img.shields.io/github/downloads/mrevds/opengrid/total?style=for-the-badge&label=downloads&color=2563eb" alt="Total downloads" />
-  <img src="https://img.shields.io/github/release-date/mrevds/opengrid?style=for-the-badge&label=last%20release&color=b45309" alt="Last release date" />
+  <img src="https://img.shields.io/github/downloads/mrevds/opengrid/total?style=for-the-badge&label=downloads&color=f59e0b" alt="Total downloads" />
+  <img src="https://img.shields.io/github/release-date/mrevds/opengrid?style=for-the-badge&label=last%20release&color=f97316" alt="Last release date" />
   <img src="https://img.shields.io/github/commit-activity/m/mrevds/opengrid?style=for-the-badge&label=commits%2Fmonth&color=64748b" alt="Commit activity" />
-  <img src="https://img.shields.io/github/repo-size/mrevds/opengrid?style=for-the-badge&label=repo%20size&color=475569" alt="Repository size" />
+  <img src="https://img.shields.io/github/repo-size/mrevds/opengrid?style=for-the-badge&label=repo%20size&color=18223d" alt="Repository size" />
 </p>
 <p align="center">
   <img src="https://img.shields.io/github/issues/mrevds/opengrid?color=dc2626" alt="Open issues" />
